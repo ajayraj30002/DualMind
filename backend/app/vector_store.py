@@ -28,14 +28,24 @@ KEYWORD_TOP_K_MULTIPLIER = int(os.getenv("KEYWORD_TOP_K_MULTIPLIER", "2"))
 TOKEN_RE = re.compile(r"[a-zA-Z0-9_]+")
 
 
+_DOC_EMBED_MODEL_NAME = "paraphrase-MiniLM-L3-v2"
+_DOC_EMBED_DIM = 384
+
+
 def get_embedding(text: str) -> Optional[list]:
-    """Generate embedding using the local sentence-transformers model."""
+    """Generate embedding using the local sentence-transformers model with SHA-256 caching."""
     try:
-        text = text.replace("\n", " ").strip()
-        if not text:
+        cleaned = (text or "").replace("\n", " ").strip()
+        if not cleaned:
             return None
-        model = _get_embedding_model()
-        return model.encode(text).tolist()
+        from .cache import get_cache_manager
+
+        return get_cache_manager().embedding_cache.get_or_compute(
+            cleaned,
+            model_name=_DOC_EMBED_MODEL_NAME,
+            dim=_DOC_EMBED_DIM,
+            compute_fn=lambda t: _get_embedding_model().encode(t).tolist(),
+        )
     except Exception as e:
         print(f"Embedding error: {e}", flush=True)
         return None
@@ -104,11 +114,18 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
         batch_chunks = chunks[i:i + batch_size]
         print(f"  Processing batch {i // batch_size + 1} (chunks {i + 1} to {min(i + batch_size, len(chunks))}/{len(chunks)})", flush=True)
 
-        # Batch-encode embeddings
+        # Batch-encode embeddings (with per-chunk SHA-256 embedding cache)
         processed_texts = [t.replace("\n", " ").strip() for t in batch_chunks]
 
         try:
-            embeddings = _get_embedding_model().encode(processed_texts).tolist()
+            from .cache import get_cache_manager
+
+            embeddings = get_cache_manager().embedding_cache.get_many_or_compute(
+                processed_texts,
+                model_name=_DOC_EMBED_MODEL_NAME,
+                dim=_DOC_EMBED_DIM,
+                batch_compute_fn=lambda missing: _get_embedding_model().encode(missing).tolist(),
+            )
             records = []
             for j, (chunk, emb) in enumerate(zip(batch_chunks, embeddings)):
                 if emb:
@@ -144,6 +161,14 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
                     }
                 ).execute()
             print(f"Successfully stored {successful}/{len(chunks)} chunks", flush=True)
+            try:
+                from .rag.neo4j_graph import ingest_document_graph
+
+                ingest_document_graph(user_id=user_id, filename=filename, chunks=chunks)
+            except Exception as neo_err:
+                print(f"Neo4j graph ingestion skipped: {neo_err}", flush=True)
+            from .cache import get_cache_manager
+            get_cache_manager().invalidate_user(user_id)
         except Exception as e:
             print(f"Failed to record document: {e}", flush=True)
     else:
@@ -386,6 +411,14 @@ def delete_user_documents(user_id: str, filename: str = None):
         else:
             supabase.table("document_chunks").delete().eq("user_id", user_id).execute()
             supabase.table("user_documents").delete().eq("user_id", user_id).execute()
+        try:
+            from .rag.neo4j_graph import delete_document_graph
+
+            delete_document_graph(user_id=user_id, filename=filename)
+        except Exception as neo_err:
+            print(f"Neo4j graph delete skipped: {neo_err}", flush=True)
+        from .cache import get_cache_manager
+        get_cache_manager().invalidate_user(user_id)
         return True
     except Exception as e:
         print(f"Error deleting: {e}")

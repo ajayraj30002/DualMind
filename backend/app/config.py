@@ -103,3 +103,55 @@ class Config:
     SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
     SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 
+    # 4-Tier Intent Classification Pipeline Settings (HF ZeroGPU aware)
+    ROUTER_STAGE1_THRESHOLD = float(os.getenv("ROUTER_STAGE1_THRESHOLD", "0.92"))
+    ROUTER_STAGE1_MARGIN = float(os.getenv("ROUTER_STAGE1_MARGIN", "0.15"))
+    ROUTER_STAGE2_CONFIDENCE_THRESHOLD = float(os.getenv("ROUTER_STAGE2_CONFIDENCE_THRESHOLD", "0.80"))
+    ROUTER_STAGE2_MULTILABEL_THRESHOLD = float(os.getenv("ROUTER_STAGE2_MULTILABEL_THRESHOLD", "0.55"))
+    STAGE1_ENCODER_MODEL = os.getenv("STAGE1_ENCODER_MODEL", "BAAI/bge-small-en-v1.5")
+    STAGE2_MODEL_DIR = os.getenv("STAGE2_MODEL_DIR", "models/stage2_modernbert")
+    STAGE2_BASE_MODEL = os.getenv("STAGE2_BASE_MODEL", "answerdotai/ModernBERT-base")
+    STAGE2_USE_ZEROGPU = os.getenv("STAGE2_USE_ZEROGPU", "false").lower() == "true"
+    STAGE3_PLANNER_MODEL = os.getenv("STAGE3_PLANNER_MODEL", "")
+    PROMPT_GUARD_ENABLED = os.getenv("PROMPT_GUARD_ENABLED", "true").lower() == "true"
+    LAKERA_GUARD_API_KEY = _clean_env(os.getenv("LAKERA_GUARD_API_KEY"))
+
+    # Neo4j AuraDB Cloud / GraphRAG Settings
+    NEO4J_URI = _clean_env(os.getenv("NEO4J_URI"))
+    NEO4J_USERNAME = _clean_env(os.getenv("NEO4J_USERNAME")) or "neo4j"
+    NEO4J_PASSWORD = _clean_env(os.getenv("NEO4J_PASSWORD"))
+    NEO4J_DATABASE = _clean_env(os.getenv("NEO4J_DATABASE")) or "neo4j"
+
+    # Evolving Ontology Settings
+    ONTOLOGY_SIMILARITY_THRESHOLD = float(os.getenv("ONTOLOGY_SIMILARITY_THRESHOLD", "0.82"))
+    ONTOLOGY_PROMOTION_THRESHOLD = int(os.getenv("ONTOLOGY_PROMOTION_THRESHOLD", "3"))
+    ONTOLOGY_STATE_PATH = os.getenv("ONTOLOGY_STATE_PATH", "uploads/ontology_registry.json")
+    ONTOLOGY_LLM_EXTRACTION = os.getenv("ONTOLOGY_LLM_EXTRACTION", "true").lower() == "true"
+
+    # Memory & Context Engine Settings
+    SUPABASE_DB_URL = _clean_env(os.getenv("SUPABASE_DB_URL"))
+    MEMORY_EMBEDDING_DIM = int(os.getenv("MEMORY_EMBEDDING_DIM", "384"))
+    CONTEXT_HIGH_WATERMARK_TOKENS = int(os.getenv("CONTEXT_HIGH_WATERMARK_TOKENS", "24000"))
+    CONTEXT_LOW_WATERMARK_TOKENS = int(os.getenv("CONTEXT_LOW_WATERMARK_TOKENS", "8000"))
+    MEMORY_DIARY_MAX_TOKENS = int(os.getenv("MEMORY_DIARY_MAX_TOKENS", "1500"))
+    MEMORY_DIARY_MAX_BLOCK_CHARS = int(os.getenv("MEMORY_DIARY_MAX_BLOCK_CHARS", "2500"))
+
+    # SHA-256 Multi-Layer Cache Settings (Direct, Semantic, Retrieval, Embedding)
+    DIRECT_CACHE_TTL_SECONDS = int(os.getenv("DIRECT_CACHE_TTL_SECONDS", "300"))
+    DIRECT_CACHE_MAX_SIZE = int(os.getenv("DIRECT_CACHE_MAX_SIZE", "256"))
+    SEMANTIC_CACHE_ENABLED = os.getenv("SEMANTIC_CACHE_ENABLED", "true").lower() == "true"
+    SEMANTIC_CACHE_THRESHOLD = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.90"))
+    SEMANTIC_CACHE_TTL_SECONDS = int(os.getenv("SEMANTIC_CACHE_TTL_SECONDS", "300"))
+    SEMANTIC_CACHE_MAX_SIZE = int(os.getenv("SEMANTIC_CACHE_MAX_SIZE", "256"))
+    RETRIEVAL_CACHE_TTL_SECONDS = int(os.getenv("RETRIEVAL_CACHE_TTL_SECONDS", "300"))
+    RETRIEVAL_CACHE_MAX_SIZE = int(os.getenv("RETRIEVAL_CACHE_MAX_SIZE", "512"))
+    EMBEDDING_CACHE_TTL_SECONDS = int(os.getenv("EMBEDDING_CACHE_TTL_SECONDS", "3600"))
+    EMBEDDING_CACHE_MAX_SIZE = int(os.getenv("EMBEDDING_CACHE_MAX_SIZE", "2048"))
+
+    @classmethod
+    def is_neo4j_configured(cls) -> bool:
+        return bool(
+            (cls.NEO4J_URI or _clean_env(os.getenv("NEO4J_URI")))
+            and (cls.NEO4J_PASSWORD or _clean_env(os.getenv("NEO4J_PASSWORD")))
+        )
+

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, status
+from fastapi import BackgroundTasks, FastAPI, UploadFile, File, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from .rag.hybrid import hybrid_search, hybrid_search_stream
@@ -18,7 +18,8 @@ from .models.schemas import (
     VerifyOTPRequest, VerifyOTPResponse,
     ResendOTPRequest,
     QueryRequest, QueryResponse,  
-    UploadResponse, CreateSessionRequest
+    UploadResponse, CreateSessionRequest,
+    DiaryUpdateRequest, MemorySearchRequest, BranchSwitchRequest,
 )
 from .auth import (
     create_access_token, get_current_user, supabase,
@@ -35,10 +36,8 @@ def validate_email_format(email: str) -> bool:
     """Check email format and that domain has a valid TLD."""
     if not EMAIL_REGEX.match(email):
         return False
-    # Reject obviously fake domains / common typos
     domain = email.split("@")[1].lower()
     parts = domain.split(".")
-    # Must have at least domain + TLD, TLD must be 2+ chars, no consecutive dots
     if len(parts) < 2 or len(parts[-1]) < 2 or ".." in domain:
         return False
     return True
@@ -67,7 +66,7 @@ def root():
 def health_check():
     return {
         "status": "ok",
-        "version": "2.1.0-gemini-v1beta",
+        "version": "3.0.0-4tier-router",
         "provider": Config.LLM_PROVIDER,
         "default_model": Config.LLM_MODEL,
         "gemini_configured": bool(Config.get_gemini_key()),
@@ -75,7 +74,7 @@ def health_check():
 
 @app.get("/models")
 def get_available_models():
-    """Returns dynamic list of models available with the configured Groq API key."""
+    """Returns dynamic list of models available with the configured API key."""
     return model_service.get_models()
 
 # ========== AUTH ENDPOINTS ==========
@@ -86,21 +85,18 @@ async def signup(request: SignUpRequest):
     Step 1: Register user and send OTP email.
     Only for NEW users. Existing users get an error.
     """
-    # 1. Validate email format
     if not validate_email_format(request.email):
         raise HTTPException(
             status_code=400,
             detail="Invalid email address. Please enter a valid email (e.g. name@example.com)."
         )
 
-    # 2. Check password length
     if len(request.password) < 6:
         raise HTTPException(
             status_code=400,
             detail="Password must be at least 6 characters."
         )
 
-    # 3. Check if email already EXISTS (already verified user)
     existing = supabase.table("users").select("*").eq("email", request.email).execute()
     if existing.data:
         raise HTTPException(
@@ -108,16 +104,12 @@ async def signup(request: SignUpRequest):
             detail="User already exists. Please sign in instead."
         )
 
-    # 4. Check if there's a pending verification (incomplete signup)
     pending = supabase.table("pending_users").select("*").eq("email", request.email).execute()
     if pending.data:
-        # Delete existing pending record so we can create fresh one
         supabase.table("pending_users").delete().eq("email", request.email).execute()
 
-    # 5. Hash password
     hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
-    # 6. Store pending user
     try:
         supabase.table("pending_users").insert({
             "email": request.email,
@@ -128,13 +120,11 @@ async def signup(request: SignUpRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Signup failed: {str(e)}")
 
-    # 7. Generate and send OTP
     otp = generate_otp()
     store_otp(request.email, otp)
     email_sent = send_otp_email(request.email, otp)
 
     if not email_sent:
-        # Clean up pending user if email fails
         supabase.table("pending_users").delete().eq("email", request.email).execute()
         raise HTTPException(
             status_code=500,
@@ -153,8 +143,6 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
     Step 2: Verify OTP and create user account.
     Only for pending users. Returns access_token on success.
     """
-    
-    # 1. Check if user already exists (already verified)
     existing = supabase.table("users").select("*").eq("email", request.email).execute()
     if existing.data:
         return VerifyOTPResponse(
@@ -163,14 +151,12 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
             verified=True
         )
 
-    # 2. Check if OTP is valid
     if not verify_otp(request.email, request.otp):
         raise HTTPException(
             status_code=400,
             detail="Invalid or expired OTP. Please request a new one."
         )
 
-    # 3. Get pending user data
     pending = supabase.table("pending_users").select("*").eq("email", request.email).execute()
     if not pending.data:
         raise HTTPException(
@@ -180,7 +166,6 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
 
     user_data = pending.data[0]
 
-    # 4. Create the actual user account
     try:
         response = supabase.table("users").insert({
             "email": user_data["email"],
@@ -191,11 +176,7 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
         }).execute()
         
         user = response.data[0]
-        
-        # 5. Delete pending user record
         supabase.table("pending_users").delete().eq("email", request.email).execute()
-        
-        # 6. Generate access token
         access_token = create_access_token(data={"sub": user["id"], "email": user["email"]})
         
         return VerifyOTPResponse(
@@ -212,8 +193,6 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
 @app.post("/auth/resend-otp")
 async def resend_otp(request: ResendOTPRequest):
     """Resend OTP for existing pending user"""
-    
-    # 1. Check if user already exists (already verified)
     existing = supabase.table("users").select("*").eq("email", request.email).execute()
     if existing.data:
         raise HTTPException(
@@ -221,7 +200,6 @@ async def resend_otp(request: ResendOTPRequest):
             detail="Email already verified. Please login."
         )
 
-    # 2. Check if pending user exists
     pending = supabase.table("pending_users").select("*").eq("email", request.email).execute()
     if not pending.data:
         raise HTTPException(
@@ -229,7 +207,6 @@ async def resend_otp(request: ResendOTPRequest):
             detail="No pending registration found. Please sign up again."
         )
 
-    # 3. Generate and send new OTP
     otp = generate_otp()
     store_otp(request.email, otp)
     email_sent = send_otp_email(request.email, otp)
@@ -251,7 +228,6 @@ async def signin(request: SignInRequest):
     Sign in existing user.
     Returns error if user doesn't exist or password is wrong.
     """
-    # Check if user exists
     response = supabase.table("users").select("*").eq("email", request.email).execute()
     if not response.data:
         raise HTTPException(
@@ -261,14 +237,12 @@ async def signin(request: SignInRequest):
     
     user = response.data[0]
     
-    # Verify password
     if not bcrypt.checkpw(request.password.encode('utf-8'), user["hashed_password"].encode('utf-8')):
         raise HTTPException(
             status_code=401, 
             detail="Invalid password. Please try again."
         )
     
-    # Generate access token
     access_token = create_access_token(data={"sub": user["id"], "email": user["email"]})
     
     return SignInResponse(
@@ -294,22 +268,18 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
             .execute()
         sessions = response.data or []
         
-        # Filter and clean up empty or orphaned "New Chat" sessions
         cleaned_sessions = []
         for s in sessions:
             title = (s.get("title") or "").strip()
             if title in ("New Chat", "New conversation", "Untitled", ""):
-                # Check if it has any messages
                 msg_check = supabase.table("chat_messages").select("id").eq("session_id", s["id"]).limit(1).execute()
                 if not msg_check.data:
-                    # Abandoned session with 0 messages - prune from database silently
                     try:
                         supabase.table("chat_sessions").delete().eq("id", s["id"]).execute()
                     except Exception:
                         pass
                     continue
                 else:
-                    # Session has messages, but was stuck with "New Chat"! Auto-recover title from first user message
                     try:
                         first_msg = supabase.table("chat_messages")\
                             .select("content")\
@@ -392,23 +362,17 @@ async def get_messages(session_id: str, current_user: dict = Depends(get_current
         print(f"Error in get_messages: {str(e)}")
         return {"messages": []}
 
-@app.post("/chat/sessions/{session_id}/messages")
-async def send_message(
-    session_id: str,
-    query_request: QueryRequest,
-    current_user: dict = Depends(get_current_user)
-):
-    """Send a chat message using the user's selected retrieval mode."""
-    
+
+def _prepare_session_context(session_id: str, user_id: str) -> tuple:
+    """Validate session ownership, load recent conversation turns, and list session docs."""
     session = supabase.table("chat_sessions")\
         .select("*")\
         .eq("id", session_id)\
-        .eq("user_id", current_user["user_id"])\
+        .eq("user_id", user_id)\
         .execute()
     if not session.data:
         raise HTTPException(404, "Session not found")
-    
-    # Get previous messages for context
+
     previous = supabase.table("chat_messages")\
         .select("*")\
         .eq("session_id", session_id)\
@@ -416,123 +380,282 @@ async def send_message(
     prev_list = previous.data if previous.data else []
     prev_list.sort(key=lambda x: x.get('created_at', ''))
     context_messages = prev_list[-10:] if len(prev_list) > 10 else prev_list
-    conversation = []
-    for msg in context_messages:
-        conversation.append(f"{msg['role'].upper()}: {msg['content']}")
-    conversation_context = "\n".join(conversation)
-    
-    # Save user message with metadata (filename if uploaded)
-    user_message = {
-        "session_id": session_id,
-        "role": "user",
-        "content": query_request.question
-    }
-    if query_request.uploaded_document:
-        user_message["metadata"] = {"filename": query_request.uploaded_document}
-    supabase.table("chat_messages").insert(user_message).execute()
-    
-    effective_mode = query_request.search_type
-    resolved_model = model_service.resolve_model(query_request.model)
-    
-    # Hybrid search with the effective mode and selected model
-    result = await hybrid_search(
-        question=query_request.question,
-        user_id=current_user["user_id"],
-        search_type=effective_mode,
-        conversation_context=conversation_context,
-        filename=query_request.uploaded_document,
-        model=resolved_model,
+    conversation_context = "\n".join(
+        f"{msg['role'].upper()}: {msg['content']}" for msg in context_messages
     )
-    
-    # Save assistant message
-    supabase.table("chat_messages").insert({
-        "session_id": session_id,
-        "role": "assistant",
-        "content": result["answer"],
-        "sources": result.get("sources")
-    }).execute()
-    
-    # Update session updated_at and auto-title if still default
+
+    available_docs: List[str] = []
+    try:
+        docs_resp = supabase.table("session_documents")\
+            .select("user_documents(filename)")\
+            .eq("session_id", session_id)\
+            .execute()
+        for item in docs_resp.data or []:
+            ud = item.get("user_documents")
+            if isinstance(ud, dict) and ud.get("filename"):
+                available_docs.append(ud["filename"])
+    except Exception:
+        pass
+
+    return session, conversation_context, available_docs
+
+
+def _serialize_attachments(query_request: QueryRequest) -> Optional[List[Dict[str, Any]]]:
+    if not query_request.attachments:
+        return None
+    return [att.model_dump() for att in query_request.attachments]
+
+
+def _update_session_title_if_default(session, session_id: str, question: str) -> None:
     update_data = {"updated_at": "now()"}
     if session.data and session.data[0].get("title") in ("New Chat", "New conversation", "Untitled"):
-        derived_title = query_request.question.strip()
+        derived_title = question.strip()
         if len(derived_title) > 35:
             derived_title = derived_title[:35].rstrip() + "..."
         if derived_title:
             update_data["title"] = derived_title
+    supabase.table("chat_sessions").update(update_data).eq("id", session_id).execute()
 
-    supabase.table("chat_sessions")\
-        .update(update_data)\
-        .eq("id", session_id)\
-        .execute()
+
+def _resolve_tenant_id(current_user: dict) -> str:
+    return str(current_user.get("tenant_id") or current_user["user_id"])
+
+
+def _record_user_turn_in_memory(
+    tenant_id: str,
+    user_id: str,
+    session_id: str,
+    question: str,
+    *,
+    is_incognito: bool = False,
+    workspace_id: Optional[str] = None,
+    parent_message_id: Optional[str] = None,
+):
+    """Ensure conversation record exists and append user turn if non-incognito."""
+    from .memory.schemas import ContentBlock, MemoryMessage, MessageRole
+    from .memory.store import get_memory_store
+
+    store = get_memory_store()
+    conv = store.create_or_get_conversation(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        conversation_id=session_id,
+        workspace_id=workspace_id,
+        is_incognito=is_incognito,
+    )
+    if is_incognito:
+        return store, None
+    user_msg = store.append_message(
+        MemoryMessage(
+            tenant_id=tenant_id,
+            conversation_id=conv.conversation_id,
+            user_id=user_id,
+            parent_message_id=parent_message_id or conv.active_leaf_id,
+            role=MessageRole.USER,
+            content_blocks=[ContentBlock(type="text", text=question)],
+            plain_text=question,
+        )
+    )
+    return store, user_msg
+
+
+def _finalize_memory_turn_background(
+    tenant_id: str,
+    user_id: str,
+    session_id: str,
+    user_msg: Any,
+    emitted_tool_dicts: List[Dict[str, Any]],
+    assistant_text: str,
+    routing_meta: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Persist tool/assistant messages and run async post-turn embedding/compaction/fact extraction."""
+    try:
+        from .memory.post_turn import run_post_turn_pipeline
+        from .memory.schemas import ContentBlock, MemoryMessage, MessageRole
+        from .memory.store import get_memory_store
+
+        store = get_memory_store()
+        conv = store.get_conversation(tenant_id, user_id, session_id)
+        if conv is None or conv.is_incognito:
+            return
+
+        new_msgs: List[MemoryMessage] = [user_msg] if user_msg is not None else []
+        parent_id = user_msg.message_id if user_msg is not None else conv.active_leaf_id
+
+        for td in emitted_tool_dicts or []:
+            tm = MemoryMessage.model_validate(td)
+            tm.parent_message_id = parent_id
+            saved_tm = store.append_message(tm)
+            parent_id = saved_tm.message_id
+            new_msgs.append(saved_tm)
+
+        asst_msg = store.append_message(
+            MemoryMessage(
+                tenant_id=tenant_id,
+                conversation_id=session_id,
+                user_id=user_id,
+                parent_message_id=parent_id,
+                role=MessageRole.ASSISTANT,
+                content_blocks=[ContentBlock(type="text", text=assistant_text)],
+                plain_text=assistant_text,
+                routing_meta=routing_meta,
+            )
+        )
+        new_msgs.append(asst_msg)
+
+        run_post_turn_pipeline(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            conversation_id=session_id,
+            new_messages=new_msgs,
+            store=store,
+        )
+    except Exception as exc:
+        print(f"Post-turn memory pipeline warning: {exc}")
+
+
+@app.post("/chat/sessions/{session_id}/messages")
+async def send_message(
+    session_id: str,
+    query_request: QueryRequest,
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user)
+):
+    """Send a chat message routed via the 4-tier intent classification pipeline."""
+    session, conversation_context, available_docs = _prepare_session_context(
+        session_id, current_user["user_id"]
+    )
+    tenant_id = _resolve_tenant_id(current_user)
+    mem_store, user_mem_msg = _record_user_turn_in_memory(
+        tenant_id=tenant_id,
+        user_id=current_user["user_id"],
+        session_id=session_id,
+        question=query_request.question,
+        is_incognito=query_request.incognito,
+        workspace_id=query_request.workspace_id,
+        parent_message_id=query_request.parent_message_id,
+    )
+    
+    if not query_request.incognito:
+        user_message = {
+            "session_id": session_id,
+            "role": "user",
+            "content": query_request.question
+        }
+        if query_request.uploaded_document:
+            user_message["metadata"] = {"filename": query_request.uploaded_document}
+        supabase.table("chat_messages").insert(user_message).execute()
+    
+    result = await hybrid_search(
+        question=query_request.question,
+        user_id=current_user["user_id"],
+        search_type=query_request.search_type,
+        conversation_context=conversation_context,
+        filename=query_request.uploaded_document,
+        model=query_request.model,
+        model_pin=query_request.model_pin,
+        web_search_force=query_request.web_search,
+        deep_research=query_request.deep_research,
+        incognito=query_request.incognito,
+        attachments=_serialize_attachments(query_request),
+        available_documents=available_docs,
+        conversation_id=session_id,
+        tenant_id=tenant_id,
+        workspace_id=query_request.workspace_id,
+        memory_store=mem_store,
+    )
+    
+    if not query_request.incognito:
+        supabase.table("chat_messages").insert({
+            "session_id": session_id,
+            "role": "assistant",
+            "content": result["answer"],
+            "sources": result.get("sources")
+        }).execute()
+        _update_session_title_if_default(session, session_id, query_request.question)
+        background_tasks.add_task(
+            _finalize_memory_turn_background,
+            tenant_id,
+            current_user["user_id"],
+            session_id,
+            user_mem_msg,
+            result.get("emitted_tool_messages") or [],
+            result["answer"],
+            result.get("routing_metadata"),
+        )
     
     return QueryResponse(
         answer=result["answer"],
         sources=result.get("sources"),
         search_type_used=result["search_type_used"],
-        resume_analysis=result.get("resume_analysis")
+        resume_analysis=result.get("resume_analysis"),
+        routing_metadata=result.get("routing_metadata"),
     )
 
 @app.post("/chat/sessions/{session_id}/messages/stream")
 async def send_message_stream(
     session_id: str,
     query_request: QueryRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user)
 ):
     """
     Stream a chat response over HTTP Server-Sent Events (SSE).
     Returns text/event-stream chunks formatted as `data: {...}\n\n`.
-    Persists user message immediately, and assistant message upon completion.
+    Persists user message immediately (unless incognito=true), and assistant message upon completion.
     """
-    session = supabase.table("chat_sessions")\
-        .select("*")\
-        .eq("id", session_id)\
-        .eq("user_id", current_user["user_id"])\
-        .execute()
-    if not session.data:
-        raise HTTPException(404, "Session not found")
+    session, conversation_context, available_docs = _prepare_session_context(
+        session_id, current_user["user_id"]
+    )
+    tenant_id = _resolve_tenant_id(current_user)
+    mem_store, user_mem_msg = _record_user_turn_in_memory(
+        tenant_id=tenant_id,
+        user_id=current_user["user_id"],
+        session_id=session_id,
+        question=query_request.question,
+        is_incognito=query_request.incognito,
+        workspace_id=query_request.workspace_id,
+        parent_message_id=query_request.parent_message_id,
+    )
     
-    # Get previous messages for context
-    previous = supabase.table("chat_messages")\
-        .select("*")\
-        .eq("session_id", session_id)\
-        .execute()
-    prev_list = previous.data if previous.data else []
-    prev_list.sort(key=lambda x: x.get('created_at', ''))
-    context_messages = prev_list[-10:] if len(prev_list) > 10 else prev_list
-    conversation = []
-    for msg in context_messages:
-        conversation.append(f"{msg['role'].upper()}: {msg['content']}")
-    conversation_context = "\n".join(conversation)
-    
-    # Save user message immediately with metadata
-    user_message = {
-        "session_id": session_id,
-        "role": "user",
-        "content": query_request.question
-    }
-    if query_request.uploaded_document:
-        user_message["metadata"] = {"filename": query_request.uploaded_document}
-    supabase.table("chat_messages").insert(user_message).execute()
-    
-    effective_mode = query_request.search_type
-    resolved_model = model_service.resolve_model(query_request.model)
+    if not query_request.incognito:
+        user_message = {
+            "session_id": session_id,
+            "role": "user",
+            "content": query_request.question
+        }
+        if query_request.uploaded_document:
+            user_message["metadata"] = {"filename": query_request.uploaded_document}
+        supabase.table("chat_messages").insert(user_message).execute()
 
     async def event_generator():
         final_answer = ""
         final_sources = []
+        final_routing = None
+        emitted_tool_dicts: List[Dict[str, Any]] = []
         try:
             async for event in hybrid_search_stream(
                 question=query_request.question,
                 user_id=current_user["user_id"],
-                search_type=effective_mode,
+                search_type=query_request.search_type,
                 conversation_context=conversation_context,
                 filename=query_request.uploaded_document,
-                model=resolved_model,
+                model=query_request.model,
+                model_pin=query_request.model_pin,
+                web_search_force=query_request.web_search,
+                deep_research=query_request.deep_research,
+                incognito=query_request.incognito,
+                attachments=_serialize_attachments(query_request),
+                available_documents=available_docs,
+                conversation_id=session_id,
+                tenant_id=tenant_id,
+                workspace_id=query_request.workspace_id,
+                memory_store=mem_store,
             ):
                 event_type = event.get("type")
                 if event_type == "metadata":
                     final_sources = event.get("sources", [])
+                    final_routing = event.get("routing_metadata")
                 elif event_type == "token":
                     final_answer += event.get("chunk", "")
                 elif event_type == "done":
@@ -540,37 +663,38 @@ async def send_message_stream(
                         final_answer = event["full_answer"]
                     if "sources" in event:
                         final_sources = event["sources"]
+                    if "routing_metadata" in event:
+                        final_routing = event["routing_metadata"]
+                    emitted_tool_dicts = event.pop("emitted_tool_messages", []) or []
 
-                # Send SSE data frame
                 yield f"data: {json.dumps(event)}\n\n"
 
-            # Save assistant message to Supabase
-            try:
-                supabase.table("chat_messages").insert({
-                    "session_id": session_id,
-                    "role": "assistant",
-                    "content": final_answer,
-                    "sources": final_sources
-                }).execute()
-            except Exception as e:
-                print(f"Error saving assistant streamed message: {e}")
+            if not query_request.incognito:
+                try:
+                    supabase.table("chat_messages").insert({
+                        "session_id": session_id,
+                        "role": "assistant",
+                        "content": final_answer,
+                        "sources": final_sources
+                    }).execute()
+                except Exception as e:
+                    print(f"Error saving assistant streamed message: {e}")
 
-            # Update session updated_at and auto-title if needed
-            try:
-                update_data = {"updated_at": "now()"}
-                if session.data and session.data[0].get("title") in ("New Chat", "New conversation", "Untitled"):
-                    derived_title = query_request.question.strip()
-                    if len(derived_title) > 35:
-                        derived_title = derived_title[:35].rstrip() + "..."
-                    if derived_title:
-                        update_data["title"] = derived_title
+                try:
+                    _update_session_title_if_default(session, session_id, query_request.question)
+                except Exception as e:
+                    print(f"Error updating session title in stream: {e}")
 
-                supabase.table("chat_sessions")\
-                    .update(update_data)\
-                    .eq("id", session_id)\
-                    .execute()
-            except Exception as e:
-                print(f"Error updating session title in stream: {e}")
+                background_tasks.add_task(
+                    _finalize_memory_turn_background,
+                    tenant_id,
+                    current_user["user_id"],
+                    session_id,
+                    user_mem_msg,
+                    emitted_tool_dicts,
+                    final_answer,
+                    final_routing,
+                )
 
         except Exception as err:
             print(f"Error during streaming event generation: {err}")
@@ -640,8 +764,37 @@ async def get_session_documents(session_id: str, current_user: dict = Depends(ge
 
 # ========== DOCUMENT ENDPOINTS ==========
 
+def _background_enrich_ontology(user_id: str, filename: str) -> None:
+    """Run ontology-guided LLM triple extraction asynchronously after /upload."""
+    try:
+        from .rag.neo4j_graph import is_neo4j_available
+        from .rag.ontology_extractor import enrich_document_ontology_graph
+
+        if not Config.ONTOLOGY_LLM_EXTRACTION or not is_neo4j_available():
+            return
+
+        resp = (
+            supabase.table("document_chunks")
+            .select("chunk_text,chunk_index")
+            .eq("user_id", user_id)
+            .eq("filename", filename)
+            .order("chunk_index")
+            .limit(30)
+            .execute()
+        )
+        rows = resp.data or []
+        if rows:
+            enrich_document_ontology_graph(user_id=user_id, filename=filename, chunks=rows)
+    except Exception as exc:
+        print(f"Background ontology enrichment warning: {exc}")
+
+
 @app.post("/upload")
-async def upload_pdf(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+async def upload_pdf(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
     if not file.filename.endswith('.pdf'):
         raise HTTPException(400, "Only PDF files are supported")
     
@@ -653,12 +806,12 @@ async def upload_pdf(file: UploadFile = File(...), current_user: dict = Depends(
         shutil.copyfileobj(file.file, buffer)
     
     chunk_count = process_and_store_pdf(file_path, current_user["user_id"], file.filename)
-    # Only clean up if chunks were actually stored — keep file if upload failed
     if chunk_count > 0:
         try:
             os.remove(file_path)
         except OSError:
             pass
+        background_tasks.add_task(_background_enrich_ontology, current_user["user_id"], file.filename)
     return UploadResponse(
         message="File uploaded and processed successfully",
         filename=file.filename,
@@ -667,17 +820,24 @@ async def upload_pdf(file: UploadFile = File(...), current_user: dict = Depends(
 
 @app.post("/query", response_model=QueryResponse)
 async def query(request: QueryRequest, current_user: dict = Depends(get_current_user)):
-    resolved_model = model_service.resolve_model(request.model)
     result = await hybrid_search(
         question=request.question,
         user_id=current_user["user_id"],
         search_type=request.search_type,
-        model=resolved_model,
+        filename=request.uploaded_document,
+        model=request.model,
+        model_pin=request.model_pin,
+        web_search_force=request.web_search,
+        deep_research=request.deep_research,
+        incognito=request.incognito,
+        attachments=_serialize_attachments(request),
     )
     return QueryResponse(
         answer=result["answer"],
         sources=result["sources"],
-        search_type_used=result["search_type_used"]
+        search_type_used=result["search_type_used"],
+        resume_analysis=result.get("resume_analysis"),
+        routing_metadata=result.get("routing_metadata"),
     )
 
 @app.get("/documents")
@@ -691,7 +851,169 @@ async def list_documents(current_user: dict = Depends(get_current_user)):
 @app.delete("/documents/{filename}")
 async def delete_document(filename: str, current_user: dict = Depends(get_current_user)):
     try:
+        supabase.table("document_chunks").delete().eq("user_id", current_user["user_id"]).eq("filename", filename).execute()
         supabase.table("user_documents").delete().eq("user_id", current_user["user_id"]).eq("filename", filename).execute()
+        try:
+            from .rag.neo4j_graph import delete_document_graph
+
+            delete_document_graph(user_id=current_user["user_id"], filename=filename)
+        except Exception as neo_err:
+            print(f"Neo4j graph delete warning: {neo_err}")
+        from .cache import get_cache_manager
+
+        get_cache_manager().invalidate_user(current_user["user_id"])
         return {"message": f"Document {filename} deleted"}
     except Exception as e:
         raise HTTPException(500, f"Failed to delete: {str(e)}")
+
+
+@app.get("/ontology")
+async def get_ontology_state(current_user: dict = Depends(get_current_user)):
+    """Inspect the active evolving ontology, learned aliases, and candidate proposals."""
+    from .rag.ontology import get_ontology_registry
+
+    state = get_ontology_registry().get_state_snapshot()
+    return state.model_dump()
+
+
+# ========== MEMORY & CONTEXT ENGINE ENDPOINTS ==========
+
+@app.get("/memory/diary")
+async def get_memory_diary(
+    workspace_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    from .memory.store import get_memory_store
+
+    tenant_id = _resolve_tenant_id(current_user)
+    blocks = get_memory_store().get_diary_blocks(tenant_id, current_user["user_id"], scope_id=workspace_id)
+    return {"blocks": [b.model_dump(mode="json") for b in blocks]}
+
+
+@app.put("/memory/diary")
+async def update_memory_diary(
+    req: DiaryUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    from .memory.schemas import DiaryBlockLabel, DiaryScopeType
+    from .memory.store import get_memory_store
+
+    tenant_id = _resolve_tenant_id(current_user)
+    try:
+        lbl = DiaryBlockLabel(req.block_label)
+    except ValueError:
+        raise HTTPException(400, f"Invalid block_label: {req.block_label}")
+
+    scope_type = DiaryScopeType.WORKSPACE if req.workspace_id else DiaryScopeType.USER
+    scope_id = req.workspace_id or current_user["user_id"]
+    try:
+        block = get_memory_store().upsert_diary_block(
+            tenant_id=tenant_id,
+            user_id=current_user["user_id"],
+            scope_type=scope_type,
+            scope_id=scope_id,
+            block_label=lbl,
+            action=req.action,
+            content=req.content,
+            source_origin="user_explicit",
+        )
+        from .cache import get_cache_manager
+
+        get_cache_manager().invalidate_user(current_user["user_id"])
+        return {"block": block.model_dump(mode="json")}
+    except ValueError as err:
+        raise HTTPException(400, str(err))
+
+
+@app.post("/memory/search")
+async def search_personal_memory(
+    req: MemorySearchRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    from .memory.schemas import MemoryToolContext
+    from .memory.tools import memory_search
+
+    ctx = MemoryToolContext(
+        tenant_id=_resolve_tenant_id(current_user),
+        user_id=current_user["user_id"],
+    )
+    hits = memory_search(ctx, query=req.query, as_of=req.as_of, entities=req.entities, limit=req.limit)
+    return {"facts": hits}
+
+
+@app.post("/conversations/{conversation_id}/messages/{message_id}/branch")
+async def switch_or_create_branch(
+    conversation_id: str,
+    message_id: str,
+    req: BranchSwitchRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Switch active conversation branch leaf or append a branched user turn."""
+    from .memory.schemas import ContentBlock, MemoryMessage, MessageRole
+    from .memory.store import get_memory_store
+
+    tenant_id = _resolve_tenant_id(current_user)
+    store = get_memory_store()
+    conv = store.get_conversation(tenant_id, current_user["user_id"], conversation_id)
+    if conv is None:
+        raise HTTPException(404, "Conversation not found")
+
+    if req.new_user_message:
+        msg = store.append_message(
+            MemoryMessage(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                user_id=current_user["user_id"],
+                parent_message_id=message_id,
+                role=MessageRole.USER,
+                content_blocks=[ContentBlock(type="text", text=req.new_user_message)],
+                plain_text=req.new_user_message,
+            )
+        )
+        return {"active_leaf_id": msg.message_id, "sibling_index": msg.sibling_index}
+
+    target_leaf = req.target_leaf_id or message_id
+    updated = store.update_conversation(
+        tenant_id, current_user["user_id"], conversation_id, active_leaf_id=target_leaf
+    )
+    return {"active_leaf_id": updated.active_leaf_id if updated else target_leaf}
+
+
+@app.delete("/memory/gdpr-erase")
+async def gdpr_erase_user_memory(current_user: dict = Depends(get_current_user)):
+    """GDPR Right to Erasure: purge all personal memory from Supabase + Neo4j."""
+    from .memory.neo4j_memory import erase_user_memory_graph
+    from .memory.store import get_memory_store
+
+    tenant_id = _resolve_tenant_id(current_user)
+    user_id = current_user["user_id"]
+
+    store_counts = get_memory_store().erase_all_user_memory(tenant_id, user_id)
+    neo4j_erased = erase_user_memory_graph(tenant_id, user_id)
+
+    # Also clean legacy chat_sessions / chat_messages in Supabase if configured
+    try:
+        sess = supabase.table("chat_sessions").select("id").eq("user_id", user_id).execute()
+        for s in sess.data or []:
+            supabase.table("chat_messages").delete().eq("session_id", s["id"]).execute()
+        supabase.table("chat_sessions").delete().eq("user_id", user_id).execute()
+    except Exception as exc:
+        print(f"Legacy chat erase warning: {exc}")
+
+    from .cache import get_cache_manager
+
+    get_cache_manager().invalidate_user(user_id)
+
+    return {
+        "erased": True,
+        "supabase_counts": store_counts,
+        "neo4j_erased": neo4j_erased,
+    }
+
+
+@app.get("/cache/stats")
+async def get_cache_stats(current_user: dict = Depends(get_current_user)):
+    """Return runtime statistics for SHA-256 Direct, Semantic, Retrieval, and Embedding caches."""
+    from .cache import get_cache_manager
+
+    return get_cache_manager().stats()

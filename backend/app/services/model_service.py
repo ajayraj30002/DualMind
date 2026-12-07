@@ -374,5 +374,67 @@ class ModelService:
 
         return self._default_model
 
+    def get_tier_mapping(self) -> Dict[str, str]:
+        """Return concrete model IDs for each routing tier based on active LLM provider."""
+        has_gemini = bool(Config.get_gemini_key() or Config.GEMINI_API_KEY)
+        if has_gemini:
+            return {
+                "fast_workhorse": os.getenv("TIER_FAST_MODEL", "gemini-2.0-flash-lite"),
+                "balanced_flagship": os.getenv("TIER_BALANCED_MODEL", "gemini-2.0-flash"),
+                "deep_reasoning": os.getenv("TIER_REASONING_MODEL", "gemini-1.5-pro"),
+                "vision_capable": os.getenv("TIER_VISION_MODEL", "gemini-2.0-flash"),
+            }
+        return {
+            "fast_workhorse": os.getenv("TIER_FAST_MODEL", "llama-3.1-8b-instant"),
+            "balanced_flagship": os.getenv("TIER_BALANCED_MODEL", "llama-3.3-70b-versatile"),
+            "deep_reasoning": os.getenv("TIER_REASONING_MODEL", "deepseek-r1-distill-llama-70b"),
+            "vision_capable": os.getenv("TIER_VISION_MODEL", "llama-3.2-90b-vision-preview"),
+        }
+
+    def resolve_tier_model(
+        self,
+        model_tier: str = "balanced_flagship",
+        requested_model: Optional[str] = None,
+        model_pin: Optional[str] = None,
+        requires_vision: bool = False,
+    ) -> str:
+        """
+        Resolve the concrete LLM model ID from:
+          1. Explicit Stage 0 `model_pin` (e.g., 'reasoning', 'fast', 'flagship', or model ID)
+          2. Explicit user-selected `requested_model` (if not None/'auto')
+          3. Vision enforcement (if image attachment present)
+          4. Router-selected `model_tier` ('fast_workhorse', 'balanced_flagship', 'deep_reasoning')
+        """
+        tiers = self.get_tier_mapping()
+
+        pin_aliases = {
+            "fast": "fast_workhorse",
+            "fast_workhorse": "fast_workhorse",
+            "instant": "fast_workhorse",
+            "lite": "fast_workhorse",
+            "balanced": "balanced_flagship",
+            "balanced_flagship": "balanced_flagship",
+            "flagship": "balanced_flagship",
+            "reasoning": "deep_reasoning",
+            "deep_reasoning": "deep_reasoning",
+            "deep": "deep_reasoning",
+            "pro": "deep_reasoning",
+        }
+
+        if model_pin:
+            norm_pin = model_pin.strip().lower()
+            if norm_pin in pin_aliases:
+                return tiers[pin_aliases[norm_pin]]
+            return self.resolve_model(model_pin)
+
+        if requested_model and requested_model.strip().lower() != "auto":
+            return self.resolve_model(requested_model)
+
+        if requires_vision:
+            return tiers["vision_capable"]
+
+        return tiers.get(model_tier, tiers["balanced_flagship"])
+
+
 model_service = ModelService()
 

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr
 from typing import Optional, List
 from datetime import datetime
 
@@ -44,18 +44,38 @@ class TokenData(BaseModel):
     user_id: Optional[str] = None
 
 # ========== RAG SCHEMAS ==========
+class AttachmentMetadata(BaseModel):
+    filename: str
+    mime_type: Optional[str] = None
+    size_bytes: Optional[int] = None
+    page_count: Optional[int] = None
+    chunk_count: Optional[int] = None
+
+
 class QueryRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     question: str
     search_type: str = "hybrid"
     include_sources: bool = True
     uploaded_document: Optional[str] = None
     model: Optional[str] = None
+    # Stage 0 deterministic UI directives & attachment metadata
+    model_pin: Optional[str] = None  # e.g. "reasoning", "fast", "flagship", or explicit model ID
+    web_search: Optional[str] = None  # e.g. "force", "auto", "off"
+    deep_research: bool = False
+    incognito: bool = False
+    attachments: Optional[List[AttachmentMetadata]] = None
+    workspace_id: Optional[str] = None
+    parent_message_id: Optional[str] = None
+
 
 class QueryResponse(BaseModel):
     answer: str
     sources: Optional[List[dict]] = None
     search_type_used: str
     resume_analysis: Optional[dict] = None
+    routing_metadata: Optional[dict] = None
 
 class UploadResponse(BaseModel):
     message: str
@@ -71,3 +91,23 @@ class UserDocumentResponse(BaseModel):
     filename: str
     uploaded_at: datetime
     chunk_count: int
+
+
+# ========== MEMORY ENGINE SCHEMAS ==========
+class DiaryUpdateRequest(BaseModel):
+    block_label: str
+    action: str = "replace"
+    content: str
+    workspace_id: Optional[str] = None
+
+
+class MemorySearchRequest(BaseModel):
+    query: str
+    as_of: Optional[datetime] = None
+    entities: Optional[List[str]] = None
+    limit: int = 8
+
+
+class BranchSwitchRequest(BaseModel):
+    target_leaf_id: Optional[str] = None
+    new_user_message: Optional[str] = None
