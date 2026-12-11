@@ -19,6 +19,9 @@ try:
 except Exception:
     pass
 
+# Disable Gradio 5 Node SSR subprocess so it does not pre-bind port 7861 before uvicorn
+os.environ["GRADIO_SSR_MODE"] = "false"
+
 import gradio as gr
 from backend.app.main import app
 
@@ -32,11 +35,14 @@ with gr.Blocks(title="DualMind Backend API") as demo:
         "- **Connected Frontend**: Vercel production deployment"
     )
 
-# Mount Gradio interface onto FastAPI at /status
-app = gr.mount_gradio_app(app, demo, path="/status")
+# Mount Gradio interface onto FastAPI at /status (SSR off avoids Node port 7861 conflict)
+try:
+    app = gr.mount_gradio_app(app, demo, path="/status", ssr_mode=False)
+except TypeError:
+    app = gr.mount_gradio_app(app, demo, path="/status")
 
 if __name__ == "__main__":
     import uvicorn
-    # Hugging Face Spaces routes web traffic to port 7860
-    port = int(os.environ.get("PORT", 7860))
+    # Hugging Face Spaces routes traffic to PORT (or GRADIO_SERVER_PORT, default 7860)
+    port = int(os.environ.get("PORT") or os.environ.get("GRADIO_SERVER_PORT") or 7860)
     uvicorn.run(app, host="0.0.0.0", port=port)
