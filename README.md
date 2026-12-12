@@ -1,6 +1,6 @@
 ---
 title: DualMind
-emoji: ??
+emoji: 🧠
 colorFrom: indigo
 colorTo: purple
 sdk: gradio
@@ -17,7 +17,7 @@ license: mit
 
 # DualMind 
  
-**Agentic Hybrid GraphRAG Assistant ? Bi-Temporal Memory ? 4-Tier Intent & DAG Routing**
+**Agentic Hybrid GraphRAG Assistant — Bi-Temporal Memory — 4-Tier Intent & DAG Routing**
 
 An enterprise-ready conversational AI that unifies PDF vector/keyword search, Neo4j GraphRAG, and real-time web intelligence,<br/>
 powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SHA-256 caching, and native Google Gemini SSE streaming.
@@ -40,7 +40,7 @@ powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SH
 
 <br/>
 
-## ?? DualMind Demo
+## 🎥 DualMind Demo
 
 https://github.com/user-attachments/assets/9d080bfc-b7ff-47a1-b57a-bdd5bf26b63a
 
@@ -50,37 +50,37 @@ https://github.com/user-attachments/assets/9d080bfc-b7ff-47a1-b57a-bdd5bf26b63a
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-Features-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-Features-f97316?style=flat-square" height="22" />
 
 <table>
 <tr>
 <td width="50%">
 
-<img src="https://img.shields.io/badge/?-4--Tier_Agentic_Router_&_DAG-f97316?style=flat-square" height="18" /><br/>
-Cascading Stage 0 security/fast-path gate ? Stage 1 semantic router ? Stage 2 classifier ? Stage 3 DAG planner across 7 canonical intents
+<img src="https://img.shields.io/badge/▸-4--Tier_Agentic_Router_&_DAG-f97316?style=flat-square" height="18" /><br/>
+Cascading Stage 0 security/fast-path gate → Stage 1 semantic router → Stage 2 classifier → Stage 3 DAG planner across 7 canonical intents
 
-<img src="https://img.shields.io/badge/?-Hybrid_PDF_RAG_+_GraphRAG-4299e1?style=flat-square" height="18" /><br/>
+<img src="https://img.shields.io/badge/▸-Hybrid_PDF_RAG_+_GraphRAG-4299e1?style=flat-square" height="18" /><br/>
 Combines `pgvector` semantic search, BM25 keyword retrieval, and Neo4j 2-hop lazy GraphRAG with evolving ontology extraction
 
-<img src="https://img.shields.io/badge/?-Live_Web_+_Cohere_Rerank-00B4D8?style=flat-square" height="18" /><br/>
+<img src="https://img.shields.io/badge/▸-Live_Web_+_Cohere_Rerank-00B4D8?style=flat-square" height="18" /><br/>
 Parallel Tavily real-time web search and Cohere `rerank-v3.5` cross-encoder reranking with automatic hybrid web fallback
 
-<img src="https://img.shields.io/badge/?-Bi--Temporal_Memory_Engine-ed8936?style=flat-square" height="18" /><br/>
+<img src="https://img.shields.io/badge/▸-Bi--Temporal_Memory_Engine-ed8936?style=flat-square" height="18" /><br/>
 Always-on Memory Diary, branching conversation trees, epoch auto-compaction, and Neo4j + `pgvector` bi-temporal user fact graphs
 
 </td>
 <td width="50%">
 
-<img src="https://img.shields.io/badge/?-4--Zone_Cache--Safe_Context-9f7aea?style=flat-square" height="18" /><br/>
-Strict Zone A?D prefix stability with atomic `tool_use`/`tool_result` preservation and provenance-gated anti-poisoning extraction
+<img src="https://img.shields.io/badge/▸-4--Zone_Cache--Safe_Context-9f7aea?style=flat-square" height="18" /><br/>
+Strict Zone A–D prefix stability with atomic `tool_use`/`tool_result` preservation and provenance-gated anti-poisoning extraction
 
-<img src="https://img.shields.io/badge/?-4--Layer_SHA--256_Caching-48bb78?style=flat-square" height="18" /><br/>
+<img src="https://img.shields.io/badge/▸-4--Layer_SHA--256_Caching-48bb78?style=flat-square" height="18" /><br/>
 Deterministic `DirectCache`, partitioned `SemanticCache` (with numeric guards), `RetrievalCache`, and `EmbeddingCache`
 
-<img src="https://img.shields.io/badge/?-Sub--Second_Gemini_SSE-4285F4?style=flat-square" height="18" /><br/>
-Native Gemini `:streamGenerateContent` SSE with persistent HTTP pooling, `thinkingBudget` tuning, and parallel DB context prep
+<img src="https://img.shields.io/badge/▸-Sub--Second_Gemini_SSE-4285F4?style=flat-square" height="18" /><br/>
+Native Gemini `:streamGenerateContent` SSE with persistent HTTP pooling, `thinkingBudget` tuning, and RAM-cached session context
 
-<img src="https://img.shields.io/badge/?-Multi--Tenant_RLS_&_Security-fc8181?style=flat-square" height="18" /><br/>
+<img src="https://img.shields.io/badge/▸-Multi--Tenant_RLS_&_Security-fc8181?style=flat-square" height="18" /><br/>
 Composite `(tenant_id, ...)` keys, forced PostgreSQL RLS (`set_config` local), Neo4j tenant filters, incognito isolation, and GDPR erasure
 
 </td>
@@ -93,16 +93,16 @@ Composite `(tenant_id, ...)` keys, forced PostgreSQL RLS (`set_config` local), N
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-How_the_4--Tier_Router_&_Context_Engine_Work-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-How_the_4--Tier_Router_&_Context_Engine_Work-f97316?style=flat-square" height="22" />
 
 DualMind routes every query through a cascading **4-tier intent & model-tier pipeline** (`Auto` selects `gemini-2.5-flash-lite`, `gemini-2.5-flash`, or `gemini-2.5-pro` automatically per query complexity):
 
 | Stage / Component | Purpose | Typical Latency |
 |---|---|---|
-| **Stage 0 ? Fast Gate & WAF** | Prompt-injection guard, slash commands, greeting/meta bypass, modality checks | `< 2 ms` |
-| **Stage 1 ? Semantic Router** | Calibrated embedding similarity (`BAAI/bge-small-en-v1.5`) with single-clause guard | `10?25 ms` |
-| **Stage 2 ? Multi-Head Classifier** | Shared-base intent, retrieval scope, tier, freshness & safety scoring | `CPU / ONNX` |
-| **Stage 3 ? DAG Planner** | Coreference resolution, clarification gate, and parallel multi-step DAG decomposition | `On escalation` |
+| **Stage 0 — Fast Gate & WAF** | Prompt-injection guard, slash commands, greeting/meta bypass, modality checks | `< 2 ms` |
+| **Stage 1 — Semantic Router** | Calibrated embedding similarity (`BAAI/bge-small-en-v1.5`) with single-clause guard | `< 5 ms` |
+| **Stage 2 — Multi-Head Classifier** | Shared-base intent, retrieval scope, tier, freshness & safety scoring | `CPU / ONNX` |
+| **Stage 3 — DAG Planner** | Coreference resolution, clarification gate, and parallel multi-step DAG decomposition | `On escalation` |
 
 ### Canonical Intent Classes
 
@@ -150,7 +150,7 @@ flowchart LR
     style SSE fill:#1a1a1a,stroke:#4285F4,color:#fff
 ```
 
-> Memory-enabled turns pack prompts in strict prefix stability (**Zone A** immutable persona + sorted tool schemas ? **Zone B** session-frozen Memory Diary ? **Zone C** rolling summary + atomic verbatim branch ? **Zone D** volatile timestamp, U-shaped evidence & query), followed by async post-turn embedding, compaction checks, and provenance-gated fact extraction.
+> Memory-enabled turns pack prompts in strict prefix stability (**Zone A** immutable persona + sorted tool schemas → **Zone B** session-frozen Memory Diary → **Zone C** rolling summary + atomic verbatim branch → **Zone D** volatile timestamp, U-shaped evidence & query), followed by async post-turn embedding, compaction checks, and provenance-gated fact extraction.
 
 <br/>
 
@@ -158,7 +158,7 @@ flowchart LR
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-Architecture-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-Architecture-f97316?style=flat-square" height="22" />
 
 ```mermaid
 flowchart TB
@@ -229,7 +229,7 @@ flowchart TB
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-Tech_Stack-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-Tech_Stack-f97316?style=flat-square" height="22" />
 
 ### Backend, Memory & AI
 
@@ -259,7 +259,7 @@ flowchart TB
 | Tool | Purpose |
 |---|---|
 | **Docker** | Backend containerization |
-| **GitHub Actions** | Automated CI/CD ? `pytest` suite, Docker Hub build, Render deploy, and HF Space sync |
+| **GitHub Actions** | Automated CI/CD — `pytest` suite, Docker Hub build, Render deploy, and HF Space sync |
 | **Hugging Face Spaces** | Managed Python 3.11 backend hosting (mounted via [`app.py`](app.py)) |
 | **Vercel** | Global edge hosting for [`frontend/`](frontend/) |
 
@@ -269,7 +269,7 @@ flowchart TB
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-Quick_Start-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-Quick_Start-f97316?style=flat-square" height="22" />
 
 ### Prerequisites
 
@@ -359,76 +359,76 @@ python -m http.server 5500
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-Project_Structure-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-Project_Structure-f97316?style=flat-square" height="22" />
 
 ```
 DualMind/
-??? app.py                               # Hugging Face Spaces entrypoint mounting FastAPI
-??? requirements.txt                     # Root dependencies for HF Space runtime
-??? backend/
-?   ??? alembic/
-?   ?   ??? env.py                       # Alembic environment (SUPABASE_MIGRATION_URL)
-?   ?   ??? versions/
-?   ?       ??? 001_memory_engine.py     # pgvector, composite tables, HNSW/GIN & forced RLS
-?   ??? app/
-?   ?   ??? main.py                      # FastAPI endpoints (auth, SSE chat, files, memory, GDPR)
-?   ?   ??? config.py                    # Environment configuration (Gemini, Supabase, Neo4j, cache)
-?   ?   ??? auth.py                      # JWT token creation & verification
-?   ?   ??? cache.py                     # 4-layer SHA-256 Direct/Semantic/Retrieval/Embedding caches
-?   ?   ??? vector_store.py              # PDF parsing, local embeddings, BM25 & pgvector search
-?   ?   ??? models/
-?   ?   ?   ??? schemas.py               # Pydantic request/response schemas
-?   ?   ??? memory/
-?   ?   ?   ??? context_assembler.py     # 4-zone prompt packer & epoch auto-compactor
-?   ?   ?   ??? db.py                    # Supavisor transaction-local RLS & HNSW helper
-?   ?   ?   ??? embeddings.py            # Memory embeddings & token counting
-?   ?   ?   ??? models.py                # SQLAlchemy ORM schema for memory tables
-?   ?   ?   ??? neo4j_memory.py          # Bi-temporal user knowledge graph (soft invalidation)
-?   ?   ?   ??? post_turn.py             # Async embed, compaction & anti-poisoning fact extractor
-?   ?   ?   ??? schemas.py               # Memory domain models
-?   ?   ?   ??? store.py                 # PostgresMemoryStore + InMemoryMemoryStore
-?   ?   ?   ??? tools.py                 # Server-side tenant-scoped agent memory tools
-?   ?   ??? rag/
-?   ?   ?   ??? closed_domain.py         # PDF document retrieval interface
-?   ?   ?   ??? dag_executor.py          # Concurrent DAG step execution engine
-?   ?   ?   ??? graph_rag.py             # Lazy 2-hop Neo4j GraphRAG entity bridging
-?   ?   ?   ??? hybrid.py                # Core hybrid stream, Gemini SSE client & memory tool loop
-?   ?   ?   ??? neo4j_graph.py           # Neo4j document graph ingestion & query driver
-?   ?   ?   ??? ontology.py              # Evolving ontology & alias resolution
-?   ?   ?   ??? ontology_extractor.py    # Structured triple extraction for GraphRAG
-?   ?   ?   ??? open_domain.py           # Tavily live web search interface
-?   ?   ?   ??? response_formatter.py    # Grounded formatting & citation handling
-?   ?   ??? routing/
-?   ?   ?   ??? pipeline.py              # 4-tier routing orchestrator
-?   ?   ?   ??? stage0_gate.py           # Deterministic safety, slash & fast-path gate
-?   ?   ?   ??? stage1_semantic.py       # Calibrated embedding router
-?   ?   ?   ??? stage2_modernbert.py     # Multi-head classifier
-?   ?   ?   ??? stage3_planner.py        # Small-LLM query rewriter & DAG planner
-?   ?   ?   ??? taxonomy.py              # Canonical intents, retrieval scopes & model tiers
-?   ?   ?   ??? utterances.py            # Stage 1 semantic route utterances
-?   ?   ??? services/
-?   ?       ??? model_service.py         # Curated Gemini 2.5 discovery & tier resolution
-?   ??? tests/
-?   ?   ??? test_caches.py
-?   ?   ??? test_dag_and_graphrag.py
-?   ?   ??? test_evolving_ontology.py
-?   ?   ??? test_hybrid_integration.py
-?   ?   ??? test_memory_engine.py
-?   ?   ??? test_routing_pipeline.py
-?   ??? Dockerfile
-?   ??? docker-compose.yaml
-?   ??? .env.example
-?   ??? requirements.txt
-??? frontend/
-?   ??? index.html                       # Enterprise workspace UI shell
-?   ??? script.js                        # SSE streaming, dynamic model picker & memory console
-?   ??? styles.css                       # Dark workspace design system
-?   ??? orb.js                           # Interactive 3D orb renderer
-??? .github/
-?   ??? workflows/
-?       ??? deploy.yaml                  # CI/CD ? pytest ? Docker Hub ? Render & HF Spaces
-??? assets/
-    ??? dualmind_logo.png
+├── app.py                               # Hugging Face Spaces entrypoint mounting FastAPI
+├── requirements.txt                     # Root dependencies for HF Space runtime
+├── backend/
+│   ├── alembic/
+│   │   ├── env.py                       # Alembic environment (SUPABASE_MIGRATION_URL)
+│   │   └── versions/
+│   │       └── 001_memory_engine.py     # pgvector, composite tables, HNSW/GIN & forced RLS
+│   ├── app/
+│   │   ├── main.py                      # FastAPI endpoints (auth, SSE chat, files, memory, GDPR)
+│   │   ├── config.py                    # Environment configuration (Gemini, Supabase, Neo4j, cache)
+│   │   ├── auth.py                      # JWT token creation & verification
+│   │   ├── cache.py                     # 4-layer SHA-256 Direct/Semantic/Retrieval/Embedding caches
+│   │   ├── vector_store.py              # PDF parsing, local embeddings, BM25 & pgvector search
+│   │   ├── models/
+│   │   │   └── schemas.py               # Pydantic request/response schemas
+│   │   ├── memory/
+│   │   │   ├── context_assembler.py     # 4-zone prompt packer & epoch auto-compactor
+│   │   │   ├── db.py                    # Supavisor transaction-local RLS & HNSW helper
+│   │   │   ├── embeddings.py            # Memory embeddings & token counting
+│   │   │   ├── models.py                # SQLAlchemy ORM schema for memory tables
+│   │   │   ├── neo4j_memory.py          # Bi-temporal user knowledge graph (soft invalidation)
+│   │   │   ├── post_turn.py             # Async embed, compaction & anti-poisoning fact extractor
+│   │   │   ├── schemas.py               # Memory domain models
+│   │   │   ├── store.py                 # PostgresMemoryStore + InMemoryMemoryStore
+│   │   │   └── tools.py                 # Server-side tenant-scoped agent memory tools
+│   │   ├── rag/
+│   │   │   ├── closed_domain.py         # PDF document retrieval interface
+│   │   │   ├── dag_executor.py          # Concurrent DAG step execution engine
+│   │   │   ├── graph_rag.py             # Lazy 2-hop Neo4j GraphRAG entity bridging
+│   │   │   ├── hybrid.py                # Core hybrid stream, Gemini SSE client & memory tool loop
+│   │   │   ├── neo4j_graph.py           # Neo4j document graph ingestion & query driver
+│   │   │   ├── ontology.py              # Evolving ontology & alias resolution
+│   │   │   ├── ontology_extractor.py    # Structured triple extraction for GraphRAG
+│   │   │   ├── open_domain.py           # Tavily live web search interface
+│   │   │   └── response_formatter.py    # Grounded formatting & citation handling
+│   │   ├── routing/
+│   │   │   ├── pipeline.py              # 4-tier routing orchestrator
+│   │   │   ├── stage0_gate.py           # Deterministic safety, slash & fast-path gate
+│   │   │   ├── stage1_semantic.py       # Calibrated embedding router
+│   │   │   ├── stage2_modernbert.py     # Multi-head classifier
+│   │   │   ├── stage3_planner.py        # Small-LLM query rewriter & DAG planner
+│   │   │   ├── taxonomy.py              # Canonical intents, retrieval scopes & model tiers
+│   │   │   └── utterances.py            # Stage 1 semantic route utterances
+│   │   └── services/
+│   │       └── model_service.py         # Curated Gemini 2.5 discovery & tier resolution
+│   ├── tests/
+│   │   ├── test_caches.py
+│   │   ├── test_dag_and_graphrag.py
+│   │   ├── test_evolving_ontology.py
+│   │   ├── test_hybrid_integration.py
+│   │   ├── test_memory_engine.py
+│   │   └── test_routing_pipeline.py
+│   ├── Dockerfile
+│   ├── docker-compose.yaml
+│   ├── .env.example
+│   └── requirements.txt
+├── frontend/
+│   ├── index.html                       # Enterprise workspace UI shell
+│   ├── script.js                        # SSE streaming, dynamic model picker & memory console
+│   ├── styles.css                       # Dark workspace design system
+│   └── orb.js                           # Interactive 3D orb renderer
+├── .github/
+│   └── workflows/
+│       └── deploy.yaml                  # CI/CD — pytest → Docker Hub → Render & HF Spaces
+└── assets/
+    └── dualmind_logo.png
 ```
 
 <br/>
@@ -437,7 +437,7 @@ DualMind/
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-CI/CD_Pipeline-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-CI/CD_Pipeline-f97316?style=flat-square" height="22" />
 
 ```mermaid
 flowchart LR
@@ -471,9 +471,9 @@ flowchart LR
 
 <br/>
 
-## <img src="https://img.shields.io/badge/?-License-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/―-License-f97316?style=flat-square" height="22" />
 
-This project is licensed under the MIT License ? see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
 
 <br/>
 
