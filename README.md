@@ -1,6 +1,6 @@
 ---
 title: DualMind
-emoji: 🧠
+emoji: ??
 colorFrom: indigo
 colorTo: purple
 sdk: gradio
@@ -17,30 +17,30 @@ license: mit
 
 # DualMind 
  
-**Agentic Hybrid RAG System — PDF & Web Search — Multi-Intent Routing**
+**Agentic Hybrid GraphRAG Assistant ? Bi-Temporal Memory ? 4-Tier Intent & DAG Routing**
 
-An intelligent conversational AI that combines document-based retrieval with real-time web search,<br/>
-powered by an LLM-driven agentic router that autonomously classifies intent and selects retrieval strategy.
+An enterprise-ready conversational AI that unifies PDF vector/keyword search, Neo4j GraphRAG, and real-time web intelligence,<br/>
+powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SHA-256 caching, and native Google Gemini SSE streaming.
 
 <br/>
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Gemini](https://img.shields.io/badge/Google%20Gemini-LLM-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev)
-[![Supabase](https://img.shields.io/badge/Supabase-pgvector-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
-[![Cohere](https://img.shields.io/badge/Cohere-Rerank-FF4D00?style=for-the-badge&logo=cohere&logoColor=white)](https://cohere.com)
-[![Tavily](https://img.shields.io/badge/Tavily-Search-00B4D8?style=for-the-badge&logo=tavily&logoColor=white)](https://tavily.com)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://docker.com)
-[![GitHub Actions](https://img.shields.io/badge/CI%2FCD-Automated-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/features/actions)
-[![Render](https://img.shields.io/badge/Deploy-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://render.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Gemini](https://img.shields.io/badge/Google%20Gemini-2.5%20Flash%20%2F%20Pro-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev)
+[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%20%2B%20pgvector-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
+[![Neo4j](https://img.shields.io/badge/Neo4j-GraphRAG%20%2B%20Memory-008CC1?style=for-the-badge&logo=neo4j&logoColor=white)](https://neo4j.com)
+[![Cohere](https://img.shields.io/badge/Cohere-Rerank%20v3.5-FF4D00?style=for-the-badge&logo=cohere&logoColor=white)](https://cohere.com)
+[![Tavily](https://img.shields.io/badge/Tavily-Web%20Search-00B4D8?style=for-the-badge&logo=tavily&logoColor=white)](https://tavily.com)
+[![Hugging Face](https://img.shields.io/badge/Deploy-HF%20Spaces-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black)](https://huggingface.co/spaces)
 [![Vercel](https://img.shields.io/badge/Frontend-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com)
+[![GitHub Actions](https://img.shields.io/badge/CI%2FCD-Automated-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/features/actions)
 [![License](https://img.shields.io/badge/License-MIT-3DA639?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE)
 
 </div>
 
 <br/>
 
-## 🎥 DualMind Demo
+## ?? DualMind Demo
 
 https://github.com/user-attachments/assets/9d080bfc-b7ff-47a1-b57a-bdd5bf26b63a
 
@@ -48,42 +48,40 @@ https://github.com/user-attachments/assets/9d080bfc-b7ff-47a1-b57a-bdd5bf26b63a
 
 ---
 
+<br/>
 
-
-
-
-## <img src="https://img.shields.io/badge/―-Features-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-Features-f97316?style=flat-square" height="22" />
 
 <table>
 <tr>
 <td width="50%">
 
-<img src="https://img.shields.io/badge/▸-Agentic_Router-f97316?style=flat-square" height="18" /><br/>
-LLM-powered intent classification across 10 intent types — autonomously decides <em>how</em> to answer every query
+<img src="https://img.shields.io/badge/?-4--Tier_Agentic_Router_&_DAG-f97316?style=flat-square" height="18" /><br/>
+Cascading Stage 0 security/fast-path gate ? Stage 1 semantic router ? Stage 2 classifier ? Stage 3 DAG planner across 7 canonical intents
 
-<img src="https://img.shields.io/badge/▸-PDF_RAG-4299e1?style=flat-square" height="18" /><br/>
-Upload PDFs and query them with hybrid semantic + BM25 keyword retrieval
+<img src="https://img.shields.io/badge/?-Hybrid_PDF_RAG_+_GraphRAG-4299e1?style=flat-square" height="18" /><br/>
+Combines `pgvector` semantic search, BM25 keyword retrieval, and Neo4j 2-hop lazy GraphRAG with evolving ontology extraction
 
-<img src="https://img.shields.io/badge/▸-Web_Search-00B4D8?style=flat-square" height="18" /><br/>
-Real-time web search via Tavily API with automatic fallback when documents lack answers
+<img src="https://img.shields.io/badge/?-Live_Web_+_Cohere_Rerank-00B4D8?style=flat-square" height="18" /><br/>
+Parallel Tavily real-time web search and Cohere `rerank-v3.5` cross-encoder reranking with automatic hybrid web fallback
 
-<img src="https://img.shields.io/badge/▸-Cohere_Reranking-FF4D00?style=flat-square" height="18" /><br/>
-Cross-encoder reranking (rerank-v3.5) for precision-optimized source selection
+<img src="https://img.shields.io/badge/?-Bi--Temporal_Memory_Engine-ed8936?style=flat-square" height="18" /><br/>
+Always-on Memory Diary, branching conversation trees, epoch auto-compaction, and Neo4j + `pgvector` bi-temporal user fact graphs
 
 </td>
 <td width="50%">
 
-<img src="https://img.shields.io/badge/▸-Hybrid_Retrieval-9f7aea?style=flat-square" height="18" /><br/>
-Combines PDF search + web search with intelligent fallback — the system decides the optimal strategy
+<img src="https://img.shields.io/badge/?-4--Zone_Cache--Safe_Context-9f7aea?style=flat-square" height="18" /><br/>
+Strict Zone A?D prefix stability with atomic `tool_use`/`tool_result` preservation and provenance-gated anti-poisoning extraction
 
-<img src="https://img.shields.io/badge/▸-Multi--Session_Chat-48bb78?style=flat-square" height="18" /><br/>
-Persistent conversation history with session management, renaming, and context-aware follow-ups
+<img src="https://img.shields.io/badge/?-4--Layer_SHA--256_Caching-48bb78?style=flat-square" height="18" /><br/>
+Deterministic `DirectCache`, partitioned `SemanticCache` (with numeric guards), `RetrievalCache`, and `EmbeddingCache`
 
-<img src="https://img.shields.io/badge/▸-JWT_Authentication-ed8936?style=flat-square" height="18" /><br/>
-Secure user accounts with bcrypt password hashing and JWT token-based auth
+<img src="https://img.shields.io/badge/?-Sub--Second_Gemini_SSE-4285F4?style=flat-square" height="18" /><br/>
+Native Gemini `:streamGenerateContent` SSE with persistent HTTP pooling, `thinkingBudget` tuning, and parallel DB context prep
 
-<img src="https://img.shields.io/badge/▸-Docker_+_CI/CD-2496ED?style=flat-square" height="18" /><br/>
-Containerized deployment with automated GitHub Actions pipeline — test, build, deploy
+<img src="https://img.shields.io/badge/?-Multi--Tenant_RLS_&_Security-fc8181?style=flat-square" height="18" /><br/>
+Composite `(tenant_id, ...)` keys, forced PostgreSQL RLS (`set_config` local), Neo4j tenant filters, incognito isolation, and GDPR erasure
 
 </td>
 </tr>
@@ -95,62 +93,64 @@ Containerized deployment with automated GitHub Actions pipeline — test, build,
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-How_the_Agentic_Router_Works-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-How_the_4--Tier_Router_&_Context_Engine_Work-f97316?style=flat-square" height="22" />
 
-DualMind's standout feature is its **agentic router** — powered by Google Gemini and tiered routing that autonomously decides three things for every user query:
+DualMind routes every query through a cascading **4-tier intent & model-tier pipeline** (`Auto` selects `gemini-2.5-flash-lite`, `gemini-2.5-flash`, or `gemini-2.5-pro` automatically per query complexity):
 
-| Decision | What it determines | Example |
+| Stage / Component | Purpose | Typical Latency |
 |---|---|---|
-| **Intent** | What the user wants (1 of 10 types) | `FACTUAL_LOOKUP`, `SUMMARIZE`, `CODE_REQUEST` |
-| **Retrieval Mode** | Where to get information | `rag`, `web`, `full_document`, `none` |
-| **Query Rewrite** | Optimized search query | "tell me about chapter 3" → "chapter 3 key concepts" |
+| **Stage 0 ? Fast Gate & WAF** | Prompt-injection guard, slash commands, greeting/meta bypass, modality checks | `< 2 ms` |
+| **Stage 1 ? Semantic Router** | Calibrated embedding similarity (`BAAI/bge-small-en-v1.5`) with single-clause guard | `10?25 ms` |
+| **Stage 2 ? Multi-Head Classifier** | Shared-base intent, retrieval scope, tier, freshness & safety scoring | `CPU / ONNX` |
+| **Stage 3 ? DAG Planner** | Coreference resolution, clarification gate, and parallel multi-step DAG decomposition | `On escalation` |
 
-<br/>
-
-### Intent Classification
-
-The router classifies every query into exactly one of these intents:
+### Canonical Intent Classes
 
 ```
- FACTUAL_LOOKUP               Specific questions about documents or general knowledge
- FACTUAL_LOOKUP_WEB_FALLBACK  Document lookup with automatic web fallback if PDF lacks answers
- SUMMARIZE                    "What's this?", "explain", "overview" — vague document queries
- GENERATE_NOTES               "Make notes", "bullet points", "key takeaways"
- COMPARE                      "Compare X vs Y", "difference between"
- CODE_REQUEST                 Write, fix, explain, or improve code
- WEB_SEARCH                   Needs live data — news, prices, weather, current events
- CASUAL_CHAT                  Greetings, thanks, opinions, general conversation
- CONVERSATION_RECALL          "What did we discuss?", "earlier you said"
- META_QUESTION                "What can you do?", "what formats do you support?"
+ direct         Greetings, general Q&A, memory recall, or diary updates (scoped memory tools)
+ creative_chat  Brainstorming, ideation, and long-form creative writing
+ local_rag      Factual lookup, summarization, or ATS analysis over uploaded PDFs
+ graph_rag      Multi-hop cross-document synthesis & entity comparisons via Neo4j GraphRAG
+ web_search     Fresh real-time web lookup via Tavily
+ code_agent     Code generation, debugging, SQL, and structured data analysis
+ deep_research  Multi-step parallel synthesis combining PDFs, GraphRAG, and live web sources
 ```
 
-<br/>
-
-### Routing Decision Flow
+### Routing & Execution Flow
 
 ```mermaid
 flowchart LR
-    Q["User Query"] --> R["Agentic Router<br/>(Gemini LLM)"]
-    R --> |"intent + mode<br/>+ rewritten query"| D{Retrieval Mode?}
-    
-    D --> |none| CONV["Direct LLM Response<br/>No retrieval needed"]
-    D --> |rag| RAG["Semantic + BM25 Search<br/>→ Cohere Rerank → LLM"]
-    D --> |web| WEB["Tavily Web Search<br/>→ Cohere Rerank → LLM"]
-    D --> |full_document| FULL["Fetch All Chunks<br/>→ Full Context LLM"]
+    Q["User Query"] --> S0["Stage 0<br/>Safety & Fast Gate"]
+    S0 -->|"greeting / slash / block"| EXEC["Scope & Tier Decision"]
+    S0 -->|"needs semantics"| S1["Stage 1<br/>Semantic Router"]
+    S1 -->|"high confidence"| EXEC
+    S1 -->|"ambiguous"| S2["Stage 2<br/>Multi-Head Classifier"]
+    S2 -->|"simple route"| EXEC
+    S2 -->|"compound / coref"| S3["Stage 3<br/>DAG Planner (Gemini)"]
+    S3 --> EXEC
 
-    RAG --> |"low quality<br/>results?"| FALL["Web Fallback"]
-    
+    EXEC --> CACHE{"SHA-256 Cache<br/>Direct / Semantic"}
+    CACHE -->|"hit"| SSE["Native Gemini SSE<br/>Streaming Response"]
+    CACHE -->|"miss & none"| DIRECT["4-Zone Context / Fast Stream"]
+    CACHE -->|"miss & dag"| DAG["Parallel DAG Executor<br/>PDF + GraphRAG + Web"]
+    DAG --> RERANK["Cohere Rerank v3.5<br/>+ U-Shaped Context"]
+    DIRECT --> SSE
+    RERANK --> SSE
+
     style Q fill:#1a1a1a,stroke:#f97316,color:#fff
-    style R fill:#f97316,stroke:#dd6b20,color:#fff
-    style D fill:#1a1a1a,stroke:#f97316,color:#fff
-    style CONV fill:#1a1a1a,stroke:#48bb78,color:#fff
-    style RAG fill:#1a1a1a,stroke:#4299e1,color:#fff
-    style WEB fill:#1a1a1a,stroke:#00B4D8,color:#fff
-    style FULL fill:#1a1a1a,stroke:#9f7aea,color:#fff
-    style FALL fill:#1a1a1a,stroke:#fc8181,color:#fff
+    style S0 fill:#f97316,stroke:#dd6b20,color:#fff
+    style S1 fill:#1a1a1a,stroke:#ed8936,color:#fff
+    style S2 fill:#1a1a1a,stroke:#9f7aea,color:#fff
+    style S3 fill:#1a1a1a,stroke:#4299e1,color:#fff
+    style EXEC fill:#1a1a1a,stroke:#f97316,color:#fff
+    style CACHE fill:#1a1a1a,stroke:#48bb78,color:#fff
+    style DIRECT fill:#1a1a1a,stroke:#48bb78,color:#fff
+    style DAG fill:#1a1a1a,stroke:#4299e1,color:#fff
+    style RERANK fill:#1a1a1a,stroke:#00B4D8,color:#fff
+    style SSE fill:#1a1a1a,stroke:#4285F4,color:#fff
 ```
 
-> The router includes a **deterministic fallback** — if the LLM API call fails, rule-based routing ensures the system still routes correctly.
+> Memory-enabled turns pack prompts in strict prefix stability (**Zone A** immutable persona + sorted tool schemas ? **Zone B** session-frozen Memory Diary ? **Zone C** rolling summary + atomic verbatim branch ? **Zone D** volatile timestamp, U-shaped evidence & query), followed by async post-turn embedding, compaction checks, and provenance-gated fact extraction.
 
 <br/>
 
@@ -158,82 +158,62 @@ flowchart LR
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Architecture-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-Architecture-f97316?style=flat-square" height="22" />
 
 ```mermaid
 flowchart TB
     subgraph CLIENT["CLIENT LAYER"]
-        UI["Frontend<br/>HTML/CSS/JS + Marked + hljs"]
+        UI["Frontend (Vercel)<br/>HTML/CSS/JS + SSE Stream + Memory Console"]
     end
 
     subgraph API["API GATEWAY"]
-        FAST["FastAPI + Uvicorn<br/>Auth | Chat | Upload"]
-        AUTH["JWT + bcrypt"]
+        FAST["FastAPI + Uvicorn<br/>Auth | Chat SSE | Documents | Memory | GDPR"]
+        AUTH["JWT + bcrypt + Workspace Isolation"]
     end
 
-    subgraph CORE["CORE ORCHESTRATION"]
-        ROUTER["Agentic Router<br/>Intent + Mode + Rewrite"]
-        GENERATOR["Answer Generator"]
+    subgraph CORE["CORE ORCHESTRATION & CACHING"]
+        ROUTER["4-Tier Intent Router + DAG Executor"]
+        CTX["4-Zone Context Assembler + Compactor"]
+        CACHE["4-Layer SHA-256 Cache<br/>Direct | Semantic | Retrieval | Embedding"]
+        MOD["ModelService (Gemini 2.5 Auto / Pin)"]
     end
 
-    subgraph RETRIEVAL["RETRIEVAL LAYER"]
-        PDF["PDF Search"]
-        SEMANTIC["Semantic Search<br/>pgvector cosine similarity"]
-        KEYWORD["Keyword Search<br/>BM25 scoring"]
-        WEB["Web Search"]
+    subgraph RETRIEVAL["HYBRID RETRIEVAL & MEMORY TOOLS"]
+        SEMANTIC["pgvector Semantic Search"]
+        KEYWORD["BM25 + FTS Search"]
+        GRAPHRAG["Neo4j 2-Hop GraphRAG + Ontology"]
+        MEMTOOLS["Memory Tools<br/>conversation_search | memory_search | diary"]
+        WEB["Tavily Web Search"]
         RERANK["Cohere Rerank v3.5"]
     end
 
-    subgraph DATA["DATA LAYER"]
-        SUPABASE["Supabase PostgreSQL<br/>Users | Sessions | Messages"]
-        VECTOR["Supabase pgvector<br/>Embeddings + Chunks"]
-        EMBED["paraphrase-MiniLM-L3-v2<br/>Local Embeddings"]
+    subgraph DATA["DATA & GRAPH LAYER (MULTI-TENANT RLS)"]
+        SUPABASE["Supabase PostgreSQL 16 + Alembic<br/>Users | Sessions | Conversations | Messages | Diary | Facts"]
+        VECTOR["Supabase pgvector (HNSW)<br/>Document Chunks + Memory Embeddings"]
+        NEO4J["Neo4j AuraDB<br/>Document Graph + Bi-Temporal User Graph"]
     end
 
-    subgraph EXTERNAL["EXTERNAL SERVICES"]
-        GEMINI["Google Gemini API<br/>Gemini 2.0 Flash"]
-        TAVILY["Tavily API"]
-        COHERE["Cohere API"]
+    subgraph EXTERNAL["EXTERNAL AI SERVICES"]
+        GEMINI["Google Gemini API<br/>2.5 Flash / 2.5 Pro / 2.5 Flash-Lite"]
+        TAVILY["Tavily Search API"]
+        COHERE["Cohere Rerank API"]
     end
 
-    subgraph DEPLOY["DEPLOYMENT"]
-        GHA["GitHub Actions"]
-        DOCKER["Docker Hub"]
-        RENDER["Render"]
-        VERCEL["Vercel"]
-    end
-
-    UI -->|"1. POST /messages"| FAST
-    FAST -->|"2. Forward query"| ROUTER
-    ROUTER -->|"3. Classify intent"| GEMINI
-    GEMINI -->|"4. intent + mode + query"| ROUTER
-    ROUTER -->|"5. Rewritten query"| PDF
-    ROUTER -->|"5. Rewritten query"| WEB
-    
-    PDF -->|semantic path| SEMANTIC
-    PDF -->|keyword path| KEYWORD
-    SEMANTIC -->|generate embedding| EMBED
-    EMBED -->|cosine similarity| VECTOR
-    VECTOR -->|chunks + scores| SEMANTIC
-    KEYWORD -->|fetch + BM25 score| SUPABASE
-    
-    SEMANTIC -->|ranked chunks| RERANK
-    KEYWORD -->|ranked chunks| RERANK
-    WEB -->|search| TAVILY
-    TAVILY -->|results| WEB
-    WEB -->|results| RERANK
-    RERANK -->|rerank| COHERE
-    COHERE -->|scores| RERANK
-    
-    RERANK -->|top sources| GENERATOR
-    GENERATOR -->|generate answer| GEMINI
-    GEMINI -->|answer| GENERATOR
-    GENERATOR -->|response| FAST
-    FAST -->|"6. Answer + sources"| UI
-    
-    GHA -->|build + push| DOCKER
-    DOCKER -->|pull| RENDER
-    UI -->|deploy| VERCEL
+    UI -->|"SSE Stream / REST"| FAST
+    FAST --> AUTH
+    FAST --> ROUTER
+    ROUTER --> CACHE
+    ROUTER --> CTX
+    ROUTER --> MOD
+    ROUTER --> SEMANTIC & KEYWORD & GRAPHRAG & WEB
+    CTX --> MEMTOOLS
+    SEMANTIC & KEYWORD & WEB --> RERANK
+    MEMTOOLS --> SUPABASE & NEO4J
+    SEMANTIC & KEYWORD --> VECTOR
+    GRAPHRAG --> NEO4J
+    CTX & RERANK --> GEMINI
+    WEB --> TAVILY
+    RERANK --> COHERE
 
     style CLIENT fill:#667eea,stroke:#5a67d8,stroke-width:2px,color:#fff
     style API fill:#48bb78,stroke:#38a169,stroke-width:2px,color:#fff
@@ -241,7 +221,6 @@ flowchart TB
     style RETRIEVAL fill:#4299e1,stroke:#3182ce,stroke-width:2px,color:#fff
     style DATA fill:#9f7aea,stroke:#805ad5,stroke-width:2px,color:#fff
     style EXTERNAL fill:#fc8181,stroke:#f56565,stroke-width:2px,color:#fff
-    style DEPLOY fill:#a0aec0,stroke:#718096,stroke-width:2px,color:#fff
 ```
 
 <br/>
@@ -250,44 +229,39 @@ flowchart TB
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Tech_Stack-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-Tech_Stack-f97316?style=flat-square" height="22" />
 
-### Backend
+### Backend, Memory & AI
 
 | Technology | Purpose |
 |---|---|
-| **FastAPI + Uvicorn** | Async web framework + ASGI server |
-| **Google Gemini API** | LLM inference (Gemini 2.0 Flash / 1.5 Pro) |
-| **Supabase PostgreSQL** | Relational database — users, sessions, messages |
-| **Supabase pgvector** | Vector database — semantic similarity search |
-| **SentenceTransformers** | Local embedding model (paraphrase-MiniLM-L3-v2) |
-| **BM25 (Custom)** | Keyword-based lexical retrieval with IDF scoring |
-| **Cohere API** | Cross-encoder result reranking (rerank-v3.5) |
-| **Tavily API** | Real-time web search |
-| **PyPDF** | PDF text extraction and chunking |
-| **JWT + bcrypt** | Token authentication + password hashing |
-| **Pydantic** | Request/response schema validation |
+| **FastAPI + Uvicorn** | Async web framework, SSE streaming endpoints, and background post-turn workers |
+| **Google Gemini API** | Native Gemini SSE inference (`gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`) with `thinkingConfig` control |
+| **Supabase PostgreSQL 16 + `pgvector`** | Primary multi-tenant DB with forced RLS, Supavisor transaction context, FTS, and HNSW vector indexes |
+| **SQLAlchemy 2 + Alembic + `psycopg`** | Declarative ORM models and automated schema migrations (`001_memory_engine`) |
+| **Neo4j AuraDB** | Document knowledge graph (lazy 2-hop GraphRAG + evolving ontology) and bi-temporal user memory graph |
+| **4-Layer SHA-256 Cache** | In-memory `DirectCache`, partitioned `SemanticCache`, `RetrievalCache`, and `EmbeddingCache` |
+| **Cohere API (`rerank-v3.5`)** | Cross-encoder reranking across PDF and web sources |
+| **Tavily API** | Real-time web search and deep research fallback |
+| **SentenceTransformers / FastEmbed** | Local embeddings and Stage 1 semantic routing |
+| **PyPDF + JWT + bcrypt + Pydantic** | PDF ingestion, token auth, password hashing, and strict schema validation |
 
 ### Frontend
 
 | Technology | Purpose |
 |---|---|
-| **HTML5 / CSS3** | UI structure and styling |
-| **Vanilla JavaScript** | Core application logic |
-| **Marked.js** | Markdown rendering |
-| **Highlight.js** | Code syntax highlighting |
-| **Font Awesome** | UI icons |
-| **DM Sans + JetBrains Mono** | Typography (Google Fonts) |
+| **HTML5 / CSS3 / Vanilla JS** | Enterprise workspace UI, SSE streaming renderer, Memory Diary & Cache Telemetry modal |
+| **Marked.js + DOMPurify + Highlight.js** | Sanitized markdown rendering and code syntax highlighting |
+| **Plus Jakarta Sans + Inter + JetBrains Mono** | Modern UI & monospace typography |
 
-### DevOps
+### DevOps & Hosting
 
 | Tool | Purpose |
 |---|---|
-| **Docker** | Containerization |
-| **GitHub Actions** | CI/CD — test, build, push, deploy |
-| **Docker Hub** | Container registry |
-| **Render** | Backend hosting |
-| **Vercel** | Frontend hosting |
+| **Docker** | Backend containerization |
+| **GitHub Actions** | Automated CI/CD ? `pytest` suite, Docker Hub build, Render deploy, and HF Space sync |
+| **Hugging Face Spaces** | Managed Python 3.11 backend hosting (mounted via [`app.py`](app.py)) |
+| **Vercel** | Global edge hosting for [`frontend/`](frontend/) |
 
 <br/>
 
@@ -295,13 +269,13 @@ flowchart TB
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Quick_Start-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-Quick_Start-f97316?style=flat-square" height="22" />
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.11+ and Node.js (optional for JS syntax checks)
 - Docker (optional, for containerized deployment)
-- API keys: [Google Gemini](https://aistudio.google.com), [Tavily](https://tavily.com), [Cohere](https://dashboard.cohere.com), [Supabase](https://supabase.com)
+- Service credentials: [Google Gemini](https://aistudio.google.com), [Supabase](https://supabase.com), [Neo4j AuraDB](https://neo4j.com/cloud/aura/), [Tavily](https://tavily.com), [Cohere](https://dashboard.cohere.com)
 
 ### 1. Clone the repository
 
@@ -310,79 +284,46 @@ git clone https://github.com/ajayraj30002/DualMind.git
 cd DualMind
 ```
 
-### 2. Set up environment variables
+### 2. Configure environment variables
 
-Create a `.env` file in the `backend/` directory (see [`backend/.env.example`](backend/.env.example)):
+Copy [`backend/.env.example`](backend/.env.example) to `backend/.env` and fill in your credentials:
 
 ```env
-# LLM
+# LLM (Google Gemini)
 GEMINI_API_KEY=your_gemini_api_key
+LLM_MODEL=gemini-2.5-flash
 
-# Search
+# Search & Reranking
 TAVILY_API_KEY=your_tavily_api_key
-
-# Reranking
 COHERE_API_KEY=your_cohere_api_key
+COHERE_RERANK_MODEL=rerank-v3.5
 
-# Database (Supabase)
-SUPABASE_URL=https://your-project.supabase.co
+# Supabase REST & PostgreSQL (Supavisor Pool + Direct Migration URL)
+SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_ANON_KEY=your_supabase_anon_key
 SUPABASE_JWT_SECRET=your_supabase_jwt_secret
+SUPABASE_DB_URL=postgresql+psycopg://postgres.your-project-ref:password@aws-0-region.pooler.supabase.com:6543/postgres
+SUPABASE_MIGRATION_URL=postgresql+psycopg://postgres:password@db.your-project-ref.supabase.co:5432/postgres
 
-# Authentication
+# Neo4j AuraDB (GraphRAG + Bi-Temporal Memory Graph)
+NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your_neo4j_password
+NEO4J_DATABASE=neo4j
+
+# Auth & Runtime Security
 JWT_SECRET_KEY=your_jwt_secret_key
-JWT_ALGORITHM=HS256
-JWT_EXPIRY_MINUTES=60
-
-# CORS
+ALLOW_SELF_SIGNUP=false
 ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5500
 ```
 
-### 3. Supabase setup
+### 3. Run database migrations (Alembic + Supabase)
 
-Enable the **pgvector** extension in your Supabase project and create the required tables:
+Run the SQLAlchemy/Alembic migration to enable `pgvector`, create all composite-key memory tables (`conversations`, `messages`, `user_memory_diary`, `user_memory_facts`), HNSW/GIN indexes, and forced Row-Level Security policies:
 
-```sql
--- Enable vector extension
-CREATE EXTENSION IF NOT EXISTS vector;
-
--- Users table
-CREATE TABLE users (
-    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    email TEXT UNIQUE NOT NULL,
-    hashed_password TEXT NOT NULL,
-    full_name TEXT,
-    created_at TIMESTAMPTZ DEFAULT now()
-);
-
--- Document chunks with vector embeddings
-CREATE TABLE document_chunks (
-    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    user_id UUID REFERENCES users(id),
-    filename TEXT NOT NULL,
-    chunk_text TEXT NOT NULL,
-    chunk_index INTEGER,
-    embedding VECTOR(384)
-);
-
--- Vector similarity search function
-CREATE OR REPLACE FUNCTION match_documents(
-    query_embedding VECTOR(384),
-    match_user_id UUID,
-    match_count INT DEFAULT 5
-) RETURNS TABLE (
-    chunk_text TEXT,
-    filename TEXT,
-    chunk_index INT,
-    similarity FLOAT
-) AS $$
-    SELECT chunk_text, filename, chunk_index,
-           1 - (embedding <=> query_embedding) AS similarity
-    FROM document_chunks
-    WHERE user_id = match_user_id
-    ORDER BY embedding <=> query_embedding
-    LIMIT match_count;
-$$ LANGUAGE sql;
+```bash
+cd backend
+alembic upgrade head
 ```
 
 ### 4a. Run with Docker
@@ -392,7 +333,7 @@ cd backend
 docker-compose up --build
 ```
 
-### 4b. Run without Docker
+### 4b. Run locally without Docker
 
 ```bash
 cd backend
@@ -400,12 +341,15 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-### 5. Open the frontend
-
-Open `frontend/index.html` in your browser, or serve it with any static file server:
+### 5. Run tests & serve frontend
 
 ```bash
-cd frontend
+# Backend unit & integration test suite
+cd backend
+python -m pytest tests/ -v
+
+# Serve the frontend locally
+cd ../frontend
 python -m http.server 5500
 ```
 
@@ -415,38 +359,76 @@ python -m http.server 5500
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Project_Structure-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-Project_Structure-f97316?style=flat-square" height="22" />
 
 ```
 DualMind/
-├── backend/
-│   ├── app/
-│   │   ├── main.py                  # FastAPI application — all REST endpoints
-│   │   ├── config.py                # Environment variables and settings
-│   │   ├── auth.py                  # JWT token creation and verification
-│   │   ├── vector_store.py          # Embeddings, semantic search, BM25, PDF processing
-│   │   ├── models/
-│   │   │   └── schemas.py           # Pydantic request/response models
-│   │   └── rag/
-│   │       ├── hybrid.py            # Agentic router + RAG pipeline + answer generation
-│   │       ├── closed_domain.py     # PDF document search interface
-│   │       ├── open_domain.py       # Tavily web search interface
-│   │       └── response_formatter.py # Smart response formatting and source attribution
-│   ├── tests/
-│   │   ├── test_main.py             # API endpoint tests
-│   │   └── test_hybrid_routing.py   # Agentic router unit tests
-│   ├── Dockerfile
-│   ├── docker-compose.yaml
-│   └── requirements.txt
-├── frontend/
-│   ├── index.html                   # Complete UI — login, chat, sidebar, document management
-│   ├── script.js                    # Client logic — auth, sessions, messaging, file upload
-│   └── styles.css                   # Styling
-├── .github/
-│   └── workflows/
-│       └── deploy.yaml              # CI/CD — test → build → push → deploy
-└── assets/
-    └── dualmind_logo.png
+??? app.py                               # Hugging Face Spaces entrypoint mounting FastAPI
+??? requirements.txt                     # Root dependencies for HF Space runtime
+??? backend/
+?   ??? alembic/
+?   ?   ??? env.py                       # Alembic environment (SUPABASE_MIGRATION_URL)
+?   ?   ??? versions/
+?   ?       ??? 001_memory_engine.py     # pgvector, composite tables, HNSW/GIN & forced RLS
+?   ??? app/
+?   ?   ??? main.py                      # FastAPI endpoints (auth, SSE chat, files, memory, GDPR)
+?   ?   ??? config.py                    # Environment configuration (Gemini, Supabase, Neo4j, cache)
+?   ?   ??? auth.py                      # JWT token creation & verification
+?   ?   ??? cache.py                     # 4-layer SHA-256 Direct/Semantic/Retrieval/Embedding caches
+?   ?   ??? vector_store.py              # PDF parsing, local embeddings, BM25 & pgvector search
+?   ?   ??? models/
+?   ?   ?   ??? schemas.py               # Pydantic request/response schemas
+?   ?   ??? memory/
+?   ?   ?   ??? context_assembler.py     # 4-zone prompt packer & epoch auto-compactor
+?   ?   ?   ??? db.py                    # Supavisor transaction-local RLS & HNSW helper
+?   ?   ?   ??? embeddings.py            # Memory embeddings & token counting
+?   ?   ?   ??? models.py                # SQLAlchemy ORM schema for memory tables
+?   ?   ?   ??? neo4j_memory.py          # Bi-temporal user knowledge graph (soft invalidation)
+?   ?   ?   ??? post_turn.py             # Async embed, compaction & anti-poisoning fact extractor
+?   ?   ?   ??? schemas.py               # Memory domain models
+?   ?   ?   ??? store.py                 # PostgresMemoryStore + InMemoryMemoryStore
+?   ?   ?   ??? tools.py                 # Server-side tenant-scoped agent memory tools
+?   ?   ??? rag/
+?   ?   ?   ??? closed_domain.py         # PDF document retrieval interface
+?   ?   ?   ??? dag_executor.py          # Concurrent DAG step execution engine
+?   ?   ?   ??? graph_rag.py             # Lazy 2-hop Neo4j GraphRAG entity bridging
+?   ?   ?   ??? hybrid.py                # Core hybrid stream, Gemini SSE client & memory tool loop
+?   ?   ?   ??? neo4j_graph.py           # Neo4j document graph ingestion & query driver
+?   ?   ?   ??? ontology.py              # Evolving ontology & alias resolution
+?   ?   ?   ??? ontology_extractor.py    # Structured triple extraction for GraphRAG
+?   ?   ?   ??? open_domain.py           # Tavily live web search interface
+?   ?   ?   ??? response_formatter.py    # Grounded formatting & citation handling
+?   ?   ??? routing/
+?   ?   ?   ??? pipeline.py              # 4-tier routing orchestrator
+?   ?   ?   ??? stage0_gate.py           # Deterministic safety, slash & fast-path gate
+?   ?   ?   ??? stage1_semantic.py       # Calibrated embedding router
+?   ?   ?   ??? stage2_modernbert.py     # Multi-head classifier
+?   ?   ?   ??? stage3_planner.py        # Small-LLM query rewriter & DAG planner
+?   ?   ?   ??? taxonomy.py              # Canonical intents, retrieval scopes & model tiers
+?   ?   ?   ??? utterances.py            # Stage 1 semantic route utterances
+?   ?   ??? services/
+?   ?       ??? model_service.py         # Curated Gemini 2.5 discovery & tier resolution
+?   ??? tests/
+?   ?   ??? test_caches.py
+?   ?   ??? test_dag_and_graphrag.py
+?   ?   ??? test_evolving_ontology.py
+?   ?   ??? test_hybrid_integration.py
+?   ?   ??? test_memory_engine.py
+?   ?   ??? test_routing_pipeline.py
+?   ??? Dockerfile
+?   ??? docker-compose.yaml
+?   ??? .env.example
+?   ??? requirements.txt
+??? frontend/
+?   ??? index.html                       # Enterprise workspace UI shell
+?   ??? script.js                        # SSE streaming, dynamic model picker & memory console
+?   ??? styles.css                       # Dark workspace design system
+?   ??? orb.js                           # Interactive 3D orb renderer
+??? .github/
+?   ??? workflows/
+?       ??? deploy.yaml                  # CI/CD ? pytest ? Docker Hub ? Render & HF Spaces
+??? assets/
+    ??? dualmind_logo.png
 ```
 
 <br/>
@@ -455,14 +437,15 @@ DualMind/
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-CI/CD_Pipeline-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-CI/CD_Pipeline-f97316?style=flat-square" height="22" />
 
 ```mermaid
 flowchart LR
-    A["Push to main"] --> B["Run Tests<br/>pytest + coverage"]
+    A["Push to main"] --> B["Run Tests<br/>py_compile + pytest"]
     B --> C["Build Docker Image"]
     C --> D["Push to Docker Hub"]
     D --> E["Deploy Backend<br/>Render"]
+    A --> HF["Deploy Backend<br/>Hugging Face Spaces"]
     A --> F["Deploy Frontend<br/>Vercel"]
     
     style A fill:#1a1a1a,stroke:#f97316,color:#fff
@@ -470,14 +453,16 @@ flowchart LR
     style C fill:#1a1a1a,stroke:#2496ED,color:#fff
     style D fill:#1a1a1a,stroke:#2496ED,color:#fff
     style E fill:#1a1a1a,stroke:#46E3B7,color:#fff
+    style HF fill:#1a1a1a,stroke:#FFD21E,color:#fff
     style F fill:#1a1a1a,stroke:#000,color:#fff
 ```
 
 | Job | Trigger | What it does |
 |---|---|---|
-| **Test** | Every push & PR | Runs `pytest` with coverage report |
-| **Build & Push** | Push to `main` | Builds Docker image, pushes to Docker Hub |
-| **Deploy Backend** | After build | Triggers Render deployment, verifies health check |
+| **Test** | Every push & PR | Runs `py_compile` and `pytest tests/ -v --cov=app` |
+| **Build & Push** | Push to `main` | Builds backend Docker image and pushes to Docker Hub |
+| **Deploy Render** | After build | Triggers Render deployment and verifies `/health` |
+| **Deploy HF Space** | Push to `main` | Syncs `backend/`, `app.py`, `requirements.txt` & `README.md` to Hugging Face Spaces |
 | **Deploy Frontend** | Push to `main` | Automatic Vercel deployment |
 
 <br/>
@@ -486,9 +471,9 @@ flowchart LR
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-License-f97316?style=flat-square" height="22" />
+## <img src="https://img.shields.io/badge/?-License-f97316?style=flat-square" height="22" />
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License ? see the [LICENSE](LICENSE) file for details.
 
 <br/>
 

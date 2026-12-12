@@ -547,10 +547,6 @@ function buildTelemetryChips(routingMeta) {
     } else if (Array.isArray(routingMeta.retrieval_cache_hits) && routingMeta.retrieval_cache_hits.length > 0) {
         chips.push('<span class="telemetry-chip cache-hit" title="SHA-256 Retrieval Cache hit"><i class="fas fa-database"></i> Retrieval Cache</span>');
     }
-    if (routingMeta.intent) {
-        const stageTag = routingMeta.exit_stage !== undefined ? `S${routingMeta.exit_stage} \u00b7 ` : '';
-        chips.push(`<span class="telemetry-chip" title="4-Tier Router classification"><i class="fas fa-route"></i> ${escapeHtml(stageTag + routingMeta.intent)}</span>`);
-    }
     return chips.join('');
 }
 

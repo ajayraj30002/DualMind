@@ -233,3 +233,45 @@ def test_gemini_candidates_skip_retired_and_preserve_primary_error(monkeypatch):
     assert "Quota exceeded on 2.5-flash-lite" in hybrid._last_llm_error
     assert all("gemini-1.5-" not in u for u in tried_urls)
 
+
+def test_greeting_fast_path_skips_memory_tool_loop_and_disables_thinking(monkeypatch):
+    async def forbidden_loop(*args, **kwargs):
+        raise AssertionError("Pure greetings should stream directly instead of blocking on memory tool loop")
+
+    async def fast_stream(system_prompt, user_prompt, temperature=0.2, max_tokens=1500, model=None):
+        yield "Hi! How can I help?"
+
+    monkeypatch.setattr(hybrid, "run_memory_tool_loop", forbidden_loop)
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fast_stream)
+    hybrid._query_cache.clear()
+    hybrid.get_cache_manager().clear_all()
+
+    res = asyncio.run(
+        hybrid.hybrid_search(
+            question="hi",
+            user_id="u_fast",
+            tenant_id="t_fast",
+            conversation_id="conv_fast",
+        )
+    )
+    assert res["answer"] == "Hi! How can I help?"
+    assert res["routing_metadata"]["sub_intent"] == "greeting"
+
+    flash_cfg = hybrid._generation_config("gemini-2.5-flash", 0.4, 2048)
+    assert flash_cfg["thinkingConfig"] == {"thinkingBudget": 0}
+    flash_lite_cfg = hybrid._generation_config("gemini-2.5-flash-lite", 0.4, 1500)
+    assert flash_lite_cfg["thinkingConfig"] == {"thinkingBudget": 0}
+    pro_cfg = hybrid._generation_config("gemini-2.5-pro", 0.2, 1024)
+    assert pro_cfg["thinkingConfig"] == {"thinkingBudget": 128}
+
+    # General direct question without personal memory cues also streams directly
+    res_general = asyncio.run(
+        hybrid.hybrid_search(
+            question="/direct explain what an HTTP 429 status code means",
+            user_id="u_fast",
+            tenant_id="t_fast",
+            conversation_id="conv_fast",
+        )
+    )
+    assert res_general["answer"] == "Hi! How can I help?"
+

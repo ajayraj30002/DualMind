@@ -376,38 +376,59 @@ async def get_messages(session_id: str, current_user: dict = Depends(get_current
 
 
 def _prepare_session_context(session_id: str, user_id: str) -> tuple:
-    """Validate session ownership, load recent conversation turns, and list session docs."""
-    session = supabase.table("chat_sessions")\
-        .select("*")\
-        .eq("id", session_id)\
-        .eq("user_id", user_id)\
-        .execute()
-    if not session.data:
-        raise HTTPException(404, "Session not found")
+    """Validate session ownership, load recent conversation turns, and list session docs in parallel."""
+    from concurrent.futures import ThreadPoolExecutor
 
-    previous = supabase.table("chat_messages")\
-        .select("*")\
-        .eq("session_id", session_id)\
-        .execute()
-    prev_list = previous.data if previous.data else []
-    prev_list.sort(key=lambda x: x.get('created_at', ''))
-    context_messages = prev_list[-10:] if len(prev_list) > 10 else prev_list
+    def _fetch_session():
+        return (
+            supabase.table("chat_sessions")
+            .select("*")
+            .eq("id", session_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+
+    def _fetch_recent_messages():
+        return (
+            supabase.table("chat_messages")
+            .select("role,content,created_at")
+            .eq("session_id", session_id)
+            .order("created_at", desc=True)
+            .limit(10)
+            .execute()
+        )
+
+    def _fetch_session_docs():
+        try:
+            return (
+                supabase.table("session_documents")
+                .select("user_documents(filename)")
+                .eq("session_id", session_id)
+                .execute()
+            )
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fut_sess = pool.submit(_fetch_session)
+        fut_msgs = pool.submit(_fetch_recent_messages)
+        fut_docs = pool.submit(_fetch_session_docs)
+        session = fut_sess.result()
+        if not session.data:
+            raise HTTPException(404, "Session not found")
+        previous = fut_msgs.result()
+        docs_resp = fut_docs.result()
+
+    prev_list = list(reversed(previous.data)) if (previous and previous.data) else []
     conversation_context = "\n".join(
-        f"{msg['role'].upper()}: {msg['content']}" for msg in context_messages
+        f"{msg['role'].upper()}: {msg['content']}" for msg in prev_list
     )
 
     available_docs: List[str] = []
-    try:
-        docs_resp = supabase.table("session_documents")\
-            .select("user_documents(filename)")\
-            .eq("session_id", session_id)\
-            .execute()
-        for item in docs_resp.data or []:
-            ud = item.get("user_documents")
-            if isinstance(ud, dict) and ud.get("filename"):
-                available_docs.append(ud["filename"])
-    except Exception:
-        pass
+    for item in (docs_resp.data if docs_resp else None) or []:
+        ud = item.get("user_documents")
+        if isinstance(ud, dict) and ud.get("filename"):
+            available_docs.append(ud["filename"])
 
     return session, conversation_context, available_docs
 
@@ -526,6 +547,44 @@ def _finalize_memory_turn_background(
         print(f"Post-turn memory pipeline warning: {exc}")
 
 
+async def _prepare_turn_and_persist_user_msg(
+    *,
+    session_id: str,
+    query_request: QueryRequest,
+    current_user: dict,
+):
+    """Load session context + record user turn in parallel, and overlap Supabase chat_messages insert."""
+    tenant_id = _resolve_tenant_id(current_user)
+    (session, conversation_context, available_docs), (mem_store, user_mem_msg) = await asyncio.gather(
+        asyncio.to_thread(_prepare_session_context, session_id, current_user["user_id"]),
+        asyncio.to_thread(
+            _record_user_turn_in_memory,
+            tenant_id=tenant_id,
+            user_id=current_user["user_id"],
+            session_id=session_id,
+            question=query_request.question,
+            is_incognito=query_request.incognito,
+            workspace_id=query_request.workspace_id,
+            parent_message_id=query_request.parent_message_id,
+        ),
+    )
+
+    user_msg_save_task = None
+    if not query_request.incognito:
+        user_message: Dict[str, Any] = {
+            "session_id": session_id,
+            "role": "user",
+            "content": query_request.question,
+        }
+        if query_request.uploaded_document:
+            user_message["metadata"] = {"filename": query_request.uploaded_document}
+        user_msg_save_task = asyncio.create_task(
+            asyncio.to_thread(lambda msg=user_message: supabase.table("chat_messages").insert(msg).execute())
+        )
+
+    return tenant_id, session, conversation_context, available_docs, mem_store, user_mem_msg, user_msg_save_task
+
+
 @app.post("/chat/sessions/{session_id}/messages")
 async def send_message(
     session_id: str,
@@ -534,29 +593,17 @@ async def send_message(
     current_user: dict = Depends(get_current_user)
 ):
     """Send a chat message routed via the 4-tier intent classification pipeline."""
-    session, conversation_context, available_docs = _prepare_session_context(
-        session_id, current_user["user_id"]
+    (
+        tenant_id,
+        session,
+        conversation_context,
+        available_docs,
+        mem_store,
+        user_mem_msg,
+        user_msg_save_task,
+    ) = await _prepare_turn_and_persist_user_msg(
+        session_id=session_id, query_request=query_request, current_user=current_user
     )
-    tenant_id = _resolve_tenant_id(current_user)
-    mem_store, user_mem_msg = _record_user_turn_in_memory(
-        tenant_id=tenant_id,
-        user_id=current_user["user_id"],
-        session_id=session_id,
-        question=query_request.question,
-        is_incognito=query_request.incognito,
-        workspace_id=query_request.workspace_id,
-        parent_message_id=query_request.parent_message_id,
-    )
-    
-    if not query_request.incognito:
-        user_message = {
-            "session_id": session_id,
-            "role": "user",
-            "content": query_request.question
-        }
-        if query_request.uploaded_document:
-            user_message["metadata"] = {"filename": query_request.uploaded_document}
-        supabase.table("chat_messages").insert(user_message).execute()
     
     result = await hybrid_search(
         question=query_request.question,
@@ -578,6 +625,8 @@ async def send_message(
     )
     
     if not query_request.incognito:
+        if user_msg_save_task is not None:
+            await user_msg_save_task
         supabase.table("chat_messages").insert({
             "session_id": session_id,
             "role": "assistant",
@@ -616,29 +665,17 @@ async def send_message_stream(
     Returns text/event-stream chunks formatted as `data: {...}\n\n`.
     Persists user message immediately (unless incognito=true), and assistant message upon completion.
     """
-    session, conversation_context, available_docs = _prepare_session_context(
-        session_id, current_user["user_id"]
+    (
+        tenant_id,
+        session,
+        conversation_context,
+        available_docs,
+        mem_store,
+        user_mem_msg,
+        user_msg_save_task,
+    ) = await _prepare_turn_and_persist_user_msg(
+        session_id=session_id, query_request=query_request, current_user=current_user
     )
-    tenant_id = _resolve_tenant_id(current_user)
-    mem_store, user_mem_msg = _record_user_turn_in_memory(
-        tenant_id=tenant_id,
-        user_id=current_user["user_id"],
-        session_id=session_id,
-        question=query_request.question,
-        is_incognito=query_request.incognito,
-        workspace_id=query_request.workspace_id,
-        parent_message_id=query_request.parent_message_id,
-    )
-    
-    if not query_request.incognito:
-        user_message = {
-            "session_id": session_id,
-            "role": "user",
-            "content": query_request.question
-        }
-        if query_request.uploaded_document:
-            user_message["metadata"] = {"filename": query_request.uploaded_document}
-        supabase.table("chat_messages").insert(user_message).execute()
 
     async def event_generator():
         final_answer = ""
@@ -682,6 +719,11 @@ async def send_message_stream(
                 yield f"data: {json.dumps(event)}\n\n"
 
             if not query_request.incognito:
+                if user_msg_save_task is not None:
+                    try:
+                        await user_msg_save_task
+                    except Exception as e:
+                        print(f"Error saving user streamed message: {e}")
                 try:
                     supabase.table("chat_messages").insert({
                         "session_id": session_id,

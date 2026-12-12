@@ -152,12 +152,14 @@ class ContextAssembler:
         conversation_id: str,
         scope_id: Optional[str] = None,
         force_refresh: bool = False,
+        conv: Optional[Any] = None,
     ) -> str:
         """
         Freeze Memory Diary into `conversations.session_metadata['frozen_diary']` once
         at session start so mid-session diary updates never bust Zone B's prompt cache.
         """
-        conv = self.store.get_conversation(tenant_id, user_id, conversation_id)
+        if conv is None:
+            conv = self.store.get_conversation(tenant_id, user_id, conversation_id)
         if conv is None:
             blocks = self.store.get_diary_blocks(tenant_id, user_id, scope_id)
             return format_diary_blocks(blocks)
@@ -202,7 +204,7 @@ class ContextAssembler:
             zone_b_text = "(Incognito session: Memory Diary disabled.)"
         else:
             zone_b_text = self.load_or_freeze_zone_b(
-                tenant_id, user_id, conv.conversation_id, scope_id=workspace_id
+                tenant_id, user_id, conv.conversation_id, scope_id=workspace_id, conv=conv
             )
 
         # Zone C (summary checkpoint + append-only active branch verbatim tail)

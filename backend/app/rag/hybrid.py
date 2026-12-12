@@ -113,9 +113,27 @@ def _get_dynamic_gemini_models(api_key: str) -> List[str]:
     return fallback
 
 
+_CANONICAL_GEMINI_GA = (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+)
+
 def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 4) -> List[str]:
     """Build an ordered list of active Gemini models starting with the requested/routed model."""
     clean_model = _normalize_gemini_model(requested_model)
+    # Fast-path canonical GA models on cold start without blocking on a ListModels HTTP round-trip
+    if not _cached_gemini_models and clean_model in _CANONICAL_GEMINI_GA:
+        candidates = [clean_model]
+        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"):
+            if m not in candidates:
+                candidates.append(m)
+            if len(candidates) >= max_candidates:
+                break
+        return candidates
+
     active_models = _get_dynamic_gemini_models(api_key)
     candidates: List[str] = []
     if clean_model in active_models:
@@ -152,6 +170,7 @@ def _extract_google_error(resp: httpx.Response) -> str:
 
 
 _shared_httpx_client: Optional[httpx.Client] = None
+_loop_async_clients: Dict[int, httpx.AsyncClient] = {}
 
 def _get_httpx_client() -> httpx.Client:
     global _shared_httpx_client
@@ -161,6 +180,58 @@ def _get_httpx_client() -> httpx.Client:
             limits=httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=60.0),
         )
     return _shared_httpx_client
+
+
+def _get_async_httpx_client() -> httpx.AsyncClient:
+    """Return a loop-scoped keep-alive AsyncClient so TLS connections are reused in production."""
+    loop = asyncio.get_running_loop()
+    key = id(loop)
+    client = _loop_async_clients.get(key)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=45.0,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=60.0),
+        )
+        _loop_async_clients[key] = client
+    return client
+
+
+def _generation_config(target_model: str, temperature: float, max_tokens: int) -> Dict[str, Any]:
+    cfg: Dict[str, Any] = {
+        "temperature": float(temperature),
+        "maxOutputTokens": int(max_tokens),
+    }
+    # Minimize/disable hidden thinking tokens across all intents so every response streams fast
+    low_model = (target_model or "").lower()
+    if low_model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        cfg["thinkingConfig"] = {"thinkingBudget": 0}
+    elif low_model == "gemini-2.5-pro":
+        cfg["thinkingConfig"] = {"thinkingBudget": 128}
+    return cfg
+
+
+_ZONE_B_CACHE: Dict[str, tuple[float, str]] = {}
+_ZONE_B_TTL_SECONDS = 300.0
+
+
+def _load_cached_zone_b(
+    memory_store: Any,
+    tenant_id: str,
+    user_id: str,
+    conversation_id: str,
+    workspace_id: Optional[str],
+) -> str:
+    cache_key = f"{tenant_id}:{user_id}:{conversation_id}:{workspace_id or ''}"
+    now = time.time()
+    cached = _ZONE_B_CACHE.get(cache_key)
+    if cached and (now - cached[0] < _ZONE_B_TTL_SECONDS):
+        return cached[1]
+    from ..memory.context_assembler import ContextAssembler
+    diary_text = ContextAssembler(store=memory_store).load_or_freeze_zone_b(
+        tenant_id, user_id, conversation_id, workspace_id
+    )
+    _ZONE_B_CACHE[cache_key] = (now, diary_text)
+    return diary_text
 
 def _call_gemini_api(
     model: str,
@@ -209,10 +280,7 @@ def _call_gemini_api(
                         "parts": [{"text": user_prompt}],
                     }
                 ],
-                "generationConfig": {
-                    "temperature": float(temperature),
-                    "maxOutputTokens": int(max_tokens),
-                },
+                "generationConfig": _generation_config(target_model, temperature, max_tokens),
             }
             if system_prompt:
                 native_body["system_instruction"] = {
@@ -290,10 +358,7 @@ def _call_gemini_api(
                         "parts": [{"text": combined_prompt}],
                     }
                 ],
-                "generationConfig": {
-                    "temperature": float(temperature),
-                    "maxOutputTokens": int(max_tokens),
-                },
+                "generationConfig": _generation_config(target_model, temperature, max_tokens),
             }
 
             resp = client.post(url_native, headers=headers, json=native_body_combined)
@@ -422,10 +487,7 @@ def _call_structured_tool_turn(
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={gemini_key}"
         body: Dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {
-                "temperature": float(temperature),
-                "maxOutputTokens": int(max_tokens),
-            },
+            "generationConfig": _generation_config(clean_model, temperature, max_tokens),
         }
         if system_instruction:
             body["system_instruction"] = {"parts": [{"text": system_instruction}]}
@@ -597,8 +659,9 @@ async def _stream_gemini_api(
     api_key: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
-    Stream token chunks from Google Gemini API using httpx async client.
-    Supports both OpenAI-compatible streaming and native Gemini SSE endpoints.
+    Stream token chunks from Google Gemini API using persistent keep-alive connections.
+    Prefers Native Gemini SSE (:streamGenerateContent?alt=sse) for lowest latency, with
+    OpenAI-compatible SSE fallback.
     """
     global _last_llm_error
     key = api_key or Config.get_gemini_key() or Config.GEMINI_API_KEY
@@ -608,9 +671,62 @@ async def _stream_gemini_api(
 
     candidate_models = _build_gemini_candidates(model, key)
     clean_model = candidate_models[0]
+    async_client = _get_async_httpx_client()
 
     for target_model in candidate_models:
         streamed_any = False
+        auth_failed = False
+
+        # ── Primary: Native Gemini SSE (lowest latency + native thinkingConfig support) ──
+        try:
+            url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse&key={key}"
+            headers = {"Content-Type": "application/json"}
+            native_body: Dict[str, Any] = {
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": _generation_config(target_model, temperature, max_tokens),
+            }
+            if system_prompt:
+                native_body["system_instruction"] = {"parts": [{"text": system_prompt}]}
+
+            async with async_client.stream("POST", url_native, headers=headers, json=native_body) as resp:
+                if resp.status_code == 200:
+                    async for line in resp.aiter_lines():
+                        line = line.strip()
+                        if line.startswith("data: "):
+                            data_str = line[6:].strip()
+                            try:
+                                chunk_obj = json.loads(data_str)
+                                candidates = chunk_obj.get("candidates", [])
+                                if candidates:
+                                    parts = candidates[0].get("content", {}).get("parts", [])
+                                    for p in parts:
+                                        txt = p.get("text", "")
+                                        if txt:
+                                            streamed_any = True
+                                            yield txt
+                            except Exception:
+                                pass
+                else:
+                    body_bytes = await resp.aread()
+                    try:
+                        err_json = json.loads(body_bytes.decode("utf-8", errors="ignore"))
+                        err_msg = (err_json.get("error") or {}).get("message") or body_bytes[:200].decode("utf-8", errors="ignore")
+                    except Exception:
+                        err_msg = body_bytes[:200].decode("utf-8", errors="ignore")
+                    if not _last_llm_error:
+                        _last_llm_error = f"Google Gemini API error: [{target_model}] {err_msg}"
+                    print(f"Gemini native stream ({target_model}) status {resp.status_code}: {err_msg}")
+                    if resp.status_code in (401, 403):
+                        auth_failed = True
+        except Exception as err:
+            print(f"Gemini native stream error ({target_model}): {err}")
+
+        if streamed_any:
+            return
+        if auth_failed:
+            break
+
+        # ── Secondary: OpenAI-compatible streaming fallback ──
         try:
             url_openai = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
             headers = {
@@ -630,77 +746,39 @@ async def _stream_gemini_api(
                 "stream": True,
             }
 
-            async with httpx.AsyncClient(timeout=45.0) as async_client:
-                async with async_client.stream("POST", url_openai, headers=headers, json=payload) as resp:
-                    if resp.status_code == 200:
-                        async for line in resp.aiter_lines():
-                            line = line.strip()
-                            if line.startswith("data: "):
-                                data_str = line[6:].strip()
-                                if data_str == "[DONE]":
-                                    break
-                                try:
-                                    chunk_obj = json.loads(data_str)
-                                    choices = chunk_obj.get("choices", [])
-                                    if choices:
-                                        delta = choices[0].get("delta", {})
-                                        content = delta.get("content", "")
-                                        if content:
-                                            streamed_any = True
-                                            yield content
-                                except Exception:
-                                    pass
+            async with async_client.stream("POST", url_openai, headers=headers, json=payload) as resp:
+                if resp.status_code == 200:
+                    async for line in resp.aiter_lines():
+                        line = line.strip()
+                        if line.startswith("data: "):
+                            data_str = line[6:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk_obj = json.loads(data_str)
+                                choices = chunk_obj.get("choices", [])
+                                if choices:
+                                    delta = choices[0].get("delta", {})
+                                    content = delta.get("content", "")
+                                    if content:
+                                        streamed_any = True
+                                        yield content
+                            except Exception:
+                                pass
         except Exception as err:
             print(f"Gemini OpenAI stream error ({target_model}): {err}")
 
         if streamed_any:
             return
 
-        try:
-            url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse&key={key}"
-            headers = {"Content-Type": "application/json"}
-            native_body: Dict[str, Any] = {
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {
-                    "temperature": float(temperature),
-                    "maxOutputTokens": int(max_tokens),
-                },
-            }
-            if system_prompt:
-                native_body["system_instruction"] = {"parts": [{"text": system_prompt}]}
-
-            async with httpx.AsyncClient(timeout=45.0) as async_client:
-                async with async_client.stream("POST", url_native, headers=headers, json=native_body) as resp:
-                    if resp.status_code == 200:
-                        async for line in resp.aiter_lines():
-                            line = line.strip()
-                            if line.startswith("data: "):
-                                data_str = line[6:].strip()
-                                try:
-                                    chunk_obj = json.loads(data_str)
-                                    candidates = chunk_obj.get("candidates", [])
-                                    if candidates:
-                                        parts = candidates[0].get("content", {}).get("parts", [])
-                                        for p in parts:
-                                            txt = p.get("text", "")
-                                            if txt:
-                                                streamed_any = True
-                                                yield txt
-                                except Exception:
-                                    pass
-        except Exception as err:
-            print(f"Gemini native stream error ({target_model}): {err}")
-
-        if streamed_any:
-            return
-
-    fallback = _call_gemini_api(
-        model=clean_model,
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        api_key=key,
+    fallback = await asyncio.to_thread(
+        _call_gemini_api,
+        clean_model,
+        system_prompt,
+        user_prompt,
+        temperature,
+        max_tokens,
+        key,
     )
     if fallback:
         yield fallback
@@ -1904,8 +1982,23 @@ async def hybrid_search_stream(
         emitted_tool_msgs = []
         accumulated = ""
 
-        # When conversation_id is active and non-incognito, run 4-zone ContextAssembler + memory tool loop
-        if conversation_id and not decision.incognito and decision.intent.value in ("direct", "creative_chat"):
+        # Run 4-zone ContextAssembler + memory tool loop only when query signals personal memory,
+        # diary updates, or past-thread recall; otherwise stream immediately token-by-token.
+        import re as _re_mem
+        _needs_memory_tools = bool(
+            _re_mem.search(
+                r"\b(i|my|me|mine|remember|forget|memory|diary|profile|prefer|preference|live|work|earlier|previous|last\s+(?:chat|session|time)|discussed|talked\s+about|back\s+in|as\s+of|standing\s+rule)\b",
+                question or "",
+                _re_mem.IGNORECASE,
+            )
+        )
+        if (
+            conversation_id
+            and not decision.incognito
+            and decision.intent.value in ("direct", "creative_chat")
+            and decision.sub_intent not in ("greeting", "meta_identity")
+            and _needs_memory_tools
+        ):
             try:
                 eff_tenant = tenant_id or user_id
                 loop_res = await run_memory_tool_loop(
@@ -2097,10 +2190,10 @@ async def hybrid_search_stream(
     )
     if conversation_id and not decision.incognito:
         try:
-            from ..memory.context_assembler import ContextAssembler
             eff_tenant = tenant_id or user_id
             diary_text = await asyncio.to_thread(
-                ContextAssembler(store=memory_store).load_or_freeze_zone_b,
+                _load_cached_zone_b,
+                memory_store,
                 eff_tenant,
                 user_id,
                 conversation_id,
@@ -2114,6 +2207,11 @@ async def hybrid_search_stream(
     async for chunk in _stream_unified_llm(system_prompt, prompt, temp, max_tokens, model=active_model):
         accumulated += chunk
         yield {"type": "token", "chunk": chunk}
+
+    if not (accumulated or "").strip():
+        raise RuntimeError(
+            _last_llm_error or "LLM returned an empty response. Please check your GEMINI_API_KEY configuration."
+        )
 
     clean_answer = sanitize_verbose_response(accumulated)
 
