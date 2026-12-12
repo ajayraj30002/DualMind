@@ -79,12 +79,22 @@ def get_available_models():
 
 # ========== AUTH ENDPOINTS ==========
 
+def _require_self_signup_enabled() -> None:
+    """Gate self-service registration (disabled by default until OIDC SSO is wired)."""
+    if not Config.ALLOW_SELF_SIGNUP:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account self-registration is temporarily disabled. Please sign in or contact your workspace administrator.",
+        )
+
+
 @app.post("/auth/signup")
 async def signup(request: SignUpRequest):
     """
     Step 1: Register user and send OTP email.
     Only for NEW users. Existing users get an error.
     """
+    _require_self_signup_enabled()
     if not validate_email_format(request.email):
         raise HTTPException(
             status_code=400,
@@ -143,6 +153,7 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
     Step 2: Verify OTP and create user account.
     Only for pending users. Returns access_token on success.
     """
+    _require_self_signup_enabled()
     existing = supabase.table("users").select("*").eq("email", request.email).execute()
     if existing.data:
         return VerifyOTPResponse(
@@ -193,6 +204,7 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
 @app.post("/auth/resend-otp")
 async def resend_otp(request: ResendOTPRequest):
     """Resend OTP for existing pending user"""
+    _require_self_signup_enabled()
     existing = supabase.table("users").select("*").eq("email", request.email).execute()
     if existing.data:
         raise HTTPException(

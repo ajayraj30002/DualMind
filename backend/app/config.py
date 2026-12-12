@@ -81,6 +81,7 @@ class Config:
     JWT_SECRET_KEY = _clean_env(os.getenv("JWT_SECRET_KEY"))
     JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
     JWT_EXPIRY_MINUTES = int(os.getenv("JWT_EXPIRY_MINUTES", "60"))
+    ALLOW_SELF_SIGNUP = os.getenv("ALLOW_SELF_SIGNUP", "false").lower() == "true"
     
     # File paths
     UPLOAD_DIR = "uploads"

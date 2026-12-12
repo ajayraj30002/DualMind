@@ -22,6 +22,8 @@ let pendingSignupEmail = null;
 let allSessions = [];
 let currentSelectedModel = localStorage.getItem('dualmind_model_preference') || 'auto';
 let availableModels = [];
+let isIncognito = false;
+let cachedDiaryBlocks = {};
 
 // DOM References
 let loginPage, chatPage, sessionListDiv, messagesDiv, messageInput, sendBtn;
@@ -531,21 +533,45 @@ async function renderMarkdown(text) {
     }
 }
 
-function buildSourceBadge(searchTypeUsed) {
-    if (!searchTypeUsed || searchTypeUsed === 'Conversation') return '';
-    let icon, label;
-    const type = String(searchTypeUsed).toLowerCase();
-    if (type.includes('pdf') || type.includes('document')) {
-        icon = 'fa-file-pdf';
-        label = 'PDF Document';
-    } else if (type.includes('web') || type.includes('open')) {
-        icon = 'fa-globe';
-        label = 'Web Search';
-    } else {
-        icon = 'fa-link';
-        label = 'Hybrid Search';
+function buildTelemetryChips(routingMeta) {
+    if (!routingMeta || typeof routingMeta !== 'object') return '';
+    const chips = [];
+    if (routingMeta.incognito) {
+        chips.push('<span class="telemetry-chip incognito-chip" title="No memory or cache persisted"><i class="fas fa-user-secret"></i> Incognito</span>');
     }
-    return `<div class="source-badge"><i class="fas ${icon}"></i> <span>${label}</span></div>`;
+    if (routingMeta.cache_hit === 'direct') {
+        chips.push('<span class="telemetry-chip cache-hit" title="Exact SHA-256 Direct Cache hit"><i class="fas fa-bolt"></i> Direct Cache</span>');
+    } else if (routingMeta.cache_hit === 'semantic') {
+        const sim = routingMeta.semantic_cache_similarity ? ` (${Math.round(routingMeta.semantic_cache_similarity * 100)}%)` : '';
+        chips.push(`<span class="telemetry-chip cache-hit" title="SHA-256 Semantic Cache hit"><i class="fas fa-sparkles"></i> Semantic Cache${sim}</span>`);
+    } else if (Array.isArray(routingMeta.retrieval_cache_hits) && routingMeta.retrieval_cache_hits.length > 0) {
+        chips.push('<span class="telemetry-chip cache-hit" title="SHA-256 Retrieval Cache hit"><i class="fas fa-database"></i> Retrieval Cache</span>');
+    }
+    if (routingMeta.intent) {
+        const stageTag = routingMeta.exit_stage !== undefined ? `S${routingMeta.exit_stage} \u00b7 ` : '';
+        chips.push(`<span class="telemetry-chip" title="4-Tier Router classification"><i class="fas fa-route"></i> ${escapeHtml(stageTag + routingMeta.intent)}</span>`);
+    }
+    return chips.join('');
+}
+
+function buildSourceBadge(searchTypeUsed, routingMeta = null) {
+    let baseBadge = '';
+    if (searchTypeUsed && searchTypeUsed !== 'Conversation') {
+        let icon, label;
+        const type = String(searchTypeUsed).toLowerCase();
+        if (type.includes('pdf') || type.includes('document')) {
+            icon = 'fa-file-pdf';
+            label = 'PDF Document';
+        } else if (type.includes('web') || type.includes('open')) {
+            icon = 'fa-globe';
+            label = 'Web Search';
+        } else {
+            icon = 'fa-link';
+            label = 'Hybrid Search';
+        }
+        baseBadge = `<div class="source-badge"><i class="fas ${icon}"></i> <span>${label}</span></div>`;
+    }
+    return `${baseBadge}${buildTelemetryChips(routingMeta)}`;
 }
 
 function buildAssistantActionBar(rawContent) {
@@ -746,13 +772,12 @@ function createStreamingAssistantMessage(initialMode = null) {
 
     return {
         messageEl: messageDiv,
-        updateSourceBadge(searchType) {
-            badgeContainer.innerHTML = buildSourceBadge(searchType);
+        updateSourceBadge(searchType, routingMeta = null) {
+            badgeContainer.innerHTML = buildSourceBadge(searchType, routingMeta);
         },
         appendToken(token) {
             if (renderedAts) return;
             accumulatedText += token;
-            // Progressive token display during active streaming
             textSpan.innerHTML = escapeHtml(accumulatedText).replace(/\n/g, '<br>');
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
@@ -765,7 +790,7 @@ function createStreamingAssistantMessage(initialMode = null) {
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         },
-        async finalize(finalText, searchTypeUsed, resumeData) {
+        async finalize(finalText, searchTypeUsed, resumeData, routingMeta = null) {
             if (cursorSpan.parentNode) cursorSpan.remove();
             const textToUse = finalText || accumulatedText;
             const atsData = resumeData || tryParseResumeAnalysis(textToUse);
@@ -782,9 +807,7 @@ function createStreamingAssistantMessage(initialMode = null) {
                     bodyDiv.innerHTML = await renderMarkdown(clean);
                     setTimeout(() => addCopyButtonsToCodeBlocks(), 80);
                 }
-                if (searchTypeUsed) {
-                    badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed);
-                }
+                badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta);
             }
 
             actionContainer.innerHTML = buildAssistantActionBar(textToUse);
@@ -887,7 +910,8 @@ async function sendMessage() {
                 search_type: currentMode,
                 include_sources: true,
                 uploaded_document: uploadedFilename,
-                model: currentSelectedModel || undefined
+                model: currentSelectedModel || undefined,
+                incognito: isIncognito
             })
         });
 
@@ -939,8 +963,8 @@ async function sendMessage() {
 
                     if (event.type === 'metadata') {
                         lastMetadata = event;
-                        if (streamingMsg && event.search_type_used) {
-                            streamingMsg.updateSourceBadge(event.search_type_used);
+                        if (streamingMsg) {
+                            streamingMsg.updateSourceBadge(event.search_type_used || currentMode, event.routing_metadata || null);
                         }
                     } else if (event.type === 'token') {
                         if (streamingMsg) {
@@ -955,8 +979,11 @@ async function sendMessage() {
                     } else if (event.type === 'done') {
                         if (event.full_answer) fullAnswer = event.full_answer;
                         if (event.resume_analysis) atsResult = event.resume_analysis;
-                        if (event.search_type_used && streamingMsg) {
-                            streamingMsg.updateSourceBadge(event.search_type_used);
+                        if (event.routing_metadata) {
+                            lastMetadata = { ...(lastMetadata || {}), ...event };
+                        }
+                        if (streamingMsg) {
+                            streamingMsg.updateSourceBadge(event.search_type_used || lastMetadata?.search_type_used || currentMode, event.routing_metadata || lastMetadata?.routing_metadata || null);
                         }
                     } else if (event.type === 'error') {
                         console.error('SSE Stream error:', event.message);
@@ -974,7 +1001,7 @@ async function sendMessage() {
         hideTyping();
         if (streamingMsg && currentSessionId === targetSessionId) {
             const finalSearchType = lastMetadata?.search_type_used || currentMode;
-            await streamingMsg.finalize(fullAnswer, finalSearchType, atsResult);
+            await streamingMsg.finalize(fullAnswer, finalSearchType, atsResult, lastMetadata?.routing_metadata || null);
         } else if (!streamStarted && currentSessionId === targetSessionId) {
             await addMessageToChat('assistant', fullAnswer || 'No response generated.');
         }
@@ -1595,26 +1622,36 @@ function bindStarterChips() {
 }
 
 // ============================================================================
-// AUTHENTICATION
+// AUTHENTICATION & GATEWAY HEALTH
 // ============================================================================
+function setAuthAlert(el, msg) {
+    if (!el) return;
+    if (!msg) {
+        el.innerHTML = '';
+        el.classList.add('hidden');
+        return;
+    }
+    el.innerHTML = `<i class="fas fa-circle-exclamation" aria-hidden="true"></i><span>${escapeHtml(msg)}</span>`;
+    el.classList.remove('hidden');
+}
+
 async function doLogin() {
     const email = document.getElementById('loginEmail')?.value.trim();
     const password = document.getElementById('loginPassword')?.value;
     const errorEl = document.getElementById('loginError');
+    const btn = document.getElementById('loginBtn');
 
-    if (errorEl) {
-        errorEl.textContent = '';
-        errorEl.classList.add('hidden');
-    }
+    setAuthAlert(errorEl, null);
 
     if (!email || !password) {
-        if (errorEl) {
-            errorEl.textContent = 'Please enter email and password.';
-            errorEl.classList.remove('hidden');
-        }
+        setAuthAlert(errorEl, 'Please enter your work email and password.');
         return;
     }
 
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i><span>Signing in\u2026</span>';
+    }
     showLoading();
     try {
         const res = await fetch(`${API_URL}/auth/signin`, {
@@ -1622,28 +1659,28 @@ async function doLogin() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email, password })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
 
         if (res.ok) {
             token = data.access_token;
             user = { id: data.user_id, email: data.email };
             localStorage.setItem('dm_token', token);
             localStorage.setItem('dm_user', JSON.stringify(user));
-            showToast('Welcome to DualMind', 'success');
+            showToast('Workspace unlocked', 'success');
             showChatUI();
             await loadSessions();
+        } else if (res.status === 404) {
+            setAuthAlert(errorEl, 'Service unavailable right now. Please try again shortly.');
         } else {
-            if (errorEl) {
-                errorEl.textContent = data.detail || 'Invalid email or password.';
-                errorEl.classList.remove('hidden');
-            }
+            setAuthAlert(errorEl, data.detail || 'Invalid email or password.');
         }
     } catch (err) {
-        if (errorEl) {
-            errorEl.textContent = 'Connection error. Check your network.';
-            errorEl.classList.remove('hidden');
-        }
+        setAuthAlert(errorEl, 'Unable to connect right now. Check your network and try again.');
     } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<span>Sign In</span><i class="fas fa-arrow-right"></i>';
+        }
         hideLoading();
     }
 }
@@ -1964,7 +2001,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupEventListeners();
     loadAvailableModels(false);
     checkAuth();
-    // Warm up dormant Render backend container immediately in background
+    // Warm up backend container silently in background
     fetch(`${API_URL}/health`).catch(() => {});
 });
 
@@ -2200,10 +2237,35 @@ function setupEventListeners() {
             item.classList.toggle('selected', selected);
             item.setAttribute('aria-checked', String(selected));
         });
-        document.getElementById('currentWritingStyle').textContent = currentMode === 'hybrid' ? 'Hybrid search' : 'Live web';
+        const modeLabels = { hybrid: 'Hybrid Search', closed: 'Documents Only', open: 'Live Web' };
+        document.getElementById('currentWritingStyle').textContent = modeLabels[currentMode] || 'Hybrid Search';
         searchModeMenu.classList.add('hidden');
         searchModeButton.setAttribute('aria-expanded', 'false');
     }));
+
+    // Interactive Auth Architecture Capability Pills
+    document.querySelectorAll('.auth-step-pill').forEach(pill => {
+        pill.addEventListener('click', () => {
+            document.querySelectorAll('.auth-step-pill').forEach(p => p.classList.remove('active'));
+            pill.classList.add('active');
+        });
+    });
+
+    // Incognito Mode Toggle
+    const incognitoBtn = document.getElementById('incognitoToggleBtn');
+    incognitoBtn?.addEventListener('click', () => {
+        isIncognito = !isIncognito;
+        incognitoBtn.classList.toggle('active', isIncognito);
+        incognitoBtn.setAttribute('aria-pressed', String(isIncognito));
+        showToast(
+            isIncognito ? 'Incognito enabled \u2014 memory & caches bypassed' : 'Incognito disabled \u2014 memory active',
+            'info',
+            2000
+        );
+    });
+
+    // Enterprise Memory Diary, Cache Telemetry & Privacy Console
+    initEnterpriseConsole();
     modelButton?.addEventListener('click', (event) => {
         event.stopPropagation();
         const opening = modelMenu?.classList.contains('hidden');
@@ -2307,12 +2369,161 @@ function setupEventListeners() {
         } else if (e.key === 'Escape') {
             closeConfirmDialog(false);
             closePromptDialog(null);
+            document.getElementById('enterpriseConsoleModal')?.classList.add('hidden');
             modelMenu?.classList.add('hidden');
             searchModeMenu?.classList.add('hidden');
             exportDropdown?.classList.add('hidden');
             exportBtn?.setAttribute('aria-expanded', 'false');
             document.querySelectorAll('.session-context-menu').forEach(menu => menu.classList.add('hidden'));
             userMenu?.classList.add('hidden');
+        }
+    });
+}
+
+
+// ============================================================================
+// ENTERPRISE MEMORY DIARY, SHA-256 CACHE TELEMETRY & GDPR CONSOLE
+// ============================================================================
+async function loadMemoryDiaryBlocks() {
+    const selectEl = document.getElementById('diaryBlockSelect');
+    const contentEl = document.getElementById('diaryBlockContent');
+    if (!token) return;
+    try {
+        const res = await fetch(`${API_URL}/memory/diary`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        cachedDiaryBlocks = {};
+        (data.blocks || []).forEach(b => {
+            cachedDiaryBlocks[b.block_label] = b.block_value || '';
+        });
+        if (selectEl && contentEl) {
+            contentEl.value = cachedDiaryBlocks[selectEl.value] || '';
+        }
+    } catch (err) {
+        console.warn('Failed to load memory diary:', err);
+    }
+}
+
+async function saveActiveDiaryBlock() {
+    const selectEl = document.getElementById('diaryBlockSelect');
+    const contentEl = document.getElementById('diaryBlockContent');
+    const btn = document.getElementById('saveDiaryBtn');
+    if (!selectEl || !contentEl || !token) return;
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch(`${API_URL}/memory/diary`, {
+            method: 'PUT',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                block_label: selectEl.value,
+                action: 'replace',
+                content: contentEl.value || ''
+            })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            cachedDiaryBlocks[selectEl.value] = contentEl.value || '';
+            showToast(`Pinned "${selectEl.value}" block saved`, 'success');
+        } else {
+            showToast(data.detail || 'Failed to save memory block', 'error');
+        }
+    } catch (err) {
+        showToast('Unable to reach server', 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function loadCacheTelemetryStats() {
+    if (!token) return;
+    const fmt = (s) => s ? `${s.hits || 0} hits \u00b7 ${s.size || 0}/${s.max_size || 0}` : '\u2014';
+    try {
+        const res = await fetch(`${API_URL}/cache/stats`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setEl('statDirect', fmt(data.direct));
+        setEl('statSemantic', fmt(data.semantic));
+        setEl('statRetrieval', fmt(data.retrieval));
+        setEl('statEmbedding', fmt(data.embedding));
+    } catch (err) {
+        console.warn('Cache telemetry error:', err);
+    }
+}
+
+function initEnterpriseConsole() {
+    const modal = document.getElementById('enterpriseConsoleModal');
+    if (!modal) return;
+    const openModal = async (defaultTab = 'diary') => {
+        modal.classList.remove('hidden');
+        switchConsoleTab(defaultTab);
+        await Promise.all([loadMemoryDiaryBlocks(), loadCacheTelemetryStats()]);
+    };
+    const closeModal = () => modal.classList.add('hidden');
+
+    const switchConsoleTab = (tabName) => {
+        modal.querySelectorAll('.console-tab-btn').forEach(b => {
+            const active = b.dataset.consoleTab === tabName;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-selected', String(active));
+        });
+        const map = { diary: 'consolePanelDiary', telemetry: 'consolePanelTelemetry', privacy: 'consolePanelPrivacy' };
+        Object.entries(map).forEach(([k, id]) => {
+            document.getElementById(id)?.classList.toggle('active', k === tabName);
+        });
+    };
+
+    document.getElementById('memoryConsoleBtn')?.addEventListener('click', () => openModal('diary'));
+    document.getElementById('railSettingsBtn')?.addEventListener('click', () => openModal('telemetry'));
+    document.getElementById('closeEnterpriseConsoleBtn')?.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    modal.querySelectorAll('.console-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchConsoleTab(btn.dataset.consoleTab));
+    });
+
+    document.getElementById('diaryBlockSelect')?.addEventListener('change', (e) => {
+        const contentEl = document.getElementById('diaryBlockContent');
+        if (contentEl) contentEl.value = cachedDiaryBlocks[e.target.value] || '';
+    });
+
+    document.getElementById('refreshDiaryBtn')?.addEventListener('click', loadMemoryDiaryBlocks);
+    document.getElementById('saveDiaryBtn')?.addEventListener('click', saveActiveDiaryBlock);
+    document.getElementById('refreshTelemetryBtn')?.addEventListener('click', loadCacheTelemetryStats);
+
+    document.getElementById('gdprEraseBtn')?.addEventListener('click', async () => {
+        const confirmed = await showConfirmDialog(
+            'Erase all personal memory?',
+            'This permanently deletes your Memory Diary, bi-temporal facts, Supabase history, Neo4j memory graph, and user caches.',
+            'Erase Forever',
+            true
+        );
+        if (!confirmed || !token) return;
+        try {
+            const res = await fetch(`${API_URL}/memory/gdpr-erase`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) {
+                cachedDiaryBlocks = {};
+                const contentEl = document.getElementById('diaryBlockContent');
+                if (contentEl) contentEl.value = '';
+                showToast('All personal memory permanently erased', 'success');
+                await loadSessions();
+                startNewChat();
+                closeModal();
+            } else {
+                showToast('Failed to erase personal memory', 'error');
+            }
+        } catch (err) {
+            showToast('Unable to reach server', 'error');
         }
     });
 }
