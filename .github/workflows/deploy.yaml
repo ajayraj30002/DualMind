@@ -149,6 +149,7 @@ jobs:
           echo "📦 Preparing clean backend package for Hugging Face..."
           DEPLOY_DIR=$(mktemp -d)
           cp -r backend app.py requirements.txt README.md "$DEPLOY_DIR/"
+          DEPLOY_DIR="$DEPLOY_DIR" python3 -c 'import os; from pathlib import Path; p = Path(os.environ["DEPLOY_DIR"]) / "README.md"; hdr = "---\ntitle: DualMind\nemoji: \U0001f9e0\ncolorFrom: indigo\ncolorTo: purple\nsdk: gradio\nsdk_version: 5.29.0\npython_version: 3.11\napp_file: app.py\npinned: false\nlicense: mit\n---\n\n"; p.write_text(hdr + p.read_text(encoding="utf-8"), encoding="utf-8")'
           cd "$DEPLOY_DIR"
           git init -b main
           git config user.name "github-actions"
