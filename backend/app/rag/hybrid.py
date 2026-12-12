@@ -30,46 +30,57 @@ from .graph_rag import search_graph_rag
 from ..config import Config
 
 def _normalize_gemini_model(model: Optional[str]) -> str:
-    """Map user/internal model string to a valid Gemini model ID."""
+    """Map user/internal model string to an active Gemini model ID (auto-upgrading retired 1.5 aliases)."""
     if not model or model.lower() == "auto":
-        return "gemini-2.0-flash"
+        return "gemini-2.5-flash"
     m = model.strip()
     if m.startswith("models/"):
         m = m[len("models/"):]
     low = m.lower()
+    if "2.5-flash-lite" in low:
+        return "gemini-2.5-flash-lite"
     if "2.5-flash" in low:
         return "gemini-2.5-flash"
+    if "2.5-pro" in low:
+        return "gemini-2.5-pro"
     if "2.0-flash-lite" in low:
         return "gemini-2.0-flash-lite"
     if "2.0-flash" in low:
         return "gemini-2.0-flash"
-    if "1.5-pro" in low:
-        return "gemini-1.5-pro"
-    if "1.5-flash-8b" in low:
-        return "gemini-1.5-flash-8b"
-    if "1.5-flash" in low:
-        return "gemini-1.5-flash"
-    if "pro" in low or "reasoning" in low:
-        return "gemini-1.5-pro"
-    if "flash" in low or "instant" in low:
-        return "gemini-2.0-flash"
+    if "1.5-pro" in low or "pro" in low or "reasoning" in low:
+        return "gemini-2.5-pro"
+    if "lite" in low or "instant" in low:
+        return "gemini-2.5-flash-lite"
+    if "1.5-flash" in low or "flash" in low:
+        return "gemini-2.5-flash"
     if low.startswith("gemini-"):
         return m
-    return "gemini-2.0-flash"
+    return "gemini-2.5-flash"
 
 
 _last_llm_error: str = ""
 _cached_gemini_models: List[str] = []
 _cached_gemini_models_time: float = 0.0
+_EXCLUDED_DYNAMIC_PATTERNS = (
+    "embedding", "aqa", "imagen", "image", "tts", "audio", "whisper",
+    "robotics", "computer-use", "live", "exp", "latest", "gemini-1.",
+)
+_PREFERRED_GEMINI_ORDER = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+]
 
 def _get_dynamic_gemini_models(api_key: str) -> List[str]:
-    """Query Google AI Studio to discover which models are active and permitted for this API key."""
+    """Query Google AI Studio to discover which chat models are active and permitted for this API key."""
     global _cached_gemini_models, _cached_gemini_models_time
     now = time.time()
     if _cached_gemini_models and (now - _cached_gemini_models_time < 300):
         return _cached_gemini_models
 
-    discovered = []
+    discovered: List[str] = []
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
         with httpx.Client(timeout=8.0) as client:
@@ -81,26 +92,42 @@ def _get_dynamic_gemini_models(api_key: str) -> List[str]:
                     methods = m.get("supportedGenerationMethods", [])
                     if "generateContent" in methods:
                         m_id = name[len("models/"):] if name.startswith("models/") else name
-                        if "gemini" in m_id.lower() and not any(x in m_id.lower() for x in ["embedding", "aqa", "imagen"]):
+                        low_id = m_id.lower()
+                        if "gemini" in low_id and not any(x in low_id for x in _EXCLUDED_DYNAMIC_PATTERNS):
                             discovered.append(m_id)
     except Exception as e:
         print(f"Warning: Dynamic Gemini models discovery error: {e}")
 
-    ordered = []
-    priority_order = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"]
-    for p in priority_order:
-        for d in discovered:
-            if d == p or d.startswith(p):
-                if d not in ordered:
-                    ordered.append(d)
+    ordered: List[str] = []
+    for p in _PREFERRED_GEMINI_ORDER:
+        if p in discovered and p not in ordered:
+            ordered.append(p)
     for d in discovered:
         if d not in ordered:
             ordered.append(d)
 
-    fallback = ordered if ordered else ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"]
-    _cached_gemini_models = fallback
-    _cached_gemini_models_time = now
+    fallback = ordered if ordered else ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]
+    if ordered:
+        _cached_gemini_models = fallback
+        _cached_gemini_models_time = now
     return fallback
+
+
+def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 4) -> List[str]:
+    """Build an ordered list of active Gemini models starting with the requested/routed model."""
+    clean_model = _normalize_gemini_model(requested_model)
+    active_models = _get_dynamic_gemini_models(api_key)
+    candidates: List[str] = []
+    if clean_model in active_models:
+        candidates.append(clean_model)
+    for m in active_models:
+        if m not in candidates:
+            candidates.append(m)
+        if len(candidates) >= max_candidates:
+            break
+    if not candidates:
+        candidates = [clean_model]
+    return candidates
 
 
 def _extract_google_error(resp: httpx.Response) -> str:
@@ -156,14 +183,16 @@ def _call_gemini_api(
         _last_llm_error = "No Gemini API key found. Please set GEMINI_API_KEY or gemini_key in Render environment variables."
         return None
 
-    clean_model = _normalize_gemini_model(model)
-    candidate_models = [clean_model]
-    for fallback_m in ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"]:
-        if fallback_m not in candidate_models:
-            candidate_models.append(fallback_m)
-
+    candidate_models = _build_gemini_candidates(model, key)
     client = _get_httpx_client()
+    primary_err = ""
     last_err = ""
+
+    def _record_err(target_m: str, msg: str) -> None:
+        nonlocal primary_err, last_err
+        last_err = msg
+        if not primary_err:
+            primary_err = f"[{target_m}] {msg}"
 
     for target_model in candidate_models:
         # ── Tier 1: Native Gemini REST endpoint (v1beta generateContent) ──
@@ -202,10 +231,12 @@ def _call_gemini_api(
                         return "".join(texts).strip()
             else:
                 err_text = _extract_google_error(resp)
-                last_err = err_text
+                _record_err(target_model, err_text)
                 print(f"Gemini native REST ({target_model}) status {resp.status_code}: {err_text}")
+                if resp.status_code in (401, 403):
+                    break
         except Exception as err:
-            last_err = str(err)
+            _record_err(target_model, str(err))
             print(f"Gemini native REST ({target_model}) error: {err}")
 
         # ── Tier 2: OpenAI-compatible endpoint (/v1beta/openai/chat/completions) ──
@@ -237,10 +268,12 @@ def _call_gemini_api(
                         return content.strip()
             else:
                 err_text = _extract_google_error(resp)
-                last_err = err_text
+                _record_err(target_model, err_text)
                 print(f"Gemini OpenAI endpoint ({target_model}) status {resp.status_code}: {err_text}")
+                if resp.status_code in (401, 403):
+                    break
         except Exception as err:
-            last_err = str(err)
+            _record_err(target_model, str(err))
             print(f"Gemini OpenAI endpoint ({target_model}) error: {err}")
 
         # ── Tier 3: Native Gemini REST endpoint (v1beta combined prompt fallback) ──
@@ -275,13 +308,16 @@ def _call_gemini_api(
                         return "".join(texts).strip()
             else:
                 err_text = _extract_google_error(resp)
-                last_err = err_text
+                _record_err(target_model, err_text)
                 print(f"Gemini native combined ({target_model}) status {resp.status_code}: {err_text}")
+                if resp.status_code in (401, 403):
+                    break
         except Exception as err:
-            last_err = str(err)
+            _record_err(target_model, str(err))
             print(f"Gemini native combined ({target_model}) error: {err}")
 
-    _last_llm_error = f"Google Gemini API error: {last_err}" if last_err else "Failed to get response from Gemini endpoints."
+    reported_err = primary_err or last_err
+    _last_llm_error = f"Google Gemini API error: {reported_err}" if reported_err else "Failed to get response from Gemini endpoints."
     return None
 
 
@@ -381,7 +417,7 @@ def _call_structured_tool_turn(
     """
     gemini_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
     if gemini_key:
-        clean_model = _normalize_gemini_model(model or Config.LLM_MODEL)
+        clean_model = _build_gemini_candidates(model or Config.LLM_MODEL, gemini_key)[0]
         client = _get_httpx_client()
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={gemini_key}"
         body: Dict[str, Any] = {
@@ -570,11 +606,8 @@ async def _stream_gemini_api(
         yield "Error: No Gemini API key found. Please check environment variables."
         return
 
-    clean_model = _normalize_gemini_model(model)
-    candidate_models = [clean_model]
-    for fallback_m in ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"]:
-        if fallback_m not in candidate_models:
-            candidate_models.append(fallback_m)
+    candidate_models = _build_gemini_candidates(model, key)
+    clean_model = candidate_models[0]
 
     for target_model in candidate_models:
         streamed_any = False

@@ -201,9 +201,35 @@ def test_hybrid_search_never_caches_or_yields_empty_response(monkeypatch):
         question="hi",
         user_id="u_empty",
         search_type="hybrid",
-        model="gemini-2.0-flash-lite",
+        model="gemini-2.5-flash-lite",
         intent="direct",
     )
     assert cached is None
     assert hit_type is None
+
+
+def test_gemini_candidates_skip_retired_and_preserve_primary_error(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", ["gemini-2.5-flash-lite", "gemini-2.5-flash"])
+    monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 9e12)
+
+    cands = hybrid._build_gemini_candidates("gemini-1.5-pro", "AIzaFake")
+    assert "gemini-1.5-pro" not in cands
+    assert cands == ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+
+    tried_urls = []
+
+    class FakeHttpClient:
+        def post(self, url, headers=None, json=None):
+            tried_urls.append(url)
+            if "gemini-2.5-flash-lite" in url or (json and json.get("model") == "gemini-2.5-flash-lite"):
+                return httpx.Response(429, json={"error": {"message": "Quota exceeded on 2.5-flash-lite"}})
+            return httpx.Response(404, json={"error": {"message": "Not found on fallback"}})
+
+    monkeypatch.setattr(hybrid, "_get_httpx_client", lambda: FakeHttpClient())
+    res = hybrid._call_gemini_api("gemini-2.5-flash-lite", "sys", "hi", api_key="AIzaFake")
+    assert res is None
+    assert "Quota exceeded on 2.5-flash-lite" in hybrid._last_llm_error
+    assert all("gemini-1.5-" not in u for u in tried_urls)
 

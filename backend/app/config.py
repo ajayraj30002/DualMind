@@ -70,8 +70,8 @@ class Config:
     # Model settings
     EMBEDDING_MODEL = "embed-english-v3.0"
 
-    # Default LLM model: gemini-2.0-flash
-    LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
+    # Default LLM model: gemini-2.5-flash
+    LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash")
     
     # CORS
     ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000").split(",")

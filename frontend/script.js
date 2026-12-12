@@ -2040,7 +2040,8 @@ async function loadAvailableModels(forceRefresh = false) {
                 availableModels = data.models;
                 renderModelOptions(data.models, data.default);
                 if (noteEl) {
-                    noteEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:5px;"><i class="fas fa-bolt" style="color:#65d69a;"></i> Synced with API key</span> <span style="color:#6c7280;font-size:0.65rem;">${data.models.length} available</span>`;
+                    const readyCount = Math.max(data.models.length - 1, 1);
+                    noteEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:5px;"><i class="fas fa-bolt" style="color:#65d69a;"></i> Gemini API active</span> <span style="color:#6c7280;font-size:0.65rem;">${readyCount} models</span>`;
                 }
                 return;
             }
@@ -2052,27 +2053,28 @@ async function loadAvailableModels(forceRefresh = false) {
     // Fallback models when offline, initial load before network, or demo mode
     if (!availableModels || availableModels.length === 0) {
         availableModels = [
-            { id: 'auto', name: 'Auto', description: 'Let DualMind choose the best model', badge: 'Smart' },
-            { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', description: 'Fast, intelligent · Flagship default', badge: 'Default' },
-            { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', description: 'High speed · 1M context', badge: 'Fast' },
-            { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', description: 'Advanced reasoning & analysis · 2M context', badge: 'Reasoning' }
+            { id: 'auto', name: 'Auto', description: 'Routes each query to the optimal model', badge: 'Smart' },
+            { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: 'Balanced speed & intelligence · 1M context', badge: 'Default' },
+            { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', description: 'Deep reasoning for coding, PDFs & analysis', badge: 'Reasoning' },
+            { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite', description: 'Ultra-fast responses for quick chat & lookups', badge: 'Fast' }
         ];
-        renderModelOptions(availableModels, 'gemini-2.0-flash');
+        renderModelOptions(availableModels, 'gemini-2.5-flash');
     }
 }
 
-function renderModelOptions(models, defaultModelId = 'gemini-2.0-flash') {
+function renderModelOptions(models, defaultModelId = 'gemini-2.5-flash') {
     const listContainer = document.getElementById('composerModelList');
     const modelMenu = document.getElementById('composerModelMenu');
     const modelButton = document.getElementById('composerModelBtn');
     const labelSpan = document.getElementById('selectedModelLabel');
     if (!listContainer) return;
 
-    // Retrieve saved user preference
+    // Retrieve saved user preference (fall back cleanly to Auto if an old saved ID was retired)
     const saved = localStorage.getItem('dualmind_model_preference') || currentSelectedModel || 'auto';
     let matched = models.find(m => m.id.toLowerCase() === saved.toLowerCase() || m.name.toLowerCase() === saved.toLowerCase());
     if (!matched) {
-        matched = models.find(m => m.id === defaultModelId) || models[0];
+        matched = models.find(m => m.id === 'auto') || models.find(m => m.id === defaultModelId) || models[0];
+        if (matched) localStorage.setItem('dualmind_model_preference', matched.id);
     }
     currentSelectedModel = matched ? matched.id : 'auto';
 

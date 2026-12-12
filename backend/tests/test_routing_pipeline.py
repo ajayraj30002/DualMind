@@ -228,17 +228,41 @@ def test_model_tier_resolution_gemini_only(monkeypatch):
     monkeypatch.setattr("app.config.Config.get_gemini_key", classmethod(lambda cls: "AIzaFakeKey"))
     monkeypatch.setattr("app.config.Config.GEMINI_API_KEY", "AIzaFakeKey")
 
-    assert svc.resolve_tier_model("fast_workhorse", requested_model="auto") == "gemini-2.0-flash-lite"
-    assert svc.resolve_tier_model("balanced_flagship", requested_model=None) == "gemini-2.0-flash"
-    assert svc.resolve_tier_model("deep_reasoning", requested_model="auto") == "gemini-1.5-pro"
-    assert svc.resolve_tier_model("fast_workhorse", model_pin="reasoning") == "gemini-1.5-pro"
-    assert svc.resolve_tier_model("fast_workhorse", requires_vision=True) == "gemini-2.0-flash"
+    assert svc.resolve_tier_model("fast_workhorse", requested_model="auto") == "gemini-2.5-flash-lite"
+    assert svc.resolve_tier_model("balanced_flagship", requested_model=None) == "gemini-2.5-flash"
+    assert svc.resolve_tier_model("deep_reasoning", requested_model="auto") == "gemini-2.5-pro"
+    assert svc.resolve_tier_model("fast_workhorse", model_pin="reasoning") == "gemini-2.5-pro"
+    assert svc.resolve_tier_model("fast_workhorse", requires_vision=True) == "gemini-2.5-flash"
 
-    # Even without an env key set at import time, tiers resolve cleanly to Gemini models
-    monkeypatch.setattr("app.config.Config.get_gemini_key", classmethod(lambda cls: None))
-    monkeypatch.setattr("app.config.Config.GEMINI_API_KEY", None)
-    assert svc.resolve_tier_model("fast_workhorse") == "gemini-2.0-flash-lite"
-    assert svc.resolve_tier_model("deep_reasoning") == "gemini-1.5-pro"
+    # Retired 1.5 aliases upgrade cleanly to active 2.5 models
+    assert svc.resolve_model("gemini-1.5-pro") == "gemini-2.5-pro"
+    assert svc.resolve_model("gemini-1.5-flash") == "gemini-2.5-flash"
+
+    # Curated model selector drops noisy experimental/snapshot/retired entries
+    import io
+    import urllib.request
+
+    fake_payload = json.dumps({
+        "models": [
+            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"], "inputTokenLimit": 1048576},
+            {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"], "inputTokenLimit": 1048576},
+            {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"], "inputTokenLimit": 1048576},
+            {"name": "models/gemini-2.5-flash-image", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.0-flash-exp", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-1.5-pro", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-robotics-er-1.5-preview", "supportedGenerationMethods": ["generateContent"]},
+        ]
+    }).encode("utf-8")
+
+    class FakeResp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: FakeResp(fake_payload))
+    catalog = svc.get_models(force_refresh=True)
+    ids = [m["id"] for m in catalog["models"]]
+    assert ids == ["auto", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"]
 
 
 def test_all_seven_canonical_intent_classes_route_cleanly():
