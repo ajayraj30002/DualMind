@@ -468,9 +468,14 @@ class Stage2ModernBERTClassifier:
 
         # Determine if Stage 3 LLM Planner & DAG Decomposer is needed
         escalation_reasons: List[str] = []
-        if top_conf < Config.ROUTER_STAGE2_CONFIDENCE_THRESHOLD:
-            escalation_reasons.append(f"low_confidence({top_conf:.2f}<{Config.ROUTER_STAGE2_CONFIDENCE_THRESHOLD})")
-        if len(active_caps) > 1:
+        conf_threshold = (
+            Config.ROUTER_STAGE2_CONFIDENCE_THRESHOLD
+            if self._model is not None
+            else min(Config.ROUTER_STAGE2_CONFIDENCE_THRESHOLD, 0.35)
+        )
+        if top_conf < conf_threshold:
+            escalation_reasons.append(f"low_confidence({top_conf:.2f}<{conf_threshold})")
+        if len(active_caps) > 1 and (not stage1.single_clause or ranked[1][1] >= 0.72):
             escalation_reasons.append(f"multi_label_capabilities({','.join(active_caps)})")
         if stage1.has_unresolved_pronoun and request.conversation_context:
             escalation_reasons.append("unresolved_coreference")

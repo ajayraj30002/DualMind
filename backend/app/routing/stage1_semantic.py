@@ -203,7 +203,10 @@ class Stage1SemanticRouter:
             # Always fit lightweight fallback (<15 ms) so it's ready as safety net
             self._fallback.fit()
 
-            use_sr = os.getenv("DISABLE_SEMANTIC_ROUTER", "false").lower() != "true"
+            use_sr = (
+                os.getenv("ENABLE_AURELIO_ROUTER", "false").lower() == "true"
+                and os.getenv("DISABLE_SEMANTIC_ROUTER", "false").lower() != "true"
+            )
             if use_sr:
                 try:
                     self._init_aurelio_semantic_router()

@@ -285,3 +285,12 @@ def test_all_seven_canonical_intent_classes_route_cleanly():
         dec = pipeline.classify_and_plan(req)
         assert dec.intent == expected_intent, f"Query '{req.question}' routed to {dec.intent} instead of {expected_intent}"
 
+
+def test_single_clause_queries_exit_before_stage3():
+    def forbidden_stage3(**kwargs):
+        raise AssertionError("Stage 3 LLM must not be called on single-clause query")
+
+    fast_pipe = IntentPipeline(llm_caller=forbidden_stage3)
+    fast_dec = fast_pipe.classify_and_plan(PipelineRequest(question="tell me about virat kohli"))
+    assert fast_dec.exit_stage < 3
+

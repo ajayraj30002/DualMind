@@ -943,11 +943,14 @@ async function sendMessage() {
 
         while (true) {
             const { value, done } = await reader.read();
-            if (done) break;
+            if (value) {
+                buffer += decoder.decode(value, { stream: !done });
+            } else if (done) {
+                buffer += decoder.decode();
+            }
 
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n\n');
-            buffer = lines.pop(); // keep partial trailing chunk in buffer
+            const lines = buffer.split(/\r?\n\r?\n/);
+            buffer = done ? '' : (lines.pop() || '');
 
             for (const line of lines) {
                 const trimmed = line.trim();
@@ -1004,6 +1007,7 @@ async function sendMessage() {
                     console.warn('SSE Chunk parse error:', pe, jsonStr);
                 }
             }
+            if (done) break;
         }
 
         hideTyping();

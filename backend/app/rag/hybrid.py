@@ -674,8 +674,11 @@ async def _stream_gemini_api(
     async_client = _get_async_httpx_client()
 
     for target_model in candidate_models:
+        streamed_parts: List[str] = []
         streamed_any = False
         auth_failed = False
+        finish_reason: Optional[str] = None
+        stream_errored = False
 
         # ── Primary: Native Gemini SSE (lowest latency + native thinkingConfig support) ──
         try:
@@ -692,17 +695,23 @@ async def _stream_gemini_api(
                 if resp.status_code == 200:
                     async for line in resp.aiter_lines():
                         line = line.strip()
-                        if line.startswith("data: "):
-                            data_str = line[6:].strip()
+                        if line.startswith("data:"):
+                            data_str = line[5:].strip()
+                            if not data_str or data_str == "[DONE]":
+                                continue
                             try:
                                 chunk_obj = json.loads(data_str)
                                 candidates = chunk_obj.get("candidates", [])
                                 if candidates:
-                                    parts = candidates[0].get("content", {}).get("parts", [])
+                                    cand = candidates[0]
+                                    if cand.get("finishReason"):
+                                        finish_reason = cand["finishReason"]
+                                    parts = cand.get("content", {}).get("parts", [])
                                     for p in parts:
                                         txt = p.get("text", "")
                                         if txt:
                                             streamed_any = True
+                                            streamed_parts.append(txt)
                                             yield txt
                             except Exception:
                                 pass
@@ -719,7 +728,30 @@ async def _stream_gemini_api(
                     if resp.status_code in (401, 403):
                         auth_failed = True
         except Exception as err:
+            stream_errored = True
             print(f"Gemini native stream error ({target_model}): {err}")
+
+        # Handle mid-stream recitation/interruption instead of returning half a sentence
+        so_far = "".join(streamed_parts)
+        if streamed_any and (finish_reason == "RECITATION" or (stream_errored and len(so_far.strip()) < 180)):
+            print(f"Gemini stream interrupted ({finish_reason or 'stream_error'}); completing via paraphrase recovery.")
+            recovery_prompt = (
+                f"{user_prompt}\n\n"
+                f"IMPORTANT: Synthesize and paraphrase all facts completely in your own original wording "
+                f"(never copy snippet sentences verbatim). Continue seamlessly after: {so_far[-160:]!r}"
+            )
+            tail = await asyncio.to_thread(
+                _call_gemini_api,
+                target_model,
+                system_prompt,
+                recovery_prompt,
+                max(float(temperature), 0.45),
+                max_tokens,
+                key,
+            )
+            if tail:
+                yield (" " if so_far and not so_far.endswith((" ", "\n")) and not tail.startswith((" ", "\n")) else "") + tail
+            return
 
         if streamed_any:
             return
@@ -1453,7 +1485,7 @@ def get_rag_prompts(
 
     norm_intent = (intent or "FACTUAL_LOOKUP").upper()
     temp = 0.35
-    max_tokens = 1024
+    max_tokens = 1536
 
     if not sources:
         prompt = f"""{context_section}User asked: "{question}"
@@ -1612,16 +1644,15 @@ Answer:"""
 User asked: "{question}"
 
 INSTRUCTIONS:
-1. Answer clearly and accurately using the sources above
-2. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
-3. Resolve pronouns and follow-up references from conversation context
-4. Do NOT fabricate — only state what the sources say
-5. Do not mention source labels in the answer
+1. Answer thoroughly and accurately using the sources above, organized across relevant sections
+2. Synthesize and paraphrase facts naturally in your own original wording — NEVER copy source or web snippets verbatim
+3. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
+4. Resolve pronouns and follow-up references from conversation context
+5. Do NOT fabricate — only state what the sources support, and do not mention internal source labels
 
 FORMATTING:
-- ## headers to separate major topics
+- ## headers to separate major topics (e.g. ## Overview, ## Key Highlights / Details)
 - - bullets for lists and key facts
-- Keep paragraphs short (2-3 sentences)
 - **bold** for important terms or names
 - Blank lines between sections
 - NEVER use single # for headings — always use ## or ### minimum
@@ -2191,15 +2222,10 @@ async def hybrid_search_stream(
     if conversation_id and not decision.incognito:
         try:
             eff_tenant = tenant_id or user_id
-            diary_text = await asyncio.to_thread(
-                _load_cached_zone_b,
-                memory_store,
-                eff_tenant,
-                user_id,
-                conversation_id,
-                workspace_id,
-            )
-            system_prompt = f"{system_prompt}\n\n=== MEMORY DIARY (ZONE B — PINNED CORE MEMORY) ===\n{diary_text}"
+            zone_b_key = f"{eff_tenant}:{user_id}:{conversation_id}:{workspace_id or ''}"
+            if zone_b_key in _ZONE_B_CACHE:
+                diary_text = _ZONE_B_CACHE[zone_b_key][1]
+                system_prompt = f"{system_prompt}\n\n=== MEMORY DIARY (ZONE B — PINNED CORE MEMORY) ===\n{diary_text}"
         except Exception:
             pass
 

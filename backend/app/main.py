@@ -4,10 +4,13 @@ from fastapi import BackgroundTasks, FastAPI, UploadFile, File, HTTPException, D
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from .rag.hybrid import hybrid_search, hybrid_search_stream
+import asyncio
 import json
 import os
 import re
 import shutil
+import threading
+import time
 from .vector_store import process_and_store_pdf
 from supabase import create_client, Client
 import bcrypt
@@ -314,6 +317,61 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(500, f"Failed to get sessions: {str(e)}")
 
+_SESSION_CONTEXT_CACHE: Dict[str, Dict[str, Any]] = {}
+_SESSION_CACHE_LOCK = threading.Lock()
+_SESSION_CACHE_TTL_SECONDS = 600.0
+
+
+def _get_cached_session_context(session_id: str, user_id: str) -> Optional[tuple]:
+    with _SESSION_CACHE_LOCK:
+        entry = _SESSION_CONTEXT_CACHE.get(session_id)
+        if not entry or entry.get("user_id") != str(user_id):
+            return None
+        if (time.time() - entry.get("ts", 0.0)) > _SESSION_CACHE_TTL_SECONDS:
+            _SESSION_CONTEXT_CACHE.pop(session_id, None)
+            return None
+        msgs = list(entry.get("messages") or [])[-10:]
+        conv_ctx = "\n".join(f"{m['role'].upper()}: {m['content']}" for m in msgs)
+        return entry["session"], conv_ctx, list(entry.get("docs") or [])
+
+
+def _set_cached_session_context(
+    session_id: str,
+    user_id: str,
+    session_obj: Any,
+    messages: List[Dict[str, Any]],
+    docs: List[str],
+) -> None:
+    with _SESSION_CACHE_LOCK:
+        _SESSION_CONTEXT_CACHE[session_id] = {
+            "user_id": str(user_id),
+            "session": session_obj,
+            "messages": list(messages)[-10:],
+            "docs": list(docs),
+            "ts": time.time(),
+        }
+
+
+def _append_cached_session_turns(
+    session_id: str,
+    user_text: str,
+    assistant_text: str,
+    new_title: Optional[str] = None,
+) -> None:
+    with _SESSION_CACHE_LOCK:
+        entry = _SESSION_CONTEXT_CACHE.get(session_id)
+        if not entry:
+            return
+        msgs = list(entry.get("messages") or [])
+        msgs.append({"role": "user", "content": user_text})
+        if assistant_text:
+            msgs.append({"role": "assistant", "content": assistant_text})
+        entry["messages"] = msgs[-10:]
+        if new_title and entry["session"].data:
+            entry["session"].data[0]["title"] = new_title
+        entry["ts"] = time.time()
+
+
 @app.post("/chat/sessions")
 async def create_session(request: Optional[CreateSessionRequest] = None, current_user: dict = Depends(get_current_user)):
     try:
@@ -324,7 +382,9 @@ async def create_session(request: Optional[CreateSessionRequest] = None, current
             "created_at": "now()",
             "updated_at": "now()"
         }).execute()
-        return {"session": response.data[0]}
+        created = response.data[0]
+        _set_cached_session_context(created["id"], current_user["user_id"], response, [], [])
+        return {"session": created}
     except Exception as e:
         raise HTTPException(500, f"Failed to create session: {str(e)}")
 
@@ -345,6 +405,8 @@ async def delete_session(session_id: str, current_user: dict = Depends(get_curre
     try:
         supabase.table("chat_messages").delete().eq("session_id", session_id).execute()
         supabase.table("chat_sessions").delete().eq("id", session_id).eq("user_id", current_user["user_id"]).execute()
+        with _SESSION_CACHE_LOCK:
+            _SESSION_CONTEXT_CACHE.pop(session_id, None)
         return {"message": "Session deleted"}
     except Exception as e:
         raise HTTPException(500, f"Failed to delete session: {str(e)}")
@@ -376,7 +438,11 @@ async def get_messages(session_id: str, current_user: dict = Depends(get_current
 
 
 def _prepare_session_context(session_id: str, user_id: str) -> tuple:
-    """Validate session ownership, load recent conversation turns, and list session docs in parallel."""
+    """Validate session ownership, load recent conversation turns, and list session docs (RAM-cached)."""
+    cached = _get_cached_session_context(session_id, user_id)
+    if cached is not None:
+        return cached
+
     from concurrent.futures import ThreadPoolExecutor
 
     def _fetch_session():
@@ -430,6 +496,7 @@ def _prepare_session_context(session_id: str, user_id: str) -> tuple:
         if isinstance(ud, dict) and ud.get("filename"):
             available_docs.append(ud["filename"])
 
+    _set_cached_session_context(session_id, user_id, session, prev_list, available_docs)
     return session, conversation_context, available_docs
 
 
@@ -500,14 +567,30 @@ def _finalize_memory_turn_background(
     emitted_tool_dicts: List[Dict[str, Any]],
     assistant_text: str,
     routing_meta: Optional[Dict[str, Any]] = None,
+    *,
+    question_text: Optional[str] = None,
+    is_incognito: bool = False,
+    workspace_id: Optional[str] = None,
+    parent_message_id: Optional[str] = None,
 ) -> None:
-    """Persist tool/assistant messages and run async post-turn embedding/compaction/fact extraction."""
+    """Persist user/tool/assistant messages and run async post-turn embedding/compaction/fact extraction."""
     try:
         from .memory.post_turn import run_post_turn_pipeline
         from .memory.schemas import ContentBlock, MemoryMessage, MessageRole
         from .memory.store import get_memory_store
 
         store = get_memory_store()
+        if user_msg is None and question_text is not None:
+            store, user_msg = _record_user_turn_in_memory(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                session_id=session_id,
+                question=question_text,
+                is_incognito=is_incognito,
+                workspace_id=workspace_id,
+                parent_message_id=parent_message_id,
+            )
+
         conv = store.get_conversation(tenant_id, user_id, session_id)
         if conv is None or conv.is_incognito:
             return
@@ -553,20 +636,10 @@ async def _prepare_turn_and_persist_user_msg(
     query_request: QueryRequest,
     current_user: dict,
 ):
-    """Load session context + record user turn in parallel, and overlap Supabase chat_messages insert."""
+    """Load session context (0ms when cached) and overlap Supabase chat_messages insert."""
     tenant_id = _resolve_tenant_id(current_user)
-    (session, conversation_context, available_docs), (mem_store, user_mem_msg) = await asyncio.gather(
-        asyncio.to_thread(_prepare_session_context, session_id, current_user["user_id"]),
-        asyncio.to_thread(
-            _record_user_turn_in_memory,
-            tenant_id=tenant_id,
-            user_id=current_user["user_id"],
-            session_id=session_id,
-            question=query_request.question,
-            is_incognito=query_request.incognito,
-            workspace_id=query_request.workspace_id,
-            parent_message_id=query_request.parent_message_id,
-        ),
+    session, conversation_context, available_docs = await asyncio.to_thread(
+        _prepare_session_context, session_id, current_user["user_id"]
     )
 
     user_msg_save_task = None
@@ -582,7 +655,7 @@ async def _prepare_turn_and_persist_user_msg(
             asyncio.to_thread(lambda msg=user_message: supabase.table("chat_messages").insert(msg).execute())
         )
 
-    return tenant_id, session, conversation_context, available_docs, mem_store, user_mem_msg, user_msg_save_task
+    return tenant_id, session, conversation_context, available_docs, None, None, user_msg_save_task
 
 
 @app.post("/chat/sessions/{session_id}/messages")
@@ -634,6 +707,8 @@ async def send_message(
             "sources": result.get("sources")
         }).execute()
         _update_session_title_if_default(session, session_id, query_request.question)
+        new_title = session.data[0].get("title") if (session and session.data) else None
+        _append_cached_session_turns(session_id, query_request.question, result["answer"], new_title=new_title)
         background_tasks.add_task(
             _finalize_memory_turn_background,
             tenant_id,
@@ -643,6 +718,10 @@ async def send_message(
             result.get("emitted_tool_messages") or [],
             result["answer"],
             result.get("routing_metadata"),
+            question_text=query_request.question,
+            is_incognito=query_request.incognito,
+            workspace_id=query_request.workspace_id,
+            parent_message_id=query_request.parent_message_id,
         )
     
     return QueryResponse(
@@ -739,6 +818,9 @@ async def send_message_stream(
                 except Exception as e:
                     print(f"Error updating session title in stream: {e}")
 
+                new_title = session.data[0].get("title") if (session and session.data) else None
+                _append_cached_session_turns(session_id, query_request.question, final_answer, new_title=new_title)
+
                 background_tasks.add_task(
                     _finalize_memory_turn_background,
                     tenant_id,
@@ -748,6 +830,10 @@ async def send_message_stream(
                     emitted_tool_dicts,
                     final_answer,
                     final_routing,
+                    question_text=query_request.question,
+                    is_incognito=query_request.incognito,
+                    workspace_id=query_request.workspace_id,
+                    parent_message_id=query_request.parent_message_id,
                 )
 
         except Exception as err:
@@ -780,6 +866,10 @@ async def attach_document(session_id: str, filename: str, current_user: dict = D
             "session_id": session_id,
             "document_id": doc.data[0]["id"]
         }).execute()
+        with _SESSION_CACHE_LOCK:
+            entry = _SESSION_CONTEXT_CACHE.get(session_id)
+            if entry and filename not in entry.get("docs", []):
+                entry.setdefault("docs", []).append(filename)
         return {"message": f"Document {filename} attached"}
     except HTTPException:
         raise

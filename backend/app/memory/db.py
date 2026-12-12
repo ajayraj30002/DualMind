@@ -29,13 +29,14 @@ def build_supabase_engine(db_url: str) -> Engine:
         (`prepare_threshold: None`) to prevent DuplicatePreparedStatement errors.
     """
     sa_url = normalize_sqlalchemy_url(db_url)
-    connect_args: Dict[str, Any] = {}
+    connect_args: Dict[str, Any] = {"connect_timeout": 5}
     if ":6543" in sa_url or "pooler.supabase.com" in sa_url:
         connect_args["prepare_threshold"] = None
 
     return create_engine(
         sa_url,
-        pool_pre_ping=True,
+        pool_pre_ping=False,
+        pool_recycle=180,
         pool_size=5,
         max_overflow=5,
         connect_args=connect_args,

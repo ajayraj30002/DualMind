@@ -275,3 +275,48 @@ def test_greeting_fast_path_skips_memory_tool_loop_and_disables_thinking(monkeyp
     )
     assert res_general["answer"] == "Hi! How can I help?"
 
+
+def test_stream_gemini_api_recovers_from_midstream_recitation(monkeypatch):
+    import json
+
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", ["gemini-2.5-flash"])
+    monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 9e12)
+
+    class FakeStreamResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_lines(self):
+            yield 'data: ' + json.dumps({
+                "candidates": [{
+                    "content": {"parts": [{"text": "## Overview\nVirat Kohli is an Indian cricketer. Born on November 5, 1988,"}]},
+                    "finishReason": "RECITATION",
+                }]
+            })
+
+    class FakeAsyncClient:
+        def stream(self, *args, **kwargs):
+            return FakeStreamResponse()
+
+    monkeypatch.setattr(hybrid, "_get_async_httpx_client", lambda: FakeAsyncClient())
+    monkeypatch.setattr(
+        hybrid,
+        "_call_gemini_api",
+        lambda *a, **kw: "he went on to become one of the most successful batters in international cricket.",
+    )
+
+    async def collect():
+        parts = []
+        async for ch in hybrid._stream_gemini_api("gemini-2.5-flash", "sys", "tell me about virat kohli", api_key="AIzaFake"):
+            parts.append(ch)
+        return "".join(parts)
+
+    full = asyncio.run(collect())
+    assert "Born on November 5, 1988," in full
+    assert "most successful batters" in full
+
