@@ -643,6 +643,8 @@ class DualMindCacheManager:
     ) -> None:
         if incognito:
             return
+        if not data or (not str(data.get("answer") or "").strip() and not data.get("resume_analysis")):
+            return
         self.direct_cache.set(direct_key, data, user_id=user_id)
         if Config.SEMANTIC_CACHE_ENABLED and self.semantic_cache.is_eligible(
             question=question,

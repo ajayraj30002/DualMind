@@ -173,3 +173,37 @@ def test_hybrid_search_runs_memory_tool_loop_for_direct_recall(monkeypatch):
     assert len(res["emitted_tool_messages"]) == 2
     assert res["emitted_tool_messages"][0]["role"] == "assistant"
     assert res["emitted_tool_messages"][1]["role"] == "tool"
+
+
+def test_hybrid_search_never_caches_or_yields_empty_response(monkeypatch):
+    import pytest
+
+    async def empty_stream(system_prompt, user_prompt, temperature=0.2, max_tokens=1500, model=None):
+        if False:
+            yield ""
+        yield "   "
+
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", empty_stream)
+    monkeypatch.setattr(hybrid, "_last_llm_error", "Google Gemini API error: API key not valid.")
+    hybrid._query_cache.clear()
+    hybrid.get_cache_manager().clear_all()
+
+    with pytest.raises(RuntimeError, match="API key not valid"):
+        asyncio.run(
+            hybrid.hybrid_search(
+                question="hi",
+                user_id="u_empty",
+            )
+        )
+
+    # Confirm empty response was never stored in DirectCache or SemanticCache
+    cached, hit_type, _ = hybrid.get_cache_manager().lookup_response(
+        question="hi",
+        user_id="u_empty",
+        search_type="hybrid",
+        model="gemini-2.0-flash-lite",
+        intent="direct",
+    )
+    assert cached is None
+    assert hit_type is None
+

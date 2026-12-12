@@ -800,14 +800,23 @@ function createStreamingAssistantMessage(initialMode = null) {
                 badgeContainer.innerHTML = '<div class="source-badge"><i class="fas fa-file-contract"></i> <span>ATS Analysis</span></div>';
             } else {
                 const clean = cleanDualMindResponse(textToUse);
-                const isCasual = isCasualConversation(clean);
+                const displayClean = (clean && clean.trim())
+                    ? clean
+                    : '\u26a0\ufe0f No response was generated. Please verify your API key / model configuration and try again.';
+                const effectiveText = (textToUse && textToUse.trim()) ? textToUse : displayClean;
+                const isCasual = isCasualConversation(displayClean);
                 if (isCasual) {
-                    bodyDiv.innerHTML = escapeHtml(clean).replace(/\n/g, '<br>');
+                    bodyDiv.innerHTML = escapeHtml(displayClean).replace(/\n/g, '<br>');
                 } else {
-                    bodyDiv.innerHTML = await renderMarkdown(clean);
+                    bodyDiv.innerHTML = await renderMarkdown(displayClean);
                     setTimeout(() => addCopyButtonsToCodeBlocks(), 80);
                 }
                 badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta);
+                actionContainer.innerHTML = buildAssistantActionBar(effectiveText);
+                bindAssistantActions(messageDiv, effectiveText);
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+                updateScrollBottomBtn();
+                return;
             }
 
             actionContainer.innerHTML = buildAssistantActionBar(textToUse);
@@ -933,6 +942,7 @@ async function sendMessage() {
         let lastMetadata = null;
         let atsResult = null;
         let fullAnswer = '';
+        let streamErrorMsg = '';
         const targetSessionId = currentSessionId;
 
         while (true) {
@@ -987,9 +997,11 @@ async function sendMessage() {
                         }
                     } else if (event.type === 'error') {
                         console.error('SSE Stream error:', event.message);
+                        streamErrorMsg = event.message || 'Stream error occurred.';
                         if (!streamStarted) {
                             hideTyping();
-                            await addMessageToChat('assistant', `⚠️ ${event.message || 'Stream error occurred.'}`);
+                            await addMessageToChat('assistant', `\u26a0\ufe0f ${streamErrorMsg}`);
+                            streamStarted = true;
                         }
                     }
                 } catch (pe) {
@@ -1001,9 +1013,15 @@ async function sendMessage() {
         hideTyping();
         if (streamingMsg && currentSessionId === targetSessionId) {
             const finalSearchType = lastMetadata?.search_type_used || currentMode;
-            await streamingMsg.finalize(fullAnswer, finalSearchType, atsResult, lastMetadata?.routing_metadata || null);
+            let finalText = fullAnswer;
+            if (streamErrorMsg) {
+                finalText = (finalText && finalText.trim())
+                    ? `${finalText}\n\n\u26a0\ufe0f ${streamErrorMsg}`
+                    : `\u26a0\ufe0f ${streamErrorMsg}`;
+            }
+            await streamingMsg.finalize(finalText, finalSearchType, atsResult, lastMetadata?.routing_metadata || null);
         } else if (!streamStarted && currentSessionId === targetSessionId) {
-            await addMessageToChat('assistant', fullAnswer || 'No response generated.');
+            await addMessageToChat('assistant', streamErrorMsg ? `\u26a0\ufe0f ${streamErrorMsg}` : (fullAnswer || 'No response generated.'));
         }
 
         // Keep current session at the top of the sidebar list smoothly

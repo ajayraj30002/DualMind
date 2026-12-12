@@ -29,22 +29,6 @@ from .dag_executor import execute_dag_retrieval
 from .graph_rag import search_graph_rag
 from ..config import Config
 
-_groq_client = None
-
-def _get_groq_client():
-    global _groq_client
-    if _groq_client is not None:
-        return _groq_client
-    if Config.GROQ_API_KEY:
-        try:
-            from groq import Groq
-            _groq_client = Groq(api_key=Config.GROQ_API_KEY)
-            return _groq_client
-        except Exception as e:
-            print(f"Warning: Failed to initialize Groq client: {e}")
-    return None
-
-
 def _normalize_gemini_model(model: Optional[str]) -> str:
     """Map user/internal model string to a valid Gemini model ID."""
     if not model or model.lower() == "auto":
@@ -65,7 +49,7 @@ def _normalize_gemini_model(model: Optional[str]) -> str:
         return "gemini-1.5-flash-8b"
     if "1.5-flash" in low:
         return "gemini-1.5-flash"
-    if "pro" in low or "reasoning" in low or "deepseek" in low:
+    if "pro" in low or "reasoning" in low:
         return "gemini-1.5-pro"
     if "flash" in low or "instant" in low:
         return "gemini-2.0-flash"
@@ -309,12 +293,10 @@ def _call_unified_llm(
     model: Optional[str] = None,
 ) -> str:
     """
-    Unified LLM caller. Automatically routes to Google Gemini (priority) or Groq
-    depending on available API keys, with automatic provider fallback.
+    Unified LLM caller powered by Google Gemini.
     """
     global _last_llm_error
     gemini_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
-    groq_key = Config.get_groq_key() or Config.GROQ_API_KEY
 
     if gemini_key:
         gemini_result = _call_gemini_api(
@@ -327,34 +309,12 @@ def _call_unified_llm(
         )
         if gemini_result:
             return gemini_result
-        print(f"⚠️ Gemini call failed ({_last_llm_error}); attempting fallback...")
-
-    groq_client = _get_groq_client()
-    if groq_client:
-        groq_model = model or Config.LLM_MODEL
-        if "gemini" in (groq_model or "").lower():
-            groq_model = "llama-3.3-70b-versatile"
-        try:
-            messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": user_prompt})
-            completion = groq_client.chat.completions.create(
-                model=groq_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
-            return completion.choices[0].message.content.strip()
-        except Exception as err:
-            print(f"⚠️ Groq call failed: {err}")
-            if not _last_llm_error:
-                _last_llm_error = f"Groq API error: {err}"
+        print(f"⚠️ Gemini call failed: {_last_llm_error}")
 
     if _last_llm_error:
         raise RuntimeError(_last_llm_error)
 
-    raise RuntimeError("No LLM API key detected. Please configure GEMINI_API_KEY or gemini_key in environment variables.")
+    raise RuntimeError("No Google Gemini API key detected. Please configure GEMINI_API_KEY in environment variables.")
 
 
 def _history_turns_to_gemini_contents(
@@ -417,7 +377,7 @@ def _call_structured_tool_turn(
 ) -> Dict[str, Any]:
     """
     Execute one structured multi-turn LLM step supporting native function calling
-    on Gemini (primary) or Groq (fallback). Returns {"text": str, "tool_calls": [...]}.
+    on Google Gemini. Returns {"text": str, "tool_calls": [...]}.
     """
     gemini_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
     if gemini_key:
@@ -459,42 +419,6 @@ def _call_structured_tool_turn(
                     return {"text": "".join(texts).strip(), "tool_calls": calls}
         except Exception as exc:
             print(f"Structured Gemini turn error: {exc}")
-
-    # Groq fallback
-    groq_client = _get_groq_client()
-    if groq_client:
-        groq_model = model or Config.LLM_MODEL
-        if "gemini" in (groq_model or "").lower():
-            groq_model = "llama-3.3-70b-versatile"
-        messages: List[Dict[str, Any]] = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        for c in contents:
-            role = "assistant" if c.get("role") == "model" else "user"
-            txt = " ".join(p.get("text", "") for p in c.get("parts", []) if "text" in p).strip()
-            if txt:
-                messages.append({"role": role, "content": txt})
-        kwargs: Dict[str, Any] = {
-            "model": groq_model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-        if tool_schemas:
-            kwargs["tools"] = [{"type": "function", "function": s} for s in tool_schemas]
-        try:
-            comp = groq_client.chat.completions.create(**kwargs)
-            msg = comp.choices[0].message
-            calls = []
-            for tc in getattr(msg, "tool_calls", None) or []:
-                try:
-                    parsed_args = json.loads(tc.function.arguments or "{}")
-                except Exception:
-                    parsed_args = {}
-                calls.append({"id": tc.id, "name": tc.function.name, "args": parsed_args})
-            return {"text": (msg.content or "").strip(), "tool_calls": calls}
-        except Exception as exc:
-            print(f"Structured Groq turn error: {exc}")
 
     # Last-resort plain text fallback
     flat_user = "\n\n".join(
@@ -756,7 +680,7 @@ async def _stream_unified_llm(
     max_tokens: int = 1500,
     model: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
-    """Unified LLM streaming caller. Streams from Google Gemini with Groq fallback."""
+    """Unified LLM streaming caller powered by Google Gemini."""
     gemini_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
     if gemini_key:
         yielded = False
@@ -772,31 +696,6 @@ async def _stream_unified_llm(
             yield chunk
         if yielded:
             return
-
-    groq_client = _get_groq_client()
-    if groq_client:
-        groq_model = model or Config.LLM_MODEL
-        if "gemini" in (groq_model or "").lower():
-            groq_model = "llama-3.3-70b-versatile"
-        try:
-            messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": user_prompt})
-            completion = groq_client.chat.completions.create(
-                model=groq_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                stream=True,
-            )
-            for chunk in completion:
-                content = chunk.choices[0].delta.content or ""
-                if content:
-                    yield content
-            return
-        except Exception as err:
-            print(f"Groq stream error: {err}")
 
     yield _call_unified_llm(system_prompt, user_prompt, temperature, max_tokens, model)
 
@@ -2004,6 +1903,11 @@ async def hybrid_search_stream(
             async for chunk in _stream_unified_llm(system_prompt, prompt, temp, max_tokens, model=active_model):
                 accumulated += chunk
                 yield {"type": "token", "chunk": chunk}
+
+        if not (accumulated or "").strip():
+            raise RuntimeError(
+                _last_llm_error or "LLM returned an empty response. Please check your GEMINI_API_KEY configuration."
+            )
 
         res_obj = {
             "answer": accumulated,

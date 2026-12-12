@@ -26,14 +26,7 @@ def _resolve_gemini_key() -> str | None:
         if val:
             return val
 
-    # 2. Check GROQ_API_KEY / groq_api_key:
-    # If the user replaced GROQ_API_KEY with their Gemini key (anything that doesn't start with 'gsk_'):
-    for name in ["GROQ_API_KEY", "groq_api_key"]:
-        val = _clean_env(os.getenv(name))
-        if val and not val.startswith("gsk_"):
-            return val
-
-    # 3. Dynamic search: any variable starting with AIza or containing 'gemini' in its name
+    # 2. Dynamic search: any variable starting with AIza or containing 'gemini' in its name
     for k, v in os.environ.items():
         if isinstance(v, str):
             cleaned = _clean_env(v)
@@ -45,28 +38,16 @@ def _resolve_gemini_key() -> str | None:
 
     return None
 
-def _resolve_groq_key() -> str | None:
-    for name in ["GROQ_API_KEY", "groq_api_key"]:
-        val = _clean_env(os.getenv(name))
-        if val and val.startswith("gsk_"):
-            return val
-    return None
-
 class Config:
     @classmethod
     def get_gemini_key(cls) -> str | None:
         return _resolve_gemini_key()
 
-    @classmethod
-    def get_groq_key(cls) -> str | None:
-        return _resolve_groq_key()
-
     # Initial static resolution
     GEMINI_API_KEY = _resolve_gemini_key()
-    GROQ_API_KEY = _resolve_groq_key()
 
-    # Active LLM Provider
-    LLM_PROVIDER = "gemini" if (GEMINI_API_KEY or not GROQ_API_KEY) else "groq"
+    # Active LLM Provider (Google Gemini only)
+    LLM_PROVIDER = "gemini"
 
     # API Keys
     TAVILY_API_KEY = _clean_env(os.getenv("TAVILY_API_KEY"))
@@ -89,11 +70,8 @@ class Config:
     # Model settings
     EMBEDDING_MODEL = "embed-english-v3.0"
 
-    # Default LLM model: gemini-2.0-flash if Gemini, or llama-3.3-70b-versatile if Groq
-    if LLM_PROVIDER == "gemini":
-        LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
-    else:
-        LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    # Default LLM model: gemini-2.0-flash
+    LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
     
     # CORS
     ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000").split(",")

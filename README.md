@@ -26,7 +26,7 @@ powered by an LLM-driven agentic router that autonomously classifies intent and 
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Groq](https://img.shields.io/badge/Groq-LLM-F55036?style=for-the-badge&logo=groq&logoColor=white)](https://groq.com)
+[![Gemini](https://img.shields.io/badge/Google%20Gemini-LLM-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev)
 [![Supabase](https://img.shields.io/badge/Supabase-pgvector-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
 [![Cohere](https://img.shields.io/badge/Cohere-Rerank-FF4D00?style=for-the-badge&logo=cohere&logoColor=white)](https://cohere.com)
 [![Tavily](https://img.shields.io/badge/Tavily-Search-00B4D8?style=for-the-badge&logo=tavily&logoColor=white)](https://tavily.com)
@@ -97,7 +97,7 @@ Containerized deployment with automated GitHub Actions pipeline — test, build,
 
 ## <img src="https://img.shields.io/badge/―-How_the_Agentic_Router_Works-f97316?style=flat-square" height="22" />
 
-DualMind's standout feature is its **agentic router** — a single Groq LLM call that autonomously decides three things for every user query:
+DualMind's standout feature is its **agentic router** — powered by Google Gemini and tiered routing that autonomously decides three things for every user query:
 
 | Decision | What it determines | Example |
 |---|---|---|
@@ -130,7 +130,7 @@ The router classifies every query into exactly one of these intents:
 
 ```mermaid
 flowchart LR
-    Q["User Query"] --> R["Agentic Router<br/>(Groq LLM)"]
+    Q["User Query"] --> R["Agentic Router<br/>(Gemini LLM)"]
     R --> |"intent + mode<br/>+ rewritten query"| D{Retrieval Mode?}
     
     D --> |none| CONV["Direct LLM Response<br/>No retrieval needed"]
@@ -150,7 +150,7 @@ flowchart LR
     style FALL fill:#1a1a1a,stroke:#fc8181,color:#fff
 ```
 
-> The router includes a **regex-based fallback** — if the Groq API call fails, pattern matching ensures the system still routes correctly.
+> The router includes a **deterministic fallback** — if the LLM API call fails, rule-based routing ensures the system still routes correctly.
 
 <br/>
 
@@ -191,7 +191,7 @@ flowchart TB
     end
 
     subgraph EXTERNAL["EXTERNAL SERVICES"]
-        GROQ["Groq API<br/>Llama 3.3 70B Versatile"]
+        GEMINI["Google Gemini API<br/>Gemini 2.0 Flash"]
         TAVILY["Tavily API"]
         COHERE["Cohere API"]
     end
@@ -205,8 +205,8 @@ flowchart TB
 
     UI -->|"1. POST /messages"| FAST
     FAST -->|"2. Forward query"| ROUTER
-    ROUTER -->|"3. Classify intent"| GROQ
-    GROQ -->|"4. intent + mode + query"| ROUTER
+    ROUTER -->|"3. Classify intent"| GEMINI
+    GEMINI -->|"4. intent + mode + query"| ROUTER
     ROUTER -->|"5. Rewritten query"| PDF
     ROUTER -->|"5. Rewritten query"| WEB
     
@@ -226,8 +226,8 @@ flowchart TB
     COHERE -->|scores| RERANK
     
     RERANK -->|top sources| GENERATOR
-    GENERATOR -->|generate answer| GROQ
-    GROQ -->|answer| GENERATOR
+    GENERATOR -->|generate answer| GEMINI
+    GEMINI -->|answer| GENERATOR
     GENERATOR -->|response| FAST
     FAST -->|"6. Answer + sources"| UI
     
@@ -257,7 +257,7 @@ flowchart TB
 | Technology | Purpose |
 |---|---|
 | **FastAPI + Uvicorn** | Async web framework + ASGI server |
-| **Groq API** | LLM inference (Llama 3.3 70B Versatile) |
+| **Google Gemini API** | LLM inference (Gemini 2.0 Flash / 1.5 Pro) |
 | **Supabase PostgreSQL** | Relational database — users, sessions, messages |
 | **Supabase pgvector** | Vector database — semantic similarity search |
 | **SentenceTransformers** | Local embedding model (paraphrase-MiniLM-L3-v2) |
@@ -301,7 +301,7 @@ flowchart TB
 
 - Python 3.11+
 - Docker (optional, for containerized deployment)
-- API keys: [Groq](https://console.groq.com), [Tavily](https://tavily.com), [Cohere](https://dashboard.cohere.com), [Supabase](https://supabase.com)
+- API keys: [Google Gemini](https://aistudio.google.com), [Tavily](https://tavily.com), [Cohere](https://dashboard.cohere.com), [Supabase](https://supabase.com)
 
 ### 1. Clone the repository
 
@@ -316,7 +316,7 @@ Create a `.env` file in the `backend/` directory (see [`backend/.env.example`](b
 
 ```env
 # LLM
-GROQ_API_KEY=your_groq_api_key
+GEMINI_API_KEY=your_gemini_api_key
 
 # Search
 TAVILY_API_KEY=your_tavily_api_key

@@ -223,7 +223,7 @@ def test_stage3_clarification_gate_on_ambiguous_multi_doc():
     assert "contract_a.pdf" in (decision.clarification_question or "")
 
 
-def test_model_tier_resolution_gemini_and_groq(monkeypatch):
+def test_model_tier_resolution_gemini_only(monkeypatch):
     svc = ModelService()
     monkeypatch.setattr("app.config.Config.get_gemini_key", classmethod(lambda cls: "AIzaFakeKey"))
     monkeypatch.setattr("app.config.Config.GEMINI_API_KEY", "AIzaFakeKey")
@@ -234,10 +234,11 @@ def test_model_tier_resolution_gemini_and_groq(monkeypatch):
     assert svc.resolve_tier_model("fast_workhorse", model_pin="reasoning") == "gemini-1.5-pro"
     assert svc.resolve_tier_model("fast_workhorse", requires_vision=True) == "gemini-2.0-flash"
 
+    # Even without an env key set at import time, tiers resolve cleanly to Gemini models
     monkeypatch.setattr("app.config.Config.get_gemini_key", classmethod(lambda cls: None))
     monkeypatch.setattr("app.config.Config.GEMINI_API_KEY", None)
-    assert svc.resolve_tier_model("fast_workhorse") == "llama-3.1-8b-instant"
-    assert svc.resolve_tier_model("deep_reasoning") == "deepseek-r1-distill-llama-70b"
+    assert svc.resolve_tier_model("fast_workhorse") == "gemini-2.0-flash-lite"
+    assert svc.resolve_tier_model("deep_reasoning") == "gemini-1.5-pro"
 
 
 def test_all_seven_canonical_intent_classes_route_cleanly():
