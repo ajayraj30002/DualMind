@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>DualMind</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='6' fill='%230d0c0b'/%3E%3Cpath d='M12 4.5c-3.3 0-5.8 2.4-6.1 5.6C4.1 10.9 3 12.7 3 14.8c0 2.4 1.5 4.4 3.6 5.1.5 2 2.3 3.6 4.5 3.6H12V4.5Zm2 0v19h.9c2.2 0 4-1.6 4.5-3.6 2.1-.7 3.6-2.7 3.6-5.1 0-2.1-1.1-3.9-2.9-4.7C19.8 6.9 17.3 4.5 14 4.5Z' fill='none' stroke='%23e8963f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="icon" type="image/png" href="favicon.png">
     <script>
     window.__ENV__ = {
         BACKEND_URL: '${BACKEND_URL}'
@@ -12,9 +12,9 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
-    <link rel="stylesheet" href="styles.css?v=5.0.1">
+    <link rel="stylesheet" href="styles.css?v=6.3.1">
     <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -52,8 +52,8 @@
         <div class="custom-modal-card console-modal-card">
             <div class="console-header">
                 <div>
-                    <h3 id="consoleModalHeading">Memory &amp; workspace</h3>
-                    <p class="console-subtitle">Manage saved context, cache metrics, and data controls.</p>
+                    <h3 id="consoleModalHeading">Workspace memory</h3>
+                    <p class="console-subtitle">Manage what DualMind remembers across sessions and your data controls.</p>
                 </div>
                 <button type="button" id="closeEnterpriseConsoleBtn" class="icon-btn" aria-label="Close">
                     <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -61,24 +61,24 @@
             </div>
 
             <div class="console-tabs" role="tablist">
-                <button type="button" class="console-tab-btn active" data-console-tab="diary" id="consoleTabDiary" role="tab" aria-selected="true">Saved context</button>
-                <button type="button" class="console-tab-btn" data-console-tab="telemetry" id="consoleTabTelemetry" role="tab" aria-selected="false">Cache metrics</button>
+                <button type="button" class="console-tab-btn active" data-console-tab="diary" id="consoleTabDiary" role="tab" aria-selected="true">Saved notes</button>
+                <button type="button" class="console-tab-btn" data-console-tab="telemetry" id="consoleTabTelemetry" role="tab" aria-selected="false">Performance</button>
                 <button type="button" class="console-tab-btn" data-console-tab="privacy" id="consoleTabPrivacy" role="tab" aria-selected="false">Privacy</button>
             </div>
 
             <div class="console-tab-panel active" id="consolePanelDiary" role="tabpanel">
                 <div class="diary-toolbar">
-                    <label for="diaryBlockSelect">Section</label>
+                    <label for="diaryBlockSelect">Category</label>
                     <select id="diaryBlockSelect" class="modal-select">
-                        <option value="user_profile">Profile &amp; role</option>
-                        <option value="response_preferences">Response style</option>
-                        <option value="standing_instructions">Standing rules</option>
+                        <option value="user_profile">About you</option>
+                        <option value="response_preferences">Response preferences</option>
+                        <option value="standing_instructions">Standing instructions</option>
                         <option value="active_projects">Active projects</option>
                     </select>
                 </div>
-                <textarea id="diaryBlockContent" class="modal-textarea" rows="6" maxlength="2500" placeholder="Add notes to remember across chats (up to 2,500 characters)..."></textarea>
+                <textarea id="diaryBlockContent" class="modal-textarea" rows="6" maxlength="2500" placeholder="Add preferences or project context you want remembered across chats (up to 2,500 characters)..."></textarea>
                 <div class="console-footer">
-                    <span class="console-hint">Changes apply in your next chat session.</span>
+                    <span class="console-hint">Updates apply starting with your next new chat.</span>
                     <div class="console-btn-row">
                         <button type="button" id="refreshDiaryBtn" class="btn-secondary">Reload</button>
                         <button type="button" id="saveDiaryBtn" class="btn-primary modal-save-btn">Save</button>
@@ -88,13 +88,13 @@
 
             <div class="console-tab-panel hidden" id="consolePanelTelemetry" role="tabpanel">
                 <div class="stats-grid">
-                    <div class="stat-item"><span class="stat-label">Exact cache</span><strong class="stat-value" id="statDirect">—</strong></div>
-                    <div class="stat-item"><span class="stat-label">Similar query cache</span><strong class="stat-value" id="statSemantic">—</strong></div>
-                    <div class="stat-item"><span class="stat-label">Lookup cache</span><strong class="stat-value" id="statRetrieval">—</strong></div>
-                    <div class="stat-item"><span class="stat-label">Vector cache</span><strong class="stat-value" id="statEmbedding">—</strong></div>
+                    <div class="stat-item"><span class="stat-label mono">Direct answers</span><strong class="stat-value" id="statDirect">—</strong></div>
+                    <div class="stat-item"><span class="stat-label mono">Similar questions</span><strong class="stat-value" id="statSemantic">—</strong></div>
+                    <div class="stat-item"><span class="stat-label mono">Document lookups</span><strong class="stat-value" id="statRetrieval">—</strong></div>
+                    <div class="stat-item"><span class="stat-label mono">Query matching</span><strong class="stat-value" id="statEmbedding">—</strong></div>
                 </div>
                 <div class="console-footer">
-                    <span class="console-hint">Workspace lookup reuse counters</span>
+                    <span class="console-hint">Workspace speed &amp; lookup reuse</span>
                     <button type="button" id="refreshTelemetryBtn" class="btn-secondary">Refresh</button>
                 </div>
             </div>
@@ -103,15 +103,15 @@
                 <div class="privacy-row">
                     <div>
                         <strong>Incognito mode</strong>
-                        <p>When Incognito is active in the header, new chats are not saved or indexed.</p>
+                        <p>Chats started with Incognito active are not saved or remembered.</p>
                     </div>
                 </div>
                 <div class="privacy-row privacy-danger">
                     <div>
-                        <strong>Erase personal memory</strong>
-                        <p>Permanently remove your saved profile notes, chat history, and extracted facts.</p>
+                        <strong>Delete all saved data</strong>
+                        <p>Permanently remove your saved profile notes, chat history, and workspace records.</p>
                     </div>
-                    <button type="button" id="gdprEraseBtn" class="btn-danger">Erase all data</button>
+                    <button type="button" id="gdprEraseBtn" class="btn-danger">Delete all data</button>
                 </div>
             </div>
         </div>
@@ -121,46 +121,71 @@
     <div id="loginPage" class="page active">
         <main class="auth">
             <section class="auth-art" aria-label="About DualMind">
-                <div class="brand">
-                    <svg class="brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-                        <path d="M12 4.5c-3.3 0-5.8 2.4-6.1 5.6C4.1 10.9 3 12.7 3 14.8c0 2.4 1.5 4.4 3.6 5.1.5 2 2.3 3.6 4.5 3.6H12V4.5Zm2 0v19h.9c2.2 0 4-1.6 4.5-3.6 2.1-.7 3.6-2.7 3.6-5.1 0-2.1-1.1-3.9-2.9-4.7C19.8 6.9 17.3 4.5 14 4.5Z" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                        <path d="M8.5 10.5v4.5M17.5 10.5v4.5" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round"/>
-                    </svg>
-                    <span>DualMind</span>
-                </div>
-
-                <div class="auth-copy">
-                    <h1 class="auth-headline">Ask your documents.<br><em>Check the web.</em></h1>
-                    <p class="auth-sub">Answers arrive with their sources.</p>
-                </div>
-
-                <p class="auth-foot">Your documents and chats stay inside your workspace.</p>
-
-                <svg class="auth-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-                    <path d="M12 4.5c-3.3 0-5.8 2.4-6.1 5.6C4.1 10.9 3 12.7 3 14.8c0 2.4 1.5 4.4 3.6 5.1.5 2 2.3 3.6 4.5 3.6H12V4.5Zm2 0v19h.9c2.2 0 4-1.6 4.5-3.6 2.1-.7 3.6-2.7 3.6-5.1 0-2.1-1.1-3.9-2.9-4.7C19.8 6.9 17.3 4.5 14 4.5Z" stroke="#f3f1ed" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
-                    <path d="M8.5 10.5v4.5M17.5 10.5v4.5" stroke="#f3f1ed" stroke-width="0.8" stroke-linecap="round"/>
+                <svg class="auth-motif" aria-hidden="true" viewBox="0 0 800 800">
+                    <defs>
+                        <radialGradient id="dualFade" cx="50%" cy="50%" r="50%">
+                            <stop offset="40%" stop-color="#fff"/>
+                            <stop offset="100%" stop-color="#000"/>
+                        </radialGradient>
+                        <mask id="dualMask">
+                            <rect width="800" height="800" fill="url(#dualFade)"/>
+                        </mask>
+                    </defs>
+                    <g mask="url(#dualMask)" fill="none" stroke-width="1.2">
+                        <circle cx="300" cy="400" r="230" stroke="#ff9a3c" opacity=".55"/>
+                        <circle cx="500" cy="400" r="230" stroke="#9b7bff" opacity=".55"/>
+                        <path d="M400 190a230 230 0 0 1 0 420a230 230 0 0 1 0-420z" fill="rgba(255,255,255,.045)" stroke="#fff" opacity=".55"/>
+                    </g>
                 </svg>
+
+                <header class="brand auth-brand">
+                    <span class="brand-icon-frame"><img class="brand-logo-img" src="dualmind_logo.png?v=2.9.0" width="38" height="38" alt=""></span>
+                    <span class="brand-title">DualMind</span>
+                </header>
+
+                <div class="auth-hero">
+                    <p class="mono">Private AI workspace</p>
+                    <h1>Your documents, live web,<br>and memory in one chat.</h1>
+                    <p class="lede">DualMind checks your uploaded PDFs, searches current web pages, and keeps project context across chats inside your private workspace.</p>
+
+                    <figure class="demo" aria-hidden="true">
+                        <div class="demo-bar"><em class="mono">Example</em></div>
+                        <p class="demo-q">Compare our vendor SLA renewal terms against Q4 market rates and last month's notes.</p>
+                        <p class="demo-a">The renewal extends to 24 months with a 99.9% uptime SLA <span class="cite doc"><i></i>Agreement.pdf &middot; p.14</span>, resolving October's latency note and matching current benchmarks <span class="cite web"><i></i>reuters.com</span>.</p>
+                        <div class="demo-foot"><span class="src doc">Documents</span><span class="src web">Web</span><span class="src mem">Memory</span></div>
+                    </figure>
+                </div>
+
+                <ul class="proof">
+                    <li><b>Auto model routing</b><span>Picks fast or pro per question</span></li>
+                    <li><b>Chat branching &amp; search</b><span>Edit prompts and find past text</span></li>
+                    <li><b>Incognito &amp; full erase</b><span>Skip saving or wipe data anytime</span></li>
+                </ul>
             </section>
 
             <section class="auth-form" aria-label="Sign in">
-                <form id="loginForm" class="auth-form-inner" novalidate>
-                    <h2>Sign in</h2>
+                <form id="loginForm" class="auth-card" novalidate>
+                    <h2>Sign in to DualMind</h2>
                     <p class="muted">Use your workspace email.</p>
 
                     <div class="field">
                         <label for="loginEmail">Work email</label>
-                        <input type="email" id="loginEmail" placeholder="name@company.com" autocomplete="email" autofocus required>
+                        <div class="input">
+                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                            <input type="email" id="loginEmail" placeholder="name@company.com" autocomplete="email" autofocus required>
+                        </div>
                     </div>
 
                     <div class="field">
                         <label for="loginPassword">Password</label>
-                        <div class="password-wrap">
+                        <div class="input">
+                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
                             <input type="password" id="loginPassword" placeholder="Enter your password" autocomplete="current-password" required>
-                            <button type="button" class="password-toggle" data-target="loginPassword" aria-label="Show password" aria-pressed="false">
+                            <button type="button" class="reveal password-toggle" data-target="loginPassword" aria-label="Show password" aria-pressed="false">
                                 <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
                             </button>
                         </div>
-                        <div id="loginError" class="field-error hidden" role="alert"></div>
+                        <p id="loginError" class="err hidden" role="alert"></p>
                     </div>
 
                     <button type="submit" id="loginBtn" class="btn-primary">
@@ -170,6 +195,12 @@
                             <span>Signing in</span>
                         </span>
                     </button>
+
+                    <p class="note">Your documents and chats stay inside your workspace.</p>
+                    <footer class="auth-links">
+                        <a href="#privacy" id="authPrivacyLink">Privacy</a>
+                        <a href="#terms" id="authTermsLink">Terms</a>
+                    </footer>
                 </form>
             </section>
         </main>
@@ -186,12 +217,9 @@
         <div class="chat-layout">
             <aside id="sessionDrawer" class="app-sidebar" aria-label="Workspace navigation">
                 <div class="sidebar-brand-row">
-                    <div class="brand">
-                        <svg class="brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-                            <path d="M12 4.5c-3.3 0-5.8 2.4-6.1 5.6C4.1 10.9 3 12.7 3 14.8c0 2.4 1.5 4.4 3.6 5.1.5 2 2.3 3.6 4.5 3.6H12V4.5Zm2 0v19h.9c2.2 0 4-1.6 4.5-3.6 2.1-.7 3.6-2.7 3.6-5.1 0-2.1-1.1-3.9-2.9-4.7C19.8 6.9 17.3 4.5 14 4.5Z" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                            <path d="M8.5 10.5v4.5M17.5 10.5v4.5" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round"/>
-                        </svg>
-                        <span>DualMind</span>
+                    <div class="brand sidebar-brand">
+                        <span class="brand-icon-frame small"><img class="brand-logo-img" src="dualmind_logo.png?v=2.9.0" width="26" height="26" alt=""></span>
+                        <span class="brand-title">DualMind</span>
                     </div>
                     <button type="button" id="sidebarCollapseBtn" class="icon-btn desktop-only-btn" aria-label="Collapse sidebar">
                         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
@@ -205,6 +233,7 @@
                     <button type="button" class="sidebar-new-chat-btn" id="railNewThreadBtn" aria-label="New chat">
                         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
                         <span class="nav-item-label">New chat</span>
+                        <kbd class="nav-kbd">&#8984;N</kbd>
                     </button>
                     <button type="button" class="sidebar-nav-item active" id="railHomeBtn" aria-label="Home">
                         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
@@ -216,7 +245,7 @@
                     <div class="sidebar-search-wrap">
                         <svg class="ui-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                         <input type="text" id="sessionSearchInput" class="sidebar-search-input" placeholder="Search chats" autocomplete="off" aria-label="Search chats">
-                        <span class="search-shortcut-hint" id="searchShortcutHint" aria-hidden="true">&#8984;K</span>
+                        <kbd class="search-shortcut-hint" id="searchShortcutHint">&#8984;K</kbd>
                         <button type="button" id="clearSearchBtn" class="clear-search-btn hidden" aria-label="Clear search">
                             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                         </button>
@@ -228,7 +257,7 @@
                 <div class="sidebar-footer">
                     <button type="button" id="railUserAvatarBtn" class="sidebar-user-btn" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false">
                         <span class="user-avatar-circle" id="userAvatarLetter">U</span>
-                        <span class="sidebar-user-name" id="userDisplayShort">User</span>
+                        <span class="sidebar-user-name" id="userDisplayShort">Ajay</span>
                         <svg class="ui-icon sidebar-user-more" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
                     </button>
 
@@ -261,7 +290,7 @@
                     <div class="topbar-right">
                         <div class="topbar-desktop-controls">
                             <button type="button" id="incognitoToggleBtn" class="header-ghost-btn" aria-pressed="false">
-                                <span class="incognito-dot" aria-hidden="true"></span>
+                                <span class="state-dot" aria-hidden="true"></span>
                                 <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><path d="m2 2 20 20"/></svg>
                                 <span>Incognito</span>
                             </button>
@@ -324,10 +353,12 @@
                     </div>
                 </header>
 
-                <!-- Chat Stage: Empty Home Group (centered) OR Scrollable Thread + Bottom Composer -->
+                <!-- Workspace Home (compact single-line greeting + composer + 4 compact cards) -->
                 <div class="chat-stage-scroll is-empty" id="chatStageScroll">
-                    <div class="empty-col empty-greeting-wrap">
-                        <h1 class="greeting" id="welcomeGreeting">Good evening.</h1>
+                    <div class="home-shell" id="homeEmptyShell">
+                        <div class="home-head">
+                            <h1 id="welcomeGreeting">Good evening, Ajay</h1>
+                        </div>
                     </div>
 
                     <div id="messagesContainer" class="messages-container thread" role="log" aria-live="polite"></div>
@@ -338,9 +369,11 @@
                         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
                     </button>
 
-                    <!-- Shared Composer (720px in empty state AND in active chat) -->
+                    <!-- Shared Composer -->
                     <div class="bottom-dock-wrapper" id="bottomDockWrapper">
-                        <div class="composer-shell">
+                        <div class="composer" id="composerShell" data-sources="both">
+                            <div class="rail" aria-hidden="true"></div>
+
                             <div id="fileBadge" class="file-badge-chip hidden">
                                 <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
                                 <span id="fileBadgeName">document.pdf</span>
@@ -349,103 +382,83 @@
                                 </button>
                             </div>
 
-                            <div class="composer-textarea-wrap">
-                                <textarea id="messageInput" class="composer-textarea" placeholder="Ask anything about your documents or the web" rows="1" aria-label="Message input"></textarea>
-                            </div>
+                            <textarea id="messageInput" placeholder="Ask about your documents, the web, or a past chat" rows="1" aria-label="Message input"></textarea>
 
-                            <div class="composer-toolbar">
-                                <div class="composer-chips-left">
-                                    <button type="button" id="attachPdfBtn" class="composer-chip-btn" aria-label="Attach PDF">
-                                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                                        <span class="chip-label-text">Attach PDF</span>
+                            <div class="composer-bar">
+                                <button type="button" id="attachPdfBtn" class="chip" aria-label="Attach PDF">
+                                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                                    <span class="chip-label-text">Attach PDF</span>
+                                </button>
+                                <input type="file" id="pdfFileInput" accept=".pdf" class="hidden" aria-hidden="true">
+
+                                <div class="seg" id="searchModeMenu" role="radiogroup" aria-label="Sources">
+                                    <button type="button" role="radio" aria-checked="false" data-search-mode="closed" data-src="doc" class="doc">Documents</button>
+                                    <button type="button" role="radio" aria-checked="false" data-search-mode="open" data-src="web" class="web">Web</button>
+                                    <button type="button" role="radio" aria-checked="true" data-search-mode="hybrid" data-src="both">Both</button>
+                                </div>
+
+                                <div class="chip-dropdown-wrapper">
+                                    <button type="button" id="composerModelBtn" class="chip" aria-haspopup="menu" aria-expanded="false">
+                                        <span class="chip-label-text">Model</span> <b id="selectedModelLabel">Auto</b>
+                                        <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                                     </button>
-                                    <input type="file" id="pdfFileInput" accept=".pdf" class="hidden" aria-hidden="true">
-
-                                    <div class="chip-dropdown-wrapper">
-                                        <button type="button" id="writingStyleBtn" class="composer-chip-btn" aria-haspopup="menu" aria-expanded="false">
-                                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
-                                            <span class="chip-label-text">
-                                                <span class="chip-prefix">Mode</span>
-                                                <span class="chip-value" id="currentWritingStyle">All sources</span>
-                                            </span>
-                                            <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                                        </button>
-                                        <div id="searchModeMenu" class="dropdown-menu-panel composer-menu-up hidden" role="menu">
-                                            <button type="button" class="dropdown-menu-item active" data-search-mode="hybrid" role="menuitemradio" aria-checked="true">
+                                    <div id="composerModelMenu" class="dropdown-menu-panel composer-menu-up model-menu-panel hidden" role="menu">
+                                        <div id="composerModelList" class="composer-model-list">
+                                            <button type="button" class="dropdown-menu-item active" data-model="auto" role="menuitemradio" aria-checked="true">
                                                 <span class="menu-item-body">
-                                                    <strong>All sources</strong>
-                                                    <small>Check uploaded PDFs and live web</small>
-                                                </span>
-                                                <svg class="ui-icon ui-icon-sm menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-                                            </button>
-                                            <button type="button" class="dropdown-menu-item" data-search-mode="closed" role="menuitemradio" aria-checked="false">
-                                                <span class="menu-item-body">
-                                                    <strong>Documents only</strong>
-                                                    <small>Answer strictly from uploaded PDFs</small>
-                                                </span>
-                                                <svg class="ui-icon ui-icon-sm menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-                                            </button>
-                                            <button type="button" class="dropdown-menu-item" data-search-mode="open" role="menuitemradio" aria-checked="false">
-                                                <span class="menu-item-body">
-                                                    <strong>Live web</strong>
-                                                    <small>Check current public web sources</small>
+                                                    <strong>Auto</strong>
+                                                    <small>Select model per question</small>
                                                 </span>
                                                 <svg class="ui-icon ui-icon-sm menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
                                             </button>
                                         </div>
-                                    </div>
-
-                                    <div class="chip-dropdown-wrapper">
-                                        <button type="button" id="composerModelBtn" class="composer-chip-btn" aria-haspopup="menu" aria-expanded="false">
-                                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
-                                            <span class="chip-label-text">
-                                                <span class="chip-prefix">Model</span>
-                                                <span class="chip-value" id="selectedModelLabel">Auto</span>
-                                            </span>
-                                            <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                                        </button>
-                                        <div id="composerModelMenu" class="dropdown-menu-panel composer-menu-up model-menu-panel hidden" role="menu">
-                                            <div id="composerModelList" class="composer-model-list">
-                                                <button type="button" class="dropdown-menu-item active" data-model="auto" role="menuitemradio" aria-checked="true">
-                                                    <span class="menu-item-body">
-                                                        <strong>Auto</strong>
-                                                        <small>Pick model based on request</small>
-                                                    </span>
-                                                    <svg class="ui-icon ui-icon-sm menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-                                                </button>
-                                            </div>
-                                            <div class="dropdown-menu-note" id="composerModelNote"></div>
-                                        </div>
+                                        <div class="dropdown-menu-note" id="composerModelNote"></div>
                                     </div>
                                 </div>
 
-                                <div class="composer-actions-right">
-                                    <button type="button" id="sendMsgBtn" class="send-circle-btn" aria-label="Send message" disabled>
-                                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7M12 19V5"/></svg>
-                                    </button>
-                                </div>
+                                <button type="button" id="sendMsgBtn" class="send" aria-label="Send" disabled>
+                                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7M12 19V5"/></svg>
+                                </button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Quiet Prompt Rows Directly Under Empty-State Composer -->
-                    <div class="empty-col prompts" id="emptyPrompts" aria-label="Suggested prompts">
-                        <button type="button" class="prompt starter-tall-card" data-prompt="Summarize the key findings in my documents">
-                            <span>Summarize the key findings in my documents</span>
-                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
-                        </button>
-                        <button type="button" class="prompt starter-tall-card" data-prompt="Check this claim against current web sources">
-                            <span>Check this claim against current web sources</span>
-                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
-                        </button>
-                        <button type="button" class="prompt starter-tall-card" data-prompt="Review my résumé for ATS issues">
-                            <span>Review my r&#233;sum&#233; for ATS issues</span>
-                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
-                        </button>
-                        <button type="button" class="prompt starter-tall-card" data-prompt="Explain hybrid retrieval, with example code">
-                            <span>Explain hybrid retrieval, with example code</span>
-                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
-                        </button>
+                    <!-- Compact Try Prompts -->
+                    <div class="home-shell home-tasks-wrap" id="emptyPrompts">
+                        <p class="mono start-label">Try</p>
+                        <div class="tasks" aria-label="Suggested prompts">
+                            <button type="button" class="task starter-tall-card" data-src="doc" data-prompt="Summarize the risks, key terms, and dates in my uploaded document.">
+                                <div class="task-top">
+                                    <span class="task-kicker doc"><span class="kicker-dot" aria-hidden="true"></span>Documents</span>
+                                </div>
+                                <h3>Summarize the risks in my document</h3>
+                                <p>Pull key terms, dates, and open items from your PDF.</p>
+                            </button>
+
+                            <button type="button" class="task starter-tall-card" data-src="web" data-prompt="Check current web news and sources on this topic.">
+                                <div class="task-top">
+                                    <span class="task-kicker web"><span class="kicker-dot" aria-hidden="true"></span>Web</span>
+                                </div>
+                                <h3>Check recent news on a topic</h3>
+                                <p>Search live web pages and return current facts with links.</p>
+                            </button>
+
+                            <button type="button" class="task starter-tall-card" data-src="both" data-prompt="Compare the main claims in my uploaded document against public web sources.">
+                                <div class="task-top">
+                                    <span class="task-kicker dual"><span class="kicker-dot" aria-hidden="true"></span>Documents &amp; web</span>
+                                </div>
+                                <h3>Compare my document to web sources</h3>
+                                <p>Line up numbers in your PDF against public benchmarks.</p>
+                            </button>
+
+                            <button type="button" class="task starter-tall-card" data-src="both" data-prompt="What do you remember about my active projects and preferences from our past chats?">
+                                <div class="task-top">
+                                    <span class="task-kicker dual"><span class="kicker-dot" aria-hidden="true"></span>Memory</span>
+                                </div>
+                                <h3>Recall notes from our past chats</h3>
+                                <p>Pull your saved preferences and active project notes.</p>
+                            </button>
+                        </div>
                     </div>
                 </div>
             </main>
@@ -453,6 +466,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=5.0.0"></script>
+    <script src="script.js?v=6.3.0"></script>
 </body>
 </html>

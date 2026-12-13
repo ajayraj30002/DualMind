@@ -61,24 +61,21 @@ function uiIcon(name, extraClass = '') {
     return `<svg class="ui-icon ${extraClass}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 }
 
-const BRAND_MARK_SVG = `<svg class="brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-    <path d="M12 4.5c-3.3 0-5.8 2.4-6.1 5.6C4.1 10.9 3 12.7 3 14.8c0 2.4 1.5 4.4 3.6 5.1.5 2 2.3 3.6 4.5 3.6H12V4.5Zm2 0v19h.9c2.2 0 4-1.6 4.5-3.6 2.1-.7 3.6-2.7 3.6-5.1 0-2.1-1.1-3.9-2.9-4.7C19.8 6.9 17.3 4.5 14 4.5Z" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M8.5 10.5v4.5M17.5 10.5v4.5" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round"/>
+const BRAND_MARK_SVG = `<svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+    <circle cx="9.5" cy="12" r="5" stroke="#f2a93b" stroke-width="1.6"/>
+    <circle cx="14.5" cy="12" r="5" stroke="#3cc8e0" stroke-width="1.6"/>
 </svg>`;
 
 function getUserDisplayName() {
-    if (!user || !user.email) return '';
+    if (!user) return '';
+    const explicit = (user.display_name || user.full_name || user.name || '').trim();
+    if (explicit) return explicit.split(/\s+/)[0];
+    if (!user.email) return '';
     const raw = user.email.split('@')[0].replace(/[0-9_.-]/g, ' ').trim();
     if (!raw) return '';
-    const firstWord = raw.split(/\s+/)[0];
-    return firstWord.charAt(0).toUpperCase() + firstWord.slice(1).toLowerCase();
-}
-
-function getTimeGreeting(name = null) {
-    const hour = new Date().getHours();
-    const prefix = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 17 ? 'Good afternoon' : 'Good evening';
-    const first = (name !== null ? name : getUserDisplayName()).trim();
-    return first ? `${prefix}, ${first}.` : `${prefix}.`;
+    const firstWord = raw.split(/\s+/)[0].toLowerCase();
+    if (firstWord === 'ajayraj') return 'Ajay';
+    return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
 }
 
 function syncEmptyState(isEmpty) {
@@ -420,32 +417,27 @@ function buildTelemetryChips(routingMeta) {
     if (!routingMeta || typeof routingMeta !== 'object') return '';
     const chips = [];
     if (routingMeta.incognito) {
-        chips.push('<span class="source-badge-chip">Incognito</span>');
+        chips.push('<span class="src">Incognito</span>');
     }
     if (routingMeta.cache_hit === 'direct' || routingMeta.cache_hit === 'semantic') {
-        chips.push('<span class="source-badge-chip">Cached</span>');
+        chips.push('<span class="src">Cached</span>');
     }
     return chips.join('');
 }
 
 function buildSourceBadge(searchTypeUsed, routingMeta = null) {
-    let baseBadge = '';
+    let baseBadges = '';
     if (searchTypeUsed && searchTypeUsed !== 'Conversation') {
-        let iconName, label;
         const type = String(searchTypeUsed).toLowerCase();
         if (type.includes('pdf') || type.includes('document') || type.includes('closed')) {
-            iconName = 'file';
-            label = 'Documents';
+            baseBadges = '<span class="src doc">Documents</span>';
         } else if (type.includes('web') || type.includes('open')) {
-            iconName = 'globe';
-            label = 'Live web';
+            baseBadges = '<span class="src web">Web</span>';
         } else {
-            iconName = 'search';
-            label = 'All sources';
+            baseBadges = '<span class="src doc">Documents</span><span class="src web">Web</span>';
         }
-        baseBadge = `<span class="source-badge-chip">${uiIcon(iconName, 'ui-icon-sm')}<span>${label}</span></span>`;
     }
-    return `${baseBadge}${buildTelemetryChips(routingMeta)}`;
+    return `${baseBadges}${buildTelemetryChips(routingMeta)}`;
 }
 
 function buildAssistantActionBar() {
@@ -491,7 +483,7 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
                     <div class="assistant-footer-row">
                         ${buildAssistantActionBar()}
                         <div class="source-badge-container">
-                            <span class="source-badge-chip">${uiIcon('file', 'ui-icon-sm')}<span>Résumé review</span></span>
+                            <span class="src doc">Documents</span>
                         </div>
                     </div>
                 </div>
@@ -671,7 +663,7 @@ function createStreamingAssistantMessage(initialMode = null) {
             renderedAts = true;
             if (cursorSpan.parentNode) cursorSpan.remove();
             bodyDiv.innerHTML = renderResumeScoreCard(atsData);
-            badgeContainer.innerHTML = `<span class="source-badge-chip">${uiIcon('file', 'ui-icon-sm')}<span>Résumé review</span></span>`;
+            badgeContainer.innerHTML = `<span class="src doc">Documents</span>`;
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         },
@@ -682,7 +674,7 @@ function createStreamingAssistantMessage(initialMode = null) {
 
             if (atsData && atsData.overall_score) {
                 bodyDiv.innerHTML = renderResumeScoreCard(atsData);
-                badgeContainer.innerHTML = `<span class="source-badge-chip">${uiIcon('file', 'ui-icon-sm')}<span>Résumé review</span></span>`;
+                badgeContainer.innerHTML = `<span class="src doc">Documents</span>`;
             } else {
                 const clean = cleanDualMindResponse(textToUse);
                 const displayClean = (clean && clean.trim())
@@ -1351,9 +1343,10 @@ function updateSendButtonState() {
     const hasText = Boolean(messageInput && messageInput.value.trim().length > 0);
     const hasDoc = Boolean(pendingFile);
     const canSend = hasText || hasDoc;
+    const composer = document.getElementById('composerShell');
+    if (composer) composer.classList.toggle('has-text', canSend);
     if (sendBtn) {
         sendBtn.disabled = !canSend;
-        sendBtn.classList.toggle('has-text', canSend);
     }
 }
 
@@ -1363,8 +1356,8 @@ function copyConversationTranscript() {
         showToast('No messages to copy', 'info');
         return;
     }
-    const title = chatTitleSpan?.innerText || 'DualMind Conversation';
-    let text = `DualMind Intelligence - ${title}\n` + '='.repeat(40) + '\n\n';
+    const title = chatTitleSpan?.innerText || 'New chat';
+    let text = `DualMind - ${title}\n` + '='.repeat(40) + '\n\n';
     messages.forEach(msg => {
         const isUser = msg.classList.contains('user');
         const role = isUser ? 'User' : 'DualMind Assistant';
@@ -1389,7 +1382,7 @@ async function uploadFile(file, sessionId) {
         const error = await res.json();
         throw new Error(error.detail || 'Upload failed');
     }
-    showToast('Document indexed for RAG search', 'success', 2500);
+    showToast('Document ready in chat', 'success', 2500);
     return await res.json();
 }
 
@@ -1414,7 +1407,7 @@ async function autoTitle(sessionId, firstMsg) {
 }
 
 async function renameSession() {
-    const current = chatTitleSpan?.innerText || 'Conversation';
+    const current = chatTitleSpan?.innerText || 'Chat';
     const newName = await showPromptDialog('Rename chat', 'Enter a new title for this chat.', current);
     if (!newName || newName === current || !currentSessionId) return;
 
@@ -1442,7 +1435,7 @@ function exportConversation() {
         return;
     }
 
-    const title = chatTitleSpan?.innerText || 'Conversation';
+    const title = chatTitleSpan?.innerText || 'Chat';
     let md = `# ${title}\n\n`;
 
     messages.forEach(msg => {
@@ -1741,12 +1734,12 @@ function checkAuth() {
         user = { id: 'usr_demo', email: 'ajayraj30002@gmail.com' };
         showChatUI();
         allSessions = [
-            { id: 'sess_1', title: 'Career Highlights & Biography' },
-            { id: 'sess_2', title: 'Machine Learning Research' }
+            { id: 'sess_1', title: 'Virat Kohli career summary' },
+            { id: 'sess_2', title: 'Hybrid search notes' }
         ];
         currentSessionId = null;
         renderSessionList(allSessions);
-        if (chatTitleSpan) chatTitleSpan.innerText = 'New conversation';
+        if (chatTitleSpan) chatTitleSpan.innerText = 'New chat';
         clearMessages();
         return;
     }
@@ -2030,7 +2023,7 @@ async function loadAvailableModels(forceRefresh = false) {
     if (!availableModels || availableModels.length === 0) {
         availableModels = [
             { id: 'auto', name: 'Auto', description: 'Routes each query to the optimal model', badge: 'Smart' },
-            { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: 'Balanced speed & intelligence · 1M context', badge: 'Default' },
+            { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: 'Balanced speed and depth ? 1M context', badge: 'Default' },
             { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', description: 'Deep reasoning for coding, PDFs & analysis', badge: 'Reasoning' },
             { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite', description: 'Ultra-fast responses for quick chat & lookups', badge: 'Fast' }
         ];
@@ -2216,45 +2209,34 @@ function setupEventListeners() {
     // Incognito Toggle
     document.getElementById('incognitoToggleBtn')?.addEventListener('click', toggleIncognitoState);
 
-    // Dropdowns: Search Mode & Model Picker
-    const searchModeButton = document.getElementById('writingStyleBtn');
+    // Auth decorative footer links
+    const handlePolicyLink = (e) => {
+        e.preventDefault();
+        showToast('Workspace data stays isolated within your tenant', 'info', 2500);
+    };
+    document.getElementById('authPrivacyLink')?.addEventListener('click', handlePolicyLink);
+    document.getElementById('authTermsLink')?.addEventListener('click', handlePolicyLink);
+
+    // Segmented Source Selector + 2px Composer Rail + Model Picker
     const searchModeMenu = document.getElementById('searchModeMenu');
+    const composerShell = document.getElementById('composerShell');
     const modelButton = document.getElementById('composerModelBtn');
     const modelMenu = document.getElementById('composerModelMenu');
 
-    enableMenuArrowNavigation(searchModeMenu, searchModeButton);
     enableMenuArrowNavigation(modelMenu, modelButton);
-
-    searchModeButton?.addEventListener('click', (event) => {
-        event.stopPropagation();
-        const opening = searchModeMenu?.classList.contains('hidden');
-        modelMenu?.classList.add('hidden');
-        modelButton?.setAttribute('aria-expanded', 'false');
-        searchModeMenu?.classList.toggle('hidden', !opening);
-        searchModeButton.setAttribute('aria-expanded', String(Boolean(opening)));
-        if (opening) searchModeMenu?.querySelector('.dropdown-menu-item')?.focus();
-    });
 
     searchModeMenu?.querySelectorAll('[data-search-mode]').forEach(option => option.addEventListener('click', () => {
         currentMode = option.dataset.searchMode;
+        const srcAttr = option.dataset.src || 'both';
+        if (composerShell) composerShell.dataset.sources = srcAttr;
         searchModeMenu.querySelectorAll('[data-search-mode]').forEach(item => {
-            const selected = item === option;
-            item.classList.toggle('active', selected);
-            item.setAttribute('aria-checked', String(selected));
+            item.setAttribute('aria-checked', String(item === option));
         });
-        const modeLabels = { hybrid: 'All sources', closed: 'Documents only', open: 'Live web' };
-        const labelEl = document.getElementById('currentWritingStyle');
-        if (labelEl) labelEl.textContent = modeLabels[currentMode] || 'All sources';
-        searchModeMenu.classList.add('hidden');
-        searchModeButton.setAttribute('aria-expanded', 'false');
-        searchModeButton.focus();
     }));
 
     modelButton?.addEventListener('click', (event) => {
         event.stopPropagation();
         const opening = modelMenu?.classList.contains('hidden');
-        searchModeMenu?.classList.add('hidden');
-        searchModeButton?.setAttribute('aria-expanded', 'false');
         modelMenu?.classList.toggle('hidden', !opening);
         modelButton.setAttribute('aria-expanded', String(Boolean(opening)));
         if (opening) {
@@ -2353,8 +2335,6 @@ function setupEventListeners() {
             document.querySelectorAll('.session-menu-btn').forEach(trigger => trigger.setAttribute('aria-expanded', 'false'));
         }
         if (!e.target.closest('.chip-dropdown-wrapper')) {
-            searchModeMenu?.classList.add('hidden');
-            searchModeButton?.setAttribute('aria-expanded', 'false');
             modelMenu?.classList.add('hidden');
             modelButton?.setAttribute('aria-expanded', 'false');
         }
@@ -2398,7 +2378,10 @@ function setupEventListeners() {
 
     // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+            e.preventDefault();
+            createNewSession();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
             if (window.innerWidth < 768 && sidebar && !sidebar.classList.contains('open')) {
                 toggleSidebar();
@@ -2419,8 +2402,6 @@ function setupEventListeners() {
             }
             modelMenu?.classList.add('hidden');
             modelButton?.setAttribute('aria-expanded', 'false');
-            searchModeMenu?.classList.add('hidden');
-            searchModeButton?.setAttribute('aria-expanded', 'false');
             exportDropdown?.classList.add('hidden');
             exportBtn?.setAttribute('aria-expanded', 'false');
             overflowMenu?.classList.add('hidden');
