@@ -6,7 +6,7 @@
 // API Configuration
 let API_URL = window.__ENV__?.BACKEND_URL;
 if (!API_URL || API_URL === '${BACKEND_URL}') {
-    API_URL = window.location.origin.includes(':5173') || window.location.origin.includes(':5174') || window.location.origin.includes(':5175')
+    API_URL = window.location.origin.includes(':5173') || window.location.origin.includes(':5174') || window.location.origin.includes(':5175') || window.location.origin.includes(':5500')
         ? 'http://localhost:8000'
         : window.location.origin;
 }
@@ -1421,8 +1421,8 @@ async function renameSession() {
 }
 
 function escapeHtml(str) {
-    if (!str) return '';
-    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function exportConversation() {
@@ -1617,6 +1617,11 @@ async function doLogin() {
         return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        setAuthAlert(errorEl, 'Enter a valid email address.');
+        return;
+    }
+
     if (btn) {
         btn.disabled = true;
         btn.setAttribute('aria-busy', 'true');
@@ -1642,8 +1647,14 @@ async function doLogin() {
             await loadSessions();
         } else if (res.status === 404) {
             setAuthAlert(errorEl, 'Service unavailable right now. Please try again shortly.');
+        } else if (res.status === 422) {
+            const firstMsg = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail;
+            setAuthAlert(errorEl, firstMsg || 'Enter a valid email and password.');
         } else {
-            setAuthAlert(errorEl, data.detail || 'Invalid email or password.');
+            const errMsg = typeof data.detail === 'string'
+                ? data.detail
+                : (Array.isArray(data.detail) ? data.detail[0]?.msg : null);
+            setAuthAlert(errorEl, errMsg || 'Invalid email or password.');
         }
     } catch (err) {
         setAuthAlert(errorEl, 'Unable to connect right now. Check your network and try again.');
