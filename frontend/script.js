@@ -427,9 +427,11 @@ function buildTelemetryChips(routingMeta) {
 
 function buildSourceBadge(searchTypeUsed, routingMeta = null) {
     let baseBadges = '';
-    if (searchTypeUsed && searchTypeUsed !== 'Conversation') {
+    if (searchTypeUsed) {
         const type = String(searchTypeUsed).toLowerCase();
-        if (type.includes('pdf') || type.includes('document') || type.includes('closed')) {
+        if (type === 'conversation' || type.includes('direct')) {
+            baseBadges = '';
+        } else if (type.includes('pdf') || type.includes('document') || type.includes('closed')) {
             baseBadges = '<span class="src doc">Documents</span>';
         } else if (type.includes('web') || type.includes('open')) {
             baseBadges = '<span class="src web">Web</span>';
@@ -466,12 +468,7 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
     }
 
     if (role === 'user') {
-        messageDiv.innerHTML = `
-            <div class="message-content user-bubble">
-                <span>${escapeHtml(finalContent).replace(/\n/g, '<br>')}</span>
-                ${attachmentHTML}
-            </div>
-        `;
+        messageDiv.innerHTML = `<div class="message-content user-bubble"><span>${escapeHtml(finalContent).replace(/\n/g, '<br>')}</span>${attachmentHTML}</div>`;
     } else {
         const atsData = resumeAnalysis || tryParseResumeAnalysis(finalContent);
         if (atsData && atsData.overall_score) {
