@@ -380,3 +380,19 @@ def test_stream_gemini_api_self_heals_deprecated_model_and_promotes_replacement(
     assert "gemini-2.5-flash-lite" in hybrid._REJECTED_GEMINI_MODELS
     assert model_service.get_tier_mapping()["fast_workhorse"] == "gemini-3.5-flash-lite"
 
+
+def test_all_prompt_builders_enforce_conversational_closing_note():
+    from app.memory.context_assembler import ZONE_A_PERSONA
+
+    sys_conv, _, _, _ = hybrid.get_conversational_prompts("explain transformers")
+    sys_full, _, _, _ = hybrid.get_full_document_prompts("summarize", "doc text", "a.pdf", "SUMMARIZE")
+    sys_rag, prompt_rag, _, _ = hybrid.get_rag_prompts(
+        "tell me about virat kohli",
+        [{"source_type": "Web Search", "title": "Bio", "content": "Cricketer"}],
+        intent="WEB_SEARCH",
+    )
+
+    for text in (sys_conv, sys_full, sys_rag, ZONE_A_PERSONA):
+        assert "CONVERSATIONAL CLOSING:" in text
+    assert "follow-up" in prompt_rag.lower()
+

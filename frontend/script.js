@@ -135,97 +135,81 @@ function getTimeGreeting(name) {
     return getDynamicCatchUpMessage(name).greeting;
 }
 
+const ASSISTANT_BRAIN_SVG = `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M31 15C24.5 15 19.5 19.2 18.8 25.2C15.5 26.6 13.5 30 13.5 34C13.5 38.3 16 42 19.8 43.4C20.6 47.2 23.8 50 27.8 50H31V15Z" stroke="#ff9a3c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M33 15C39.5 15 44.5 19.2 45.2 25.2C48.5 26.6 50.5 30 50.5 34C50.5 38.3 48 42 44.2 43.4C43.4 47.2 40.2 50 36.2 50H33V15Z" stroke="#ffad5e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="24" cy="27" r="2.2" fill="#ff9a3c"/>
+    <circle cx="40" cy="27" r="2.2" fill="#ffad5e"/>
+</svg>`;
+
 function getDynamicBrainMarkup() {
     return `
-    <div class="dynamic-brain-core">
-        <div class="brain-backdrop-glow"></div>
-        <svg class="brain-orbit-svg" viewBox="0 0 200 200" aria-hidden="true">
-            <circle cx="100" cy="100" r="92" fill="none" stroke="rgba(255, 173, 104, 0.28)" stroke-width="1" class="orbit-ring-outer"/>
-            <circle cx="100" cy="100" r="85" fill="none" stroke="rgba(255, 255, 255, 0.08)" stroke-width="1" stroke-dasharray="2 12" class="orbit-ring-ticks"/>
-            <circle cx="100" cy="100" r="76" fill="none" stroke="rgba(180, 154, 255, 0.24)" stroke-width="1" stroke-dasharray="24 16" class="orbit-ring-inner"/>
-        </svg>
-        <img class="dynamic-brain-image" src="dualmind_brain_tight.png?v=2.9.0" alt="DualMind Neural Brain Core" width="160" height="165">
-        <div class="synapse-spark spark-1"></div>
-        <div class="synapse-spark spark-2"></div>
-        <div class="synapse-spark spark-3"></div>
+    <div class="brain-core-stage">
+        <div class="brain-core-glow" aria-hidden="true"></div>
+        <img class="dualmind-hero-brain" src="dualmind_brain_tight.png?v=2.9.0" alt="DualMind Neural Brain Core" width="120" height="120">
     </div>
     `;
 }
 
-// DualMind Enterprise Stage HTML
+// DualMind Workspace Welcome State
 function getWelcomeHtml(userName = null) {
     const displayName = userName || getUserDisplayName();
-    const catchUp = getDynamicCatchUpMessage(displayName);
     return `
-    <div class="welcome-stage" id="welcomeHero">
-        <div class="orb-visual-wrap">
-            ${getDynamicBrainMarkup()}
-        </div>
+    <div class="welcome-hero-wrapper" id="welcomeHero">
+        ${getDynamicBrainMarkup()}
 
-        <h2 class="welcome-greeting-text" id="welcomeGreeting">${catchUp.greeting}</h2>
-        <h1 class="welcome-headline-text">${catchUp.headlineHtml}</h1>
-        
-        <div class="starter-section-wrap">
-            <div class="starter-section-heading">AGENTIC RETRIEVAL CAPABILITIES</div>
-            <div class="starter-cards-grid">
-                <button class="starter-tall-card" data-prompt="Synthesize the core takeaways, methodology, and empirical conclusions from the attached PDF document.">
-                    <div class="card-header-row">
-                        <span class="card-eyebrow"><span class="eyebrow-accent dot-amber"></span>HYBRID RAG</span>
-                        <span class="card-top-icon"><i class="fas fa-file-lines"></i></span>
+        <p class="welcome-greeting-text" id="welcomeGreeting">Welcome back, ${escapeHtml(displayName)}</p>
+        <h1 class="welcome-headline-text">Ready to dig into your <span class="headline-gradient">deep inquiry?</span></h1>
+
+        <div class="capabilities-grid-block">
+            <h2 class="capabilities-section-label">AGENTIC RETRIEVAL CAPABILITIES</h2>
+            <div class="starter-tall-grid">
+                <button type="button" class="starter-tall-card" data-prompt="Synthesize the core takeaways, methodology, and empirical conclusions from the attached PDF document.">
+                    <div class="starter-card-top">
+                        <span class="starter-tag"><span class="starter-dot dot-doc"></span>HYBRID RAG</span>
+                        <span class="starter-corner-icon"><i class="fas fa-file-lines" aria-hidden="true"></i></span>
                     </div>
-                    <div class="card-body-wrap">
-                        <span class="card-prompt-label">Synthesize document findings & methodology</span>
-                        <span class="card-desc">Multi-vector neural embeddings + BM25 keyword reranking</span>
+                    <div class="starter-card-body">
+                        <h3 class="starter-title">Synthesize document findings &amp; methodology</h3>
+                        <p class="starter-desc">Multi-vector neural embeddings + BM25 keyword reranking</p>
                     </div>
-                    <div class="card-action-cue">
-                        <span>Synthesize</span>
-                        <i class="fas fa-arrow-right"></i>
-                    </div>
+                    <span class="starter-action"><span>Synthesize</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
                 </button>
 
-                <button class="starter-tall-card" data-prompt="Cross-examine the claims in my attached document against current public industry consensus found online.">
-                    <div class="card-header-row">
-                        <span class="card-eyebrow"><span class="eyebrow-accent dot-violet"></span>LIVE INTEL</span>
-                        <span class="card-top-icon"><i class="fas fa-globe"></i></span>
+                <button type="button" class="starter-tall-card" data-prompt="Cross-examine the claims in my attached document against current public industry consensus found online.">
+                    <div class="starter-card-top">
+                        <span class="starter-tag"><span class="starter-dot dot-web"></span>LIVE INTEL</span>
+                        <span class="starter-corner-icon"><i class="fas fa-globe" aria-hidden="true"></i></span>
                     </div>
-                    <div class="card-body-wrap">
-                        <span class="card-prompt-label">Cross-examine claims with live web</span>
-                        <span class="card-desc">Real-time public consensus & source verification</span>
+                    <div class="starter-card-body">
+                        <h3 class="starter-title">Cross-examine claims with live web</h3>
+                        <p class="starter-desc">Real-time public consensus &amp; source verification</p>
                     </div>
-                    <div class="card-action-cue">
-                        <span>Cross-examine</span>
-                        <i class="fas fa-arrow-right"></i>
-                    </div>
+                    <span class="starter-action"><span>Cross-examine</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
                 </button>
 
-                <button class="starter-tall-card" data-prompt="Perform an in-depth ATS resume audit with score breakdown, keyword density, and actionable fixes.">
-                    <div class="card-header-row">
-                        <span class="card-eyebrow"><span class="eyebrow-accent dot-green"></span>ATS AUDIT</span>
-                        <span class="card-top-icon"><i class="fas fa-shield-halved"></i></span>
+                <button type="button" class="starter-tall-card" data-prompt="Perform an in-depth ATS resume audit with score breakdown, keyword density, and actionable fixes.">
+                    <div class="starter-card-top">
+                        <span class="starter-tag"><span class="starter-dot dot-graph"></span>ATS AUDIT</span>
+                        <span class="starter-corner-icon"><i class="fas fa-shield-halved" aria-hidden="true"></i></span>
                     </div>
-                    <div class="card-body-wrap">
-                        <span class="card-prompt-label">Comprehensive ATS resume audit</span>
-                        <span class="card-desc">Keyword density, section scoring & structural fixes</span>
+                    <div class="starter-card-body">
+                        <h3 class="starter-title">Comprehensive ATS resume audit</h3>
+                        <p class="starter-desc">Keyword density, section scoring &amp; structural fixes</p>
                     </div>
-                    <div class="card-action-cue">
-                        <span>Audit</span>
-                        <i class="fas fa-arrow-right"></i>
-                    </div>
+                    <span class="starter-action"><span>Audit</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
                 </button>
 
-                <button class="starter-tall-card" data-prompt="Explain the architecture of hybrid reciprocal rank fusion (RRF) and provide a Python implementation.">
-                    <div class="card-header-row">
-                        <span class="card-eyebrow"><span class="eyebrow-accent dot-blue"></span>ARCHITECTURE</span>
-                        <span class="card-top-icon"><i class="fas fa-code"></i></span>
+                <button type="button" class="starter-tall-card" data-prompt="Explain the architecture of hybrid reciprocal rank fusion (RRF) and provide a Python implementation.">
+                    <div class="starter-card-top">
+                        <span class="starter-tag"><span class="starter-dot dot-reason"></span>ARCHITECTURE</span>
+                        <span class="starter-corner-icon"><i class="fas fa-code" aria-hidden="true"></i></span>
                     </div>
-                    <div class="card-body-wrap">
-                        <span class="card-prompt-label">Hybrid RRF architecture & code</span>
-                        <span class="card-desc">Reciprocal Rank Fusion formula & runnable Python</span>
+                    <div class="starter-card-body">
+                        <h3 class="starter-title">Hybrid RRF architecture &amp; code</h3>
+                        <p class="starter-desc">Reciprocal Rank Fusion formula &amp; runnable Python</p>
                     </div>
-                    <div class="card-action-cue">
-                        <span>Explain</span>
-                        <i class="fas fa-arrow-right"></i>
-                    </div>
+                    <span class="starter-action"><span>Explain</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
                 </button>
             </div>
         </div>
@@ -234,8 +218,42 @@ function getWelcomeHtml(userName = null) {
 }
 
 // ============================================================================
-// CUSTOM IN-APP MODAL POPUPS (Replaces browser confirm() and prompt())
+// MODAL FOCUS TRAP & IN-APP DIALOGS (Replaces browser confirm() and prompt())
 // ============================================================================
+let lastFocusedBeforeModal = null;
+
+function activateModalFocusTrap(modalEl, initialFocusEl = null) {
+    if (!modalEl) return;
+    lastFocusedBeforeModal = document.activeElement;
+    const target = initialFocusEl || modalEl.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])');
+    setTimeout(() => target?.focus(), 0);
+}
+
+function restoreFocusAfterModal() {
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+        lastFocusedBeforeModal.focus();
+    }
+    lastFocusedBeforeModal = null;
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const openModal = document.querySelector('.custom-modal-overlay:not(.hidden)');
+    if (!openModal) return;
+    const focusables = [...openModal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter(el => el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+    }
+});
+
 function showConfirmDialog(title, message, confirmText = 'Delete', isDanger = true) {
     return new Promise((resolve) => {
         if (!confirmModal) {
@@ -247,14 +265,14 @@ function showConfirmDialog(title, message, confirmText = 'Delete', isDanger = tr
         }
 
         if (!confirmModal) {
-            resolve(window.confirm(message));
+            resolve(false);
             return;
         }
 
         confirmTitle.textContent = title;
         confirmMessage.textContent = message;
         confirmActionBtn.textContent = confirmText;
-        confirmActionBtn.className = isDanger ? 'modal-btn-danger' : 'modal-btn-primary';
+        confirmActionBtn.className = isDanger ? 'btn btn-danger btn-md' : 'btn btn-primary btn-md';
         const confirmIconWrap = document.getElementById('confirmModalIcon');
         const confirmIcon = confirmIconWrap?.querySelector('i');
         const action = confirmText.toLowerCase();
@@ -262,12 +280,11 @@ function showConfirmDialog(title, message, confirmText = 'Delete', isDanger = tr
             : action.includes('sign out') ? 'fa-right-from-bracket'
             : action.includes('clear') ? 'fa-eraser'
             : 'fa-circle-question';
-        confirmIconWrap?.classList.toggle('danger', isDanger || action.includes('sign out'));
-        confirmIconWrap?.classList.toggle('brand', !isDanger && !action.includes('sign out'));
         if (confirmIcon) confirmIcon.className = `fas ${icon}`;
 
         confirmResolveFn = resolve;
         confirmModal.classList.remove('hidden');
+        activateModalFocusTrap(confirmModal, confirmCancelBtn);
     });
 }
 
@@ -276,6 +293,7 @@ function closeConfirmDialog(result) {
     if (confirmResolveFn) {
         confirmResolveFn(result);
         confirmResolveFn = null;
+        restoreFocusAfterModal();
     }
 }
 
@@ -291,7 +309,7 @@ function showPromptDialog(title, message, defaultValue = '') {
         }
 
         if (!promptModal) {
-            resolve(window.prompt(message, defaultValue));
+            resolve(null);
             return;
         }
 
@@ -301,7 +319,7 @@ function showPromptDialog(title, message, defaultValue = '') {
 
         promptResolveFn = resolve;
         promptModal.classList.remove('hidden');
-        promptInput.focus();
+        activateModalFocusTrap(promptModal, promptInput);
         promptInput.select();
     });
 }
@@ -311,6 +329,7 @@ function closePromptDialog(result) {
     if (promptResolveFn) {
         promptResolveFn(result);
         promptResolveFn = null;
+        restoreFocusAfterModal();
     }
 }
 
@@ -351,40 +370,34 @@ function initCustomModals() {
     promptModal?.addEventListener('click', (e) => {
         if (e.target === promptModal) closePromptDialog(null);
     });
-
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-            if (confirmModal && !confirmModal.classList.contains('hidden')) {
-                closeConfirmDialog(false);
-            }
-            if (promptModal && !promptModal.classList.contains('hidden')) {
-                closePromptDialog(null);
-            }
-        }
-    });
 }
 
 // ============================================================================
-// TOAST NOTIFICATIONS
+// TOAST NOTIFICATIONS (top-right, 4s auto-dismiss)
 // ============================================================================
-function showToast(message, type = 'info', duration = 2800) {
-    const container = document.getElementById('toastContainer');
-    if (!container) return;
+function showToast(message, type = 'info', duration = 4000) {
+    let container = document.getElementById('toastContainer');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'toastContainer';
+        container.className = 'toast-container';
+        container.setAttribute('aria-live', 'polite');
+        document.body.appendChild(container);
+    }
 
     const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
-    
-    let iconClass = 'fa-info-circle';
-    if (type === 'success') iconClass = 'fa-check-circle';
-    if (type === 'error') iconClass = 'fa-exclamation-circle';
+    toast.className = `toast ${type}`;
 
-    toast.innerHTML = `<i class="fas ${iconClass}"></i> <span>${escapeHtml(message)}</span>`;
+    let iconClass = 'fa-circle-info';
+    if (type === 'success') iconClass = 'fa-circle-check';
+    if (type === 'error') iconClass = 'fa-circle-exclamation';
+
+    toast.innerHTML = `<i class="fas ${iconClass}" aria-hidden="true"></i><span>${escapeHtml(message)}</span>`;
     container.appendChild(toast);
 
     setTimeout(() => {
         toast.style.opacity = '0';
-        toast.style.transition = 'opacity 0.25s';
-        setTimeout(() => toast.remove(), 250);
+        setTimeout(() => toast.remove(), 200);
     }, duration);
 }
 
@@ -406,8 +419,16 @@ function isCasualConversation(content) {
     return casualPatterns.some(pattern => pattern.test(content.toLowerCase().trim()));
 }
 
-// Code Copy Buttons
+// Code Copy Buttons & Table Scroll Wrappers
 function addCopyButtonsToCodeBlocks() {
+    document.querySelectorAll('.md-body table').forEach(table => {
+        if (table.parentElement.classList.contains('table-scroll-wrap')) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'table-scroll-wrap';
+        table.parentNode.insertBefore(wrap, table);
+        wrap.appendChild(table);
+    });
+
     document.querySelectorAll('.md-body pre').forEach(pre => {
         if (pre.parentElement.classList.contains('code-wrapper')) return;
         const code = pre.querySelector('code');
@@ -420,13 +441,13 @@ function addCopyButtonsToCodeBlocks() {
 
         const wrapper = document.createElement('div');
         wrapper.className = 'code-wrapper';
-        
+
         const header = document.createElement('div');
         header.className = 'code-header-bar';
         header.innerHTML = `
             <span>${escapeHtml(lang)}</span>
-            <button type="button" class="copy-btn">
-                <i class="fas fa-copy"></i> Copy
+            <button type="button" class="copy-btn" aria-label="Copy code">
+                <i class="fas fa-copy" aria-hidden="true"></i> Copy
             </button>
         `;
 
@@ -438,11 +459,11 @@ function addCopyButtonsToCodeBlocks() {
         copyBtn.onclick = async () => {
             try {
                 await navigator.clipboard.writeText(code.textContent || '');
-                copyBtn.innerHTML = '<i class="fas fa-check"></i> Copied!';
+                copyBtn.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Copied';
                 copyBtn.classList.add('copied');
-                showToast('Code copied to clipboard', 'success', 2000);
+                showToast('Code copied to clipboard', 'success', 2500);
                 setTimeout(() => {
-                    copyBtn.innerHTML = '<i class="fas fa-copy"></i> Copy';
+                    copyBtn.innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i> Copy';
                     copyBtn.classList.remove('copied');
                 }, 2000);
             } catch (err) {
@@ -537,15 +558,15 @@ function buildTelemetryChips(routingMeta) {
     if (!routingMeta || typeof routingMeta !== 'object') return '';
     const chips = [];
     if (routingMeta.incognito) {
-        chips.push('<span class="telemetry-chip incognito-chip" title="No memory or cache persisted"><i class="fas fa-user-secret"></i> Incognito</span>');
+        chips.push('<span class="source-badge-chip" title="No memory or cache persisted"><i class="fas fa-user-secret" aria-hidden="true"></i> Incognito</span>');
     }
     if (routingMeta.cache_hit === 'direct') {
-        chips.push('<span class="telemetry-chip cache-hit" title="Exact SHA-256 Direct Cache hit"><i class="fas fa-bolt"></i> Direct Cache</span>');
+        chips.push('<span class="source-badge-chip" title="Exact SHA-256 Direct Cache hit"><i class="fas fa-bolt" aria-hidden="true"></i> Direct Cache</span>');
     } else if (routingMeta.cache_hit === 'semantic') {
         const sim = routingMeta.semantic_cache_similarity ? ` (${Math.round(routingMeta.semantic_cache_similarity * 100)}%)` : '';
-        chips.push(`<span class="telemetry-chip cache-hit" title="SHA-256 Semantic Cache hit"><i class="fas fa-sparkles"></i> Semantic Cache${sim}</span>`);
+        chips.push(`<span class="source-badge-chip" title="SHA-256 Semantic Cache hit"><i class="fas fa-sparkles" aria-hidden="true"></i> Semantic Cache${sim}</span>`);
     } else if (Array.isArray(routingMeta.retrieval_cache_hits) && routingMeta.retrieval_cache_hits.length > 0) {
-        chips.push('<span class="telemetry-chip cache-hit" title="SHA-256 Retrieval Cache hit"><i class="fas fa-database"></i> Retrieval Cache</span>');
+        chips.push('<span class="source-badge-chip" title="SHA-256 Retrieval Cache hit"><i class="fas fa-database" aria-hidden="true"></i> Retrieval Cache</span>');
     }
     return chips.join('');
 }
@@ -555,35 +576,35 @@ function buildSourceBadge(searchTypeUsed, routingMeta = null) {
     if (searchTypeUsed && searchTypeUsed !== 'Conversation') {
         let icon, label;
         const type = String(searchTypeUsed).toLowerCase();
-        if (type.includes('pdf') || type.includes('document')) {
+        if (type.includes('pdf') || type.includes('document') || type.includes('closed')) {
             icon = 'fa-file-pdf';
             label = 'PDF Document';
         } else if (type.includes('web') || type.includes('open')) {
             icon = 'fa-globe';
             label = 'Web Search';
         } else {
-            icon = 'fa-link';
+            icon = 'fa-code-branch';
             label = 'Hybrid Search';
         }
-        baseBadge = `<div class="source-badge"><i class="fas ${icon}"></i> <span>${label}</span></div>`;
+        baseBadge = `<span class="source-badge-chip"><i class="fas ${icon}" aria-hidden="true"></i><span>${label}</span></span>`;
     }
     return `${baseBadge}${buildTelemetryChips(routingMeta)}`;
 }
 
-function buildAssistantActionBar(rawContent) {
+function buildAssistantActionBar() {
     return `
-        <div class="message-actions-toolbar">
-            <button type="button" class="msg-tool-btn copy-msg-btn" title="Copy response">
-                <i class="fas fa-copy"></i> <span>Copy</span>
+        <div class="msg-actions-group">
+            <button type="button" class="msg-action-icon-btn copy-msg-btn" aria-label="Copy response" data-tooltip="Copy">
+                <i class="fas fa-copy" aria-hidden="true"></i>
             </button>
-            <button type="button" class="msg-tool-btn tts-msg-btn" title="Read aloud">
-                <i class="fas fa-volume-high"></i>
+            <button type="button" class="msg-action-icon-btn tts-msg-btn" aria-label="Read aloud" data-tooltip="Read aloud">
+                <i class="fas fa-volume-high" aria-hidden="true"></i>
             </button>
-            <button type="button" class="msg-tool-btn thumbs-up-btn" title="Helpful">
-                <i class="fas fa-thumbs-up"></i>
+            <button type="button" class="msg-action-icon-btn thumbs-up-btn" aria-label="Helpful" aria-pressed="false" data-tooltip="Helpful">
+                <i class="fas fa-thumbs-up" aria-hidden="true"></i>
             </button>
-            <button type="button" class="msg-tool-btn thumbs-down-btn" title="Not helpful">
-                <i class="fas fa-thumbs-down"></i>
+            <button type="button" class="msg-action-icon-btn thumbs-down-btn" aria-label="Not helpful" aria-pressed="false" data-tooltip="Not helpful">
+                <i class="fas fa-thumbs-down" aria-hidden="true"></i>
             </button>
         </div>
     `;
@@ -593,24 +614,23 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
     if (!messagesDiv) return;
     const welcome = document.getElementById('welcomeHero');
     if (welcome && role === 'user') welcome.remove();
+    messagesDiv.classList.remove('is-empty');
 
     const messageDiv = document.createElement('div');
     let finalContent = content;
     if (role === 'assistant') finalContent = cleanDualMindResponse(content);
-    messageDiv.className = `message ${role}`;
+    messageDiv.className = `message message-row ${role}`;
 
     let attachmentHTML = '';
     if (filename) {
-        attachmentHTML = `<div class="message-doc-attachment"><i class="fas fa-file-pdf"></i> ${escapeHtml(filename)}</div>`;
+        attachmentHTML = `<div class="user-attachment-tag"><i class="fas fa-file-pdf" aria-hidden="true"></i> ${escapeHtml(filename)}</div>`;
     }
 
     if (role === 'user') {
-        const userInitial = user?.email ? user.email.charAt(0).toUpperCase() : 'U';
         messageDiv.innerHTML = `
-            <div class="message-avatar"><span>${userInitial}</span></div>
-            <div class="message-content">
-                ${attachmentHTML}
+            <div class="message-content user-bubble">
                 <span>${escapeHtml(finalContent).replace(/\n/g, '<br>')}</span>
+                ${attachmentHTML}
             </div>
         `;
     } else {
@@ -618,11 +638,15 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
         if (atsData && atsData.overall_score) {
             const scoreCardHtml = renderResumeScoreCard(atsData);
             messageDiv.innerHTML = `
-                <div class="message-avatar"><i class="fas fa-brain"></i></div>
-                <div class="message-content">
+                <div class="assistant-avatar" aria-hidden="true">${ASSISTANT_BRAIN_SVG}</div>
+                <div class="message-content assistant-content-col">
                     ${scoreCardHtml}
-                    <div class="source-badge"><i class="fas fa-file-contract"></i> <span>ATS Analysis</span></div>
-                    ${buildAssistantActionBar(finalContent)}
+                    <div class="assistant-footer-row">
+                        ${buildAssistantActionBar()}
+                        <div class="source-badge-container">
+                            <span class="source-badge-chip"><i class="fas fa-file-contract" aria-hidden="true"></i><span>ATS Analysis</span></span>
+                        </div>
+                    </div>
                 </div>
             `;
         } else {
@@ -635,18 +659,20 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
                 renderedContent = await renderMarkdown(finalContent);
                 setTimeout(() => {
                     addCopyButtonsToCodeBlocks();
-                }, 100);
+                }, 80);
             }
 
             const sourceBadge = buildSourceBadge(searchTypeUsed || currentMode);
-            const actionBar = buildAssistantActionBar(finalContent);
+            const actionBar = buildAssistantActionBar();
 
             messageDiv.innerHTML = `
-                <div class="message-avatar"><i class="fas fa-brain"></i></div>
-                <div class="message-content">
+                <div class="assistant-avatar" aria-hidden="true">${ASSISTANT_BRAIN_SVG}</div>
+                <div class="message-content assistant-content-col">
                     ${renderedContent}
-                    ${sourceBadge}
-                    ${actionBar}
+                    <div class="assistant-footer-row">
+                        ${actionBar}
+                        <div class="source-badge-container">${sourceBadge}</div>
+                    </div>
                 </div>
             `;
         }
@@ -660,16 +686,17 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
 }
 
 function bindAssistantActions(messageEl, rawText) {
+    const footerRow = messageEl.querySelector('.assistant-footer-row');
     const copyBtn = messageEl.querySelector('.copy-msg-btn');
     if (copyBtn) {
         copyBtn.onclick = async () => {
             try {
                 await navigator.clipboard.writeText(rawText);
-                copyBtn.innerHTML = '<i class="fas fa-check"></i> <span>Copied</span>';
+                copyBtn.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i>';
                 copyBtn.classList.add('active');
                 showToast('Response copied to clipboard', 'success', 2000);
                 setTimeout(() => {
-                    copyBtn.innerHTML = '<i class="fas fa-copy"></i> <span>Copy</span>';
+                    copyBtn.innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i>';
                     copyBtn.classList.remove('active');
                 }, 2000);
             } catch (err) {
@@ -699,10 +726,18 @@ function bindAssistantActions(messageEl, rawText) {
 
     const upBtn = messageEl.querySelector('.thumbs-up-btn');
     const downBtn = messageEl.querySelector('.thumbs-down-btn');
+    const syncFeedbackRow = () => {
+        if (!footerRow) return;
+        const anyActive = upBtn?.classList.contains('active') || downBtn?.classList.contains('active');
+        footerRow.classList.toggle('has-active-feedback', Boolean(anyActive));
+        upBtn?.setAttribute('aria-pressed', String(Boolean(upBtn?.classList.contains('active'))));
+        downBtn?.setAttribute('aria-pressed', String(Boolean(downBtn?.classList.contains('active'))));
+    };
     if (upBtn) {
         upBtn.onclick = () => {
             upBtn.classList.toggle('active');
             if (downBtn) downBtn.classList.remove('active');
+            syncFeedbackRow();
             showToast('Feedback noted', 'info', 1800);
         };
     }
@@ -710,6 +745,7 @@ function bindAssistantActions(messageEl, rawText) {
         downBtn.onclick = () => {
             downBtn.classList.toggle('active');
             if (upBtn) upBtn.classList.remove('active');
+            syncFeedbackRow();
             showToast('Feedback noted', 'info', 1800);
         };
     }
@@ -720,18 +756,19 @@ function bindAssistantActions(messageEl, rawText) {
 // ============================================================================
 function createStreamingAssistantMessage(initialMode = null) {
     if (!messagesDiv) return null;
+    messagesDiv.classList.remove('is-empty');
 
     const messageDiv = document.createElement('div');
-    messageDiv.className = 'message assistant';
+    messageDiv.className = 'message message-row assistant';
 
     const avatarDiv = document.createElement('div');
-    avatarDiv.className = 'message-avatar';
-    avatarDiv.innerHTML = '<i class="fas fa-brain"></i>';
+    avatarDiv.className = 'assistant-avatar';
+    avatarDiv.setAttribute('aria-hidden', 'true');
+    avatarDiv.innerHTML = ASSISTANT_BRAIN_SVG;
 
     const contentDiv = document.createElement('div');
-    contentDiv.className = 'message-content';
+    contentDiv.className = 'message-content assistant-content-col';
 
-    // Container for streaming tokens + animated pulsing cursor
     const bodyDiv = document.createElement('div');
     bodyDiv.className = 'md-body streaming-body';
 
@@ -744,18 +781,23 @@ function createStreamingAssistantMessage(initialMode = null) {
     bodyDiv.appendChild(textSpan);
     bodyDiv.appendChild(cursorSpan);
 
+    const footerRow = document.createElement('div');
+    footerRow.className = 'assistant-footer-row';
+
+    const actionContainer = document.createElement('div');
+    actionContainer.className = 'action-bar-container';
+
     const badgeContainer = document.createElement('div');
     badgeContainer.className = 'source-badge-container';
     if (initialMode) {
         badgeContainer.innerHTML = buildSourceBadge(initialMode);
     }
 
-    const actionContainer = document.createElement('div');
-    actionContainer.className = 'action-bar-container';
+    footerRow.appendChild(actionContainer);
+    footerRow.appendChild(badgeContainer);
 
     contentDiv.appendChild(bodyDiv);
-    contentDiv.appendChild(badgeContainer);
-    contentDiv.appendChild(actionContainer);
+    contentDiv.appendChild(footerRow);
 
     messageDiv.appendChild(avatarDiv);
     messageDiv.appendChild(contentDiv);
@@ -782,7 +824,7 @@ function createStreamingAssistantMessage(initialMode = null) {
             renderedAts = true;
             if (cursorSpan.parentNode) cursorSpan.remove();
             bodyDiv.innerHTML = renderResumeScoreCard(atsData);
-            badgeContainer.innerHTML = '<div class="source-badge"><i class="fas fa-file-contract"></i> <span>ATS Analysis</span></div>';
+            badgeContainer.innerHTML = '<span class="source-badge-chip"><i class="fas fa-file-contract" aria-hidden="true"></i><span>ATS Analysis</span></span>';
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         },
@@ -793,7 +835,7 @@ function createStreamingAssistantMessage(initialMode = null) {
 
             if (atsData && atsData.overall_score) {
                 bodyDiv.innerHTML = renderResumeScoreCard(atsData);
-                badgeContainer.innerHTML = '<div class="source-badge"><i class="fas fa-file-contract"></i> <span>ATS Analysis</span></div>';
+                badgeContainer.innerHTML = '<span class="source-badge-chip"><i class="fas fa-file-contract" aria-hidden="true"></i><span>ATS Analysis</span></span>';
             } else {
                 const clean = cleanDualMindResponse(textToUse);
                 const displayClean = (clean && clean.trim())
@@ -808,14 +850,14 @@ function createStreamingAssistantMessage(initialMode = null) {
                     setTimeout(() => addCopyButtonsToCodeBlocks(), 80);
                 }
                 badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta);
-                actionContainer.innerHTML = buildAssistantActionBar(effectiveText);
+                actionContainer.innerHTML = buildAssistantActionBar();
                 bindAssistantActions(messageDiv, effectiveText);
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
                 updateScrollBottomBtn();
                 return;
             }
 
-            actionContainer.innerHTML = buildAssistantActionBar(textToUse);
+            actionContainer.innerHTML = buildAssistantActionBar();
             bindAssistantActions(messageDiv, textToUse);
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
@@ -1089,10 +1131,11 @@ async function loadSession(sessionId) {
 
         if (messagesDiv) {
             if (!data.messages || data.messages.length === 0) {
-                const displayName = user?.email?.split('@')[0] || 'Explorer';
-                messagesDiv.innerHTML = getWelcomeHtml(displayName);
+                messagesDiv.classList.add('is-empty');
+                messagesDiv.innerHTML = getWelcomeHtml(getUserDisplayName());
                 bindStarterChips();
             } else {
+                messagesDiv.classList.remove('is-empty');
                 messagesDiv.innerHTML = '';
                 for (const msg of data.messages) {
                     const searchType = msg.metadata?.search_type_used || null;
@@ -1110,27 +1153,30 @@ async function loadSession(sessionId) {
 }
 
 function toggleSidebar() {
-    if (sidebar) {
+    if (!sidebar) return;
+    const isMobile = window.innerWidth < 768;
+    const backdrop = document.getElementById('drawerBackdrop');
+    if (isMobile) {
+        const isOpen = sidebar.classList.toggle('open');
+        backdrop?.classList.toggle('visible', isOpen);
+        document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', String(isOpen));
+        document.getElementById('railHistoryBtn')?.setAttribute('aria-expanded', String(isOpen));
+    } else {
         sidebar.classList.toggle('collapsed');
         const isCollapsed = sidebar.classList.contains('collapsed');
-        localStorage.setItem('sidebar_collapsed', isCollapsed);
+        localStorage.setItem('sidebar_collapsed', String(isCollapsed));
+        backdrop?.classList.remove('visible');
         document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', String(!isCollapsed));
         document.getElementById('railHistoryBtn')?.setAttribute('aria-expanded', String(!isCollapsed));
-
-        const backdrop = document.getElementById('drawerBackdrop');
-        if (backdrop) {
-            backdrop.classList.toggle('active', !isCollapsed && window.innerWidth <= 768);
-        }
     }
 }
 
 function closeMobileSidebar() {
-    if (window.innerWidth <= 768 && sidebar && !sidebar.classList.contains('collapsed')) {
-        sidebar.classList.add('collapsed');
-        localStorage.setItem('sidebar_collapsed', 'true');
+    if (window.innerWidth < 768 && sidebar) {
+        sidebar.classList.remove('open');
+        document.getElementById('drawerBackdrop')?.classList.remove('visible');
         document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', 'false');
         document.getElementById('railHistoryBtn')?.setAttribute('aria-expanded', 'false');
-        document.getElementById('drawerBackdrop')?.classList.remove('active');
     }
 }
 
@@ -1143,11 +1189,47 @@ function savePinnedSessionIds(pinned) {
     localStorage.setItem('dualmind_pinned_sessions', JSON.stringify([...pinned]));
 }
 
+function formatRelativeTime(dateInput) {
+    if (!dateInput) return 'Earlier';
+    const d = new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return 'Earlier';
+    const diffMs = Date.now() - d.getTime();
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin < 1) return 'Just now';
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay === 1) return 'Yesterday';
+    if (diffDay < 7) return `${diffDay}d ago`;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function getSessionDateGroup(dateInput) {
+    if (!dateInput) return 'EARLIER';
+    const d = new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return 'EARLIER';
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfYesterday = startOfToday - 86400000;
+    const t = d.getTime();
+    if (t >= startOfToday) return 'TODAY';
+    if (t >= startOfYesterday) return 'YESTERDAY';
+    return 'EARLIER';
+}
+
+function renderSessionSkeletons(count = 6) {
+    let html = '';
+    for (let i = 0; i < count; i++) {
+        html += `<div class="skeleton-row" aria-hidden="true"><div class="skeleton-line title"></div><div class="skeleton-line meta"></div></div>`;
+    }
+    return html;
+}
+
 async function loadSessions(shouldSelectFirst = false) {
     if (!sessionListDiv) return;
-    // Only show loading shimmer on initial cold load before any sessions exist
     if (!allSessions || allSessions.length === 0) {
-        sessionListDiv.innerHTML = '<div class="session-list-loading"><div class="skeleton-pill"></div><div class="skeleton-pill"></div><div class="skeleton-pill"></div></div>';
+        sessionListDiv.innerHTML = renderSessionSkeletons(6);
     }
     try {
         const res = await fetch(`${API_URL}/chat/sessions`, { headers: { 'Authorization': `Bearer ${token}` } });
@@ -1161,11 +1243,11 @@ async function loadSessions(shouldSelectFirst = false) {
             }
         } else {
             allSessions = [];
-            sessionListDiv.innerHTML = '<div style="padding: 1rem; text-align: center; color: var(--text-dim); font-size: 0.8rem;">No conversations yet</div>';
+            sessionListDiv.innerHTML = '<div class="session-empty-state">No conversations yet</div>';
         }
     } catch (err) {
         if (!allSessions || allSessions.length === 0) {
-            sessionListDiv.innerHTML = '<div style="padding: 1rem; text-align: center; color: #ef4444; font-size: 0.8rem;">Failed to load</div>';
+            sessionListDiv.innerHTML = '<div class="session-empty-state" style="color: var(--danger);">Failed to load conversations</div>';
         }
     }
 }
@@ -1176,8 +1258,6 @@ function renderSessionList(sessions) {
     const filterQuery = sessionSearchInput?.value.toLowerCase().trim() || '';
     const pinned = getPinnedSessionIds();
 
-    // Enterprise filter: exclude empty/unnamed "New Chat" / "Untitled" ghost sessions
-    // unless it is the currently active thread being viewed
     const sanitized = (sessions || []).filter(s => {
         if (!s) return false;
         const title = (s.title || '').trim();
@@ -1190,74 +1270,109 @@ function renderSessionList(sessions) {
     const filtered = filterQuery
         ? sanitized.filter(s => (s.title || '').toLowerCase().includes(filterQuery))
         : sanitized;
-    filtered.sort((a, b) => Number(pinned.has(String(b.id))) - Number(pinned.has(String(a.id))));
+
+    filtered.sort((a, b) => {
+        const pinDiff = Number(pinned.has(String(b.id))) - Number(pinned.has(String(a.id)));
+        if (pinDiff !== 0) return pinDiff;
+        const ta = new Date(a.updated_at || a.created_at || 0).getTime() || 0;
+        const tb = new Date(b.updated_at || b.created_at || 0).getTime() || 0;
+        return tb - ta;
+    });
 
     sessionListDiv.innerHTML = '';
 
     if (filtered.length === 0) {
-        sessionListDiv.innerHTML = `<div style="padding: 1rem; text-align: center; color: var(--text-dim); font-size: 0.8rem;">No matching chats</div>`;
+        sessionListDiv.innerHTML = '<div class="session-empty-state">No matching conversations</div>';
         return;
     }
 
+    const groups = { TODAY: [], YESTERDAY: [], EARLIER: [] };
     filtered.forEach(s => {
-        const div = document.createElement('div');
-        const isActive = currentSessionId === s.id;
-        const isPinned = pinned.has(String(s.id));
-        div.className = `session-item ${isActive ? 'active' : ''}`;
-        div.dataset.id = s.id;
-        div.innerHTML = `
-            ${isPinned ? '<i class="fas fa-thumbtack session-pin-indicator" title="Pinned on this device"></i>' : ''}
-            <span class="session-title">${escapeHtml(s.title || 'Untitled')}</span>
-            <div class="session-actions">
-                <button class="session-menu-trigger" type="button" aria-label="Chat options" aria-haspopup="true" aria-expanded="false" title="Chat options">
-                    <i class="fas fa-ellipsis-vertical"></i>
-                </button>
-                <div class="session-context-menu hidden" role="menu">
-                    <button type="button" class="session-menu-option" data-action="pin" role="menuitem"><i class="fas fa-thumbtack"></i><span>${isPinned ? 'Unpin' : 'Pin'}</span></button>
-                    <button type="button" class="session-menu-option" data-action="rename" role="menuitem"><i class="fas fa-pen"></i><span>Rename</span></button>
-                    <div class="session-menu-divider"></div>
-                    <button type="button" class="session-menu-option danger" data-action="delete" role="menuitem"><i class="fas fa-trash-can"></i><span>Delete</span></button>
+        const groupKey = getSessionDateGroup(s.updated_at || s.created_at);
+        groups[groupKey].push(s);
+    });
+
+    ['TODAY', 'YESTERDAY', 'EARLIER'].forEach(groupLabel => {
+        const items = groups[groupLabel];
+        if (!items || items.length === 0) return;
+
+        const heading = document.createElement('div');
+        heading.className = 'session-group-label';
+        heading.textContent = groupLabel;
+        sessionListDiv.appendChild(heading);
+
+        items.forEach(s => {
+            const div = document.createElement('div');
+            const isActive = currentSessionId === s.id;
+            const isPinned = pinned.has(String(s.id));
+            const relTime = formatRelativeTime(s.updated_at || s.created_at);
+            div.className = `session-item ${isActive ? 'active' : ''}`;
+            div.dataset.id = s.id;
+            div.setAttribute('role', 'listitem');
+            div.innerHTML = `
+                <div class="session-item-text">
+                    <div class="session-title-row">
+                        ${isPinned ? '<i class="fas fa-thumbtack session-pin-icon" title="Pinned" aria-hidden="true"></i>' : ''}
+                        <span class="session-title-label">${escapeHtml(s.title || 'Untitled')}</span>
+                    </div>
+                    <span class="session-time-label">${escapeHtml(relTime)}</span>
                 </div>
-            </div>
-        `;
+                <div class="session-actions">
+                    <button class="session-menu-btn" type="button" aria-label="Conversation options" aria-haspopup="menu" aria-expanded="false">
+                        <i class="fas fa-ellipsis" aria-hidden="true"></i>
+                    </button>
+                    <div class="session-options-menu hidden" role="menu">
+                        <button type="button" class="session-option-item" data-action="pin" role="menuitem"><i class="fas fa-thumbtack" aria-hidden="true"></i><span>${isPinned ? 'Unpin' : 'Pin'}</span></button>
+                        <button type="button" class="session-option-item" data-action="rename" role="menuitem"><i class="fas fa-pen" aria-hidden="true"></i><span>Rename</span></button>
+                        <button type="button" class="session-option-item danger" data-action="delete" role="menuitem"><i class="fas fa-trash-can" aria-hidden="true"></i><span>Delete</span></button>
+                    </div>
+                </div>
+            `;
 
-        div.addEventListener('click', (e) => {
-            if (e.target.closest('.session-actions')) return;
-            loadSession(s.id);
+            div.addEventListener('click', (e) => {
+                if (e.target.closest('.session-actions')) return;
+                loadSession(s.id);
+            });
+
+            const menuTrigger = div.querySelector('.session-menu-btn');
+            const contextMenu = div.querySelector('.session-options-menu');
+            menuTrigger?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const willOpen = contextMenu.classList.contains('hidden');
+                document.querySelectorAll('.session-options-menu').forEach(menu => menu.classList.add('hidden'));
+                document.querySelectorAll('.session-menu-btn').forEach(trigger => trigger.setAttribute('aria-expanded', 'false'));
+                if (willOpen) {
+                    const rect = menuTrigger.getBoundingClientRect();
+                    contextMenu.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 130)}px`;
+                    contextMenu.style.left = `${Math.min(rect.right - 168, window.innerWidth - 180)}px`;
+                    contextMenu.classList.remove('hidden');
+                    menuTrigger.setAttribute('aria-expanded', 'true');
+                    contextMenu.querySelector('.session-option-item')?.focus();
+                }
+            });
+
+            contextMenu?.addEventListener('click', async (e) => {
+                const option = e.target.closest('[data-action]');
+                if (!option) return;
+                e.stopPropagation();
+                contextMenu.classList.add('hidden');
+                menuTrigger?.setAttribute('aria-expanded', 'false');
+                if (option.dataset.action === 'pin') {
+                    const updatedPins = getPinnedSessionIds();
+                    if (updatedPins.has(String(s.id))) updatedPins.delete(String(s.id));
+                    else updatedPins.add(String(s.id));
+                    savePinnedSessionIds(updatedPins);
+                    renderSessionList(allSessions);
+                    showToast(updatedPins.has(String(s.id)) ? 'Thread pinned on this device' : 'Thread unpinned', 'info', 2000);
+                } else if (option.dataset.action === 'rename') {
+                    await renameSessionFromSidebar(s.id, s.title || 'Conversation');
+                } else if (option.dataset.action === 'delete') {
+                    await deleteSessionFromSidebar(s.id);
+                }
+            });
+
+            sessionListDiv.appendChild(div);
         });
-
-        const menuTrigger = div.querySelector('.session-menu-trigger');
-        const contextMenu = div.querySelector('.session-context-menu');
-        menuTrigger?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const willOpen = contextMenu.classList.contains('hidden');
-            document.querySelectorAll('.session-context-menu').forEach(menu => menu.classList.add('hidden'));
-            document.querySelectorAll('.session-menu-trigger').forEach(trigger => trigger.setAttribute('aria-expanded', 'false'));
-            contextMenu.classList.toggle('hidden', !willOpen);
-            menuTrigger.setAttribute('aria-expanded', String(willOpen));
-        });
-
-        contextMenu?.addEventListener('click', async (e) => {
-            const option = e.target.closest('[data-action]');
-            if (!option) return;
-            e.stopPropagation();
-            contextMenu.classList.add('hidden');
-            menuTrigger?.setAttribute('aria-expanded', 'false');
-            if (option.dataset.action === 'pin') {
-                const updatedPins = getPinnedSessionIds();
-                if (updatedPins.has(String(s.id))) updatedPins.delete(String(s.id));
-                else updatedPins.add(String(s.id));
-                savePinnedSessionIds(updatedPins);
-                renderSessionList(allSessions);
-                showToast(updatedPins.has(String(s.id)) ? 'Thread pinned on this device' : 'Thread unpinned', 'info', 1400);
-            } else if (option.dataset.action === 'rename') {
-                await renameSessionFromSidebar(s.id, s.title || 'Conversation');
-            } else if (option.dataset.action === 'delete') {
-                await deleteSessionFromSidebar(s.id);
-            }
-        });
-
-        sessionListDiv.appendChild(div);
     });
 }
 
@@ -1341,20 +1456,27 @@ async function loadSessionDocuments(sessionId) {
 function clearMessages() {
     if (!messagesDiv) return;
     const displayName = getUserDisplayName();
+    messagesDiv.classList.add('is-empty');
     messagesDiv.innerHTML = getWelcomeHtml(displayName);
     bindStarterChips();
+    updateScrollBottomBtn();
 }
 
 function showTyping() {
     if (!messagesDiv) return;
     hideTyping();
+    messagesDiv.classList.remove('is-empty');
     const typing = document.createElement('div');
-    typing.className = 'message assistant';
+    typing.className = 'message message-row assistant';
     typing.id = 'typingIndicator';
     typing.innerHTML = `
-        <div class="message-avatar"><i class="fas fa-brain"></i></div>
-        <div class="message-content">
-            <div class="typing-dots"><span></span><span></span><span></span></div>
+        <div class="assistant-avatar" aria-hidden="true">${ASSISTANT_BRAIN_SVG}</div>
+        <div class="message-content assistant-content-col">
+            <div class="typing-indicator" aria-label="DualMind is thinking">
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+            </div>
         </div>
     `;
     messagesDiv.appendChild(typing);
@@ -1388,8 +1510,8 @@ function updateSendButtonState() {
     const hasDoc = Boolean(pendingFile);
     const canSend = hasText || hasDoc;
     if (sendBtn) {
+        sendBtn.disabled = !canSend;
         sendBtn.classList.toggle('has-text', canSend);
-        sendBtn.title = canSend ? 'Send message (Enter)' : 'Enter a prompt or attach a PDF to send';
     }
 }
 
@@ -1647,10 +1769,14 @@ function setAuthAlert(el, msg) {
     if (!msg) {
         el.innerHTML = '';
         el.classList.add('hidden');
+        el.classList.remove('shake');
         return;
     }
     el.innerHTML = `<i class="fas fa-circle-exclamation" aria-hidden="true"></i><span>${escapeHtml(msg)}</span>`;
     el.classList.remove('hidden');
+    el.classList.remove('shake');
+    void el.offsetWidth;
+    el.classList.add('shake');
 }
 
 async function doLogin() {
@@ -1658,6 +1784,8 @@ async function doLogin() {
     const password = document.getElementById('loginPassword')?.value;
     const errorEl = document.getElementById('loginError');
     const btn = document.getElementById('loginBtn');
+    const btnText = btn?.querySelector('.btn-text');
+    const btnLoader = btn?.querySelector('.btn-loader');
 
     setAuthAlert(errorEl, null);
 
@@ -1666,11 +1794,10 @@ async function doLogin() {
         return;
     }
 
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i><span>Signing in\u2026</span>';
-    }
-    showLoading();
+    if (btn) btn.disabled = true;
+    btnText?.classList.add('hidden');
+    btnLoader?.classList.remove('hidden');
+
     try {
         const res = await fetch(`${API_URL}/auth/signin`, {
             method: 'POST',
@@ -1695,11 +1822,9 @@ async function doLogin() {
     } catch (err) {
         setAuthAlert(errorEl, 'Unable to connect right now. Check your network and try again.');
     } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = '<span>Sign In</span><i class="fas fa-arrow-right"></i>';
-        }
-        hideLoading();
+        if (btn) btn.disabled = false;
+        btnText?.classList.remove('hidden');
+        btnLoader?.classList.add('hidden');
     }
 }
 
@@ -1800,28 +1925,38 @@ function checkAuth() {
 }
 
 function showLoginUI() {
-    if (loginPage) loginPage.classList.remove('hidden');
-    if (chatPage) chatPage.classList.add('hidden');
+    if (loginPage) {
+        loginPage.classList.remove('hidden');
+        loginPage.classList.add('active');
+    }
+    if (chatPage) {
+        chatPage.classList.add('hidden');
+        chatPage.classList.remove('active');
+    }
+    setTimeout(() => document.getElementById('loginEmail')?.focus(), 50);
 }
 
 function showChatUI() {
-    if (loginPage) loginPage.classList.add('hidden');
-    if (chatPage) chatPage.classList.remove('hidden');
-    
+    if (loginPage) {
+        loginPage.classList.add('hidden');
+        loginPage.classList.remove('active');
+    }
+    if (chatPage) {
+        chatPage.classList.remove('hidden');
+        chatPage.classList.add('active');
+    }
+
     const emailSidebar = document.getElementById('userEmailSidebar');
     const avatarLetter = document.getElementById('userAvatarLetter');
-    const drawerEmail = document.getElementById('drawerUserEmail');
-    const drawerAvatarLetter = document.getElementById('drawerUserAvatarLetter');
+    const displayShort = document.getElementById('userDisplayShort');
     const name = getUserDisplayName();
-    if (emailSidebar) emailSidebar.innerText = name;
+    if (emailSidebar) emailSidebar.innerText = user?.email || name;
+    if (displayShort) displayShort.innerText = name;
     if (avatarLetter) avatarLetter.innerText = name.charAt(0).toUpperCase();
-    if (drawerEmail) drawerEmail.innerText = name;
-    if (drawerAvatarLetter) drawerAvatarLetter.innerText = name.charAt(0).toUpperCase();
 
-    // Application opens with a fresh new chat by default
     currentSessionId = null;
     currentSessionDocuments = [];
-    if (chatTitleSpan) chatTitleSpan.innerText = 'New conversation';
+    if (chatTitleSpan) chatTitleSpan.innerText = 'New Conversation';
     clearMessages();
 }
 
@@ -1970,12 +2105,10 @@ function hideLoading() { if (loadingOverlay) loadingOverlay.classList.add('hidde
 
 function updateScrollBottomBtn() {
     if (!messagesDiv || !scrollBottomBtn) return;
+    const isScrollable = messagesDiv.scrollHeight > messagesDiv.clientHeight + 8;
     const distanceFromBottom = messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight;
-    if (distanceFromBottom > 200) {
-        scrollBottomBtn.classList.remove('hidden');
-    } else {
-        scrollBottomBtn.classList.add('hidden');
-    }
+    const shouldShow = isScrollable && distanceFromBottom > 40;
+    scrollBottomBtn.classList.toggle('hidden', !shouldShow);
 }
 
 // ============================================================================
@@ -2007,12 +2140,15 @@ document.addEventListener('DOMContentLoaded', () => {
     sessionSearchInput = document.getElementById('sessionSearchInput');
     clearSearchBtn = document.getElementById('clearSearchBtn');
 
-    const isMobile = window.innerWidth <= 768;
+    const width = window.innerWidth;
+    const isTablet = width >= 768 && width <= 1279;
     const savedSidebarState = localStorage.getItem('sidebar_collapsed');
-    if ((savedSidebarState === 'true' || (isMobile && savedSidebarState === null)) && sidebar) {
-        sidebar.classList.add('collapsed');
+    if (width >= 768 && sidebar) {
+        if (savedSidebarState === 'true' || (isTablet && savedSidebarState === null)) {
+            sidebar.classList.add('collapsed');
+        }
     }
-    const sidebarIsOpen = !sidebar?.classList.contains('collapsed');
+    const sidebarIsOpen = width >= 768 ? !sidebar?.classList.contains('collapsed') : Boolean(sidebar?.classList.contains('open'));
     document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', String(sidebarIsOpen));
 
     bindStarterChips();
@@ -2069,7 +2205,6 @@ function renderModelOptions(models, defaultModelId = 'gemini-2.5-flash') {
     const labelSpan = document.getElementById('selectedModelLabel');
     if (!listContainer) return;
 
-    // Retrieve saved user preference (fall back cleanly to Auto if an old saved ID was retired)
     const saved = localStorage.getItem('dualmind_model_preference') || currentSelectedModel || 'auto';
     let matched = models.find(m => m.id.toLowerCase() === saved.toLowerCase() || m.name.toLowerCase() === saved.toLowerCase());
     if (!matched) {
@@ -2084,31 +2219,28 @@ function renderModelOptions(models, defaultModelId = 'gemini-2.5-flash') {
 
     listContainer.innerHTML = '';
     models.forEach(m => {
-        const isSelected = (m.id.toLowerCase() === currentSelectedModel.toLowerCase() || 
+        const isSelected = (m.id.toLowerCase() === currentSelectedModel.toLowerCase() ||
                            (currentSelectedModel === 'auto' && m.id === 'auto'));
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `composer-menu-option ${isSelected ? 'selected' : ''}`;
+        btn.className = `dropdown-menu-item ${isSelected ? 'active' : ''}`;
         btn.dataset.model = m.id;
         btn.dataset.name = m.name;
         btn.setAttribute('role', 'menuitemradio');
         btn.setAttribute('aria-checked', String(isSelected));
 
-        const badgeClass = (m.badge || '').toLowerCase();
-        const badgeHtml = m.badge 
-            ? `<span class="model-badge ${badgeClass}">${escapeHtml(m.badge)}</span>` 
-            : '';
+        const badgeHtml = m.badge
+            ? `<small>${escapeHtml(m.badge)} · ${escapeHtml(m.description || '')}</small>`
+            : `<small>${escapeHtml(m.description || '')}</small>`;
 
         btn.innerHTML = `
-            <span>
-                <strong style="display:inline-flex;align-items:center;gap:6px;">
-                    <span>${escapeHtml(m.name)}</span>
-                    ${badgeHtml}
-                </strong>
-                <small>${escapeHtml(m.description || '')}</small>
+            <span class="menu-item-icon"><i class="fas fa-microchip" aria-hidden="true"></i></span>
+            <span class="menu-item-body">
+                <strong>${escapeHtml(m.name)}</strong>
+                ${badgeHtml}
             </span>
-            <i class="fas fa-check"></i>
+            <i class="fas fa-check menu-check" aria-hidden="true"></i>
         `;
 
         btn.addEventListener('click', (e) => {
@@ -2117,57 +2249,91 @@ function renderModelOptions(models, defaultModelId = 'gemini-2.5-flash') {
             localStorage.setItem('dualmind_model_preference', m.id);
             if (labelSpan) labelSpan.textContent = m.name;
 
-            listContainer.querySelectorAll('.composer-menu-option').forEach(opt => {
+            listContainer.querySelectorAll('.dropdown-menu-item').forEach(opt => {
                 const sel = (opt === btn);
-                opt.classList.toggle('selected', sel);
+                opt.classList.toggle('active', sel);
                 opt.setAttribute('aria-checked', String(sel));
             });
 
             if (modelMenu) modelMenu.classList.add('hidden');
             if (modelButton) modelButton.setAttribute('aria-expanded', 'false');
-            showToast(`Active model: ${m.name}`, 'info', 1600);
+            modelButton?.focus();
+            showToast(`Active model: ${m.name}`, 'info', 2000);
         });
 
         listContainer.appendChild(btn);
     });
 }
 
-function setupEventListeners() {
-    // Auth Tabs
-    document.getElementById('tabSignIn')?.addEventListener('click', () => toggleForms(false));
-    document.getElementById('tabSignUp')?.addEventListener('click', () => toggleForms(true));
-    document.getElementById('showRegister')?.addEventListener('click', (e) => { e.preventDefault(); toggleForms(true); });
-    document.getElementById('showLogin')?.addEventListener('click', (e) => { e.preventDefault(); toggleForms(false); });
+function enableMenuArrowNavigation(menuEl, triggerBtn = null) {
+    if (!menuEl) return;
+    menuEl.addEventListener('keydown', (e) => {
+        const items = [...menuEl.querySelectorAll('button:not([disabled]), [role="menuitem"], [role="menuitemradio"]')];
+        if (items.length === 0) return;
+        const idx = items.indexOf(document.activeElement);
 
-    // Password visibility toggle
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            items[(idx + 1) % items.length].focus();
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            items[(idx - 1 + items.length) % items.length].focus();
+        } else if (e.key === 'Home') {
+            e.preventDefault();
+            items[0].focus();
+        } else if (e.key === 'End') {
+            e.preventDefault();
+            items[items.length - 1].focus();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            menuEl.classList.add('hidden');
+            triggerBtn?.setAttribute('aria-expanded', 'false');
+            triggerBtn?.focus();
+        }
+    });
+}
+
+function toggleIncognitoState() {
+    isIncognito = !isIncognito;
+    const incognitoBtn = document.getElementById('incognitoToggleBtn');
+    const activeChip = document.getElementById('incognitoActiveChip');
+    const mobileLabel = document.getElementById('mobileIncognitoLabel');
+    incognitoBtn?.classList.toggle('active', isIncognito);
+    incognitoBtn?.setAttribute('aria-pressed', String(isIncognito));
+    activeChip?.classList.toggle('hidden', !isIncognito);
+    if (mobileLabel) {
+        mobileLabel.textContent = isIncognito ? 'Disable Incognito' : 'Enable Incognito';
+    }
+    showToast(
+        isIncognito ? 'Incognito enabled — memory & caches bypassed' : 'Incognito disabled — memory active',
+        'info',
+        2500
+    );
+}
+
+function setupEventListeners() {
+    // Password visibility toggle with aria-pressed sync
     document.querySelectorAll('.password-toggle').forEach(btn => {
         btn.addEventListener('click', () => {
             const targetId = btn.dataset.target;
             const targetInput = document.getElementById(targetId);
             if (targetInput) {
-                const isPassword = targetInput.type === 'password';
-                targetInput.type = isPassword ? 'text' : 'password';
-                btn.innerHTML = `<i class="fas fa-${isPassword ? 'eye-slash' : 'eye'}"></i>`;
+                const reveal = targetInput.type === 'password';
+                targetInput.type = reveal ? 'text' : 'password';
+                btn.setAttribute('aria-pressed', String(reveal));
+                btn.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+                btn.innerHTML = `<i class="fas fa-${reveal ? 'eye-slash' : 'eye'}" aria-hidden="true"></i>`;
             }
         });
     });
 
-    // Login
-    document.getElementById('loginBtn')?.addEventListener('click', doLogin);
-    document.getElementById('loginPassword')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doLogin(); } });
-    document.getElementById('loginEmail')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doLogin(); } });
+    // Login Form Submit (Enter or button click)
+    document.getElementById('loginForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        doLogin();
+    });
 
-    // Register
-    document.getElementById('registerBtn')?.addEventListener('click', doRegister);
-    document.getElementById('registerPassword')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doRegister(); } });
-
-    // OTP
-    document.getElementById('verifyOtpBtn')?.addEventListener('click', verifyOtp);
-    document.getElementById('otpInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); verifyOtp(); } });
-    document.getElementById('resendOtpBtn')?.addEventListener('click', resendOtp);
-    document.getElementById('backToSignin')?.addEventListener('click', (e) => { e.preventDefault(); hideOtpForm(); });
-
-    // Chat
+    // Chat Composer
     sendBtn?.addEventListener('click', sendMessage);
     messageInput?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -2178,7 +2344,7 @@ function setupEventListeners() {
 
     messageInput?.addEventListener('input', () => {
         messageInput.style.height = 'auto';
-        messageInput.style.height = Math.min(messageInput.scrollHeight, 150) + 'px';
+        messageInput.style.height = Math.min(messageInput.scrollHeight, 180) + 'px';
         updateSendButtonState();
     });
 
@@ -2200,113 +2366,102 @@ function setupEventListeners() {
         if (fileBadge) fileBadge.classList.add('hidden');
         if (fileInput) fileInput.value = '';
         updateSendButtonState();
-        showToast('Attachment removed', 'info');
+        showToast('Attachment removed', 'info', 2000);
     });
 
-    // Drawer / Rail Navigation
+    // Sidebar / Drawer Navigation
     document.getElementById('railHistoryBtn')?.addEventListener('click', toggleSidebar);
     document.getElementById('drawerToggleBtn')?.addEventListener('click', toggleSidebar);
+    document.getElementById('sidebarCollapseBtn')?.addEventListener('click', toggleSidebar);
+    document.getElementById('closeDrawerBtn')?.addEventListener('click', closeMobileSidebar);
+    document.getElementById('drawerBackdrop')?.addEventListener('click', closeMobileSidebar);
+
     document.getElementById('railClearChatBtn')?.addEventListener('click', async () => {
         const confirmed = await showConfirmDialog(
             'Clear this chat view?',
-            'This clears the messages from view. Your saved thread remains in Sessions.',
+            'This clears the messages from view. Your saved thread remains in conversation history.',
             'Clear chat',
             false
         );
         if (confirmed) {
             clearMessages();
-            showToast('Chat view cleared', 'info');
+            showToast('Chat view cleared', 'info', 2500);
         }
-    });
-    document.getElementById('closeDrawerBtn')?.addEventListener('click', () => {
-        const drawer = document.getElementById('sessionDrawer') || sidebar;
-        drawer?.classList.add('collapsed');
-        localStorage.setItem('sidebar_collapsed', 'true');
-        document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', 'false');
-        document.getElementById('railHistoryBtn')?.setAttribute('aria-expanded', 'false');
-        document.getElementById('drawerBackdrop')?.classList.remove('active');
-    });
-
-    document.getElementById('drawerBackdrop')?.addEventListener('click', closeMobileSidebar);
-
-    document.getElementById('drawerLogoutBtn')?.addEventListener('click', () => {
-        doLogout();
     });
 
     window.addEventListener('resize', () => {
-        if (window.innerWidth > 768) {
-            document.getElementById('drawerBackdrop')?.classList.remove('active');
+        if (window.innerWidth >= 768) {
+            document.getElementById('drawerBackdrop')?.classList.remove('visible');
+            sidebar?.classList.remove('open');
         }
     });
 
-    // Search strategy and model pickers live beside the message composer.
+    // Incognito Toggle
+    document.getElementById('incognitoToggleBtn')?.addEventListener('click', toggleIncognitoState);
+
+    // Dropdowns: Search Mode & Model Picker
     const searchModeButton = document.getElementById('writingStyleBtn');
     const searchModeMenu = document.getElementById('searchModeMenu');
     const modelButton = document.getElementById('composerModelBtn');
     const modelMenu = document.getElementById('composerModelMenu');
+
+    enableMenuArrowNavigation(searchModeMenu, searchModeButton);
+    enableMenuArrowNavigation(modelMenu, modelButton);
+
     searchModeButton?.addEventListener('click', (event) => {
         event.stopPropagation();
         const opening = searchModeMenu?.classList.contains('hidden');
+        modelMenu?.classList.add('hidden');
+        modelButton?.setAttribute('aria-expanded', 'false');
         searchModeMenu?.classList.toggle('hidden', !opening);
         searchModeButton.setAttribute('aria-expanded', String(Boolean(opening)));
+        if (opening) searchModeMenu?.querySelector('.dropdown-menu-item')?.focus();
     });
+
     searchModeMenu?.querySelectorAll('[data-search-mode]').forEach(option => option.addEventListener('click', () => {
         currentMode = option.dataset.searchMode;
         searchModeMenu.querySelectorAll('[data-search-mode]').forEach(item => {
             const selected = item === option;
-            item.classList.toggle('selected', selected);
+            item.classList.toggle('active', selected);
             item.setAttribute('aria-checked', String(selected));
         });
-        const modeLabels = { hybrid: 'Hybrid Search', closed: 'Documents Only', open: 'Live Web' };
-        document.getElementById('currentWritingStyle').textContent = modeLabels[currentMode] || 'Hybrid Search';
+        const modeLabels = { hybrid: 'Hybrid search', closed: 'Documents Only', open: 'Live Web' };
+        const labelEl = document.getElementById('currentWritingStyle');
+        if (labelEl) labelEl.textContent = modeLabels[currentMode] || 'Hybrid search';
         searchModeMenu.classList.add('hidden');
         searchModeButton.setAttribute('aria-expanded', 'false');
+        searchModeButton.focus();
     }));
 
-    // Interactive Auth Architecture Capability Pills
-    document.querySelectorAll('.auth-step-pill').forEach(pill => {
-        pill.addEventListener('click', () => {
-            document.querySelectorAll('.auth-step-pill').forEach(p => p.classList.remove('active'));
-            pill.classList.add('active');
-        });
-    });
-
-    // Incognito Mode Toggle
-    const incognitoBtn = document.getElementById('incognitoToggleBtn');
-    incognitoBtn?.addEventListener('click', () => {
-        isIncognito = !isIncognito;
-        incognitoBtn.classList.toggle('active', isIncognito);
-        incognitoBtn.setAttribute('aria-pressed', String(isIncognito));
-        showToast(
-            isIncognito ? 'Incognito enabled \u2014 memory & caches bypassed' : 'Incognito disabled \u2014 memory active',
-            'info',
-            2000
-        );
-    });
-
-    // Enterprise Memory Diary, Cache Telemetry & Privacy Console
-    initEnterpriseConsole();
     modelButton?.addEventListener('click', (event) => {
         event.stopPropagation();
         const opening = modelMenu?.classList.contains('hidden');
+        searchModeMenu?.classList.add('hidden');
+        searchModeButton?.setAttribute('aria-expanded', 'false');
         modelMenu?.classList.toggle('hidden', !opening);
         modelButton.setAttribute('aria-expanded', String(Boolean(opening)));
         if (opening) {
             loadAvailableModels(false);
+            setTimeout(() => modelMenu?.querySelector('.dropdown-menu-item')?.focus(), 0);
         }
     });
 
     // User Avatar Popup Menu
     const userAvatarBtn = document.getElementById('railUserAvatarBtn');
     const userMenu = document.getElementById('userPopupMenu');
+    enableMenuArrowNavigation(userMenu, userAvatarBtn);
     userAvatarBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
-        userMenu?.classList.toggle('hidden');
+        const opening = userMenu?.classList.contains('hidden');
+        userMenu?.classList.toggle('hidden', !opening);
+        userAvatarBtn.setAttribute('aria-expanded', String(Boolean(opening)));
+        if (opening) userMenu?.querySelector('.popup-menu-item')?.focus();
     });
 
-    // Enterprise Multi-Format Export Menu
+    // Export Dropdown Menu
     const exportBtn = document.getElementById('exportChatBtn');
     const exportDropdown = document.getElementById('exportDropdownMenu');
+    enableMenuArrowNavigation(exportDropdown, exportBtn);
     exportBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (!exportDropdown) {
@@ -2316,6 +2471,7 @@ function setupEventListeners() {
         const opening = exportDropdown.classList.contains('hidden');
         exportDropdown.classList.toggle('hidden', !opening);
         exportBtn.setAttribute('aria-expanded', String(opening));
+        if (opening) exportDropdown.querySelector('.dropdown-menu-item')?.focus();
     });
     document.getElementById('exportMarkdownOption')?.addEventListener('click', () => {
         exportDropdown?.classList.add('hidden');
@@ -2333,26 +2489,69 @@ function setupEventListeners() {
         window.print();
     });
 
-    // Close menus on outside click
+    // Mobile Header Overflow Menu (<768px)
+    const overflowBtn = document.getElementById('mobileHeaderOverflowBtn');
+    const overflowMenu = document.getElementById('mobileHeaderOverflowMenu');
+    enableMenuArrowNavigation(overflowMenu, overflowBtn);
+    overflowBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const opening = overflowMenu?.classList.contains('hidden');
+        overflowMenu?.classList.toggle('hidden', !opening);
+        overflowBtn.setAttribute('aria-expanded', String(Boolean(opening)));
+        if (opening) overflowMenu?.querySelector('.dropdown-menu-item')?.focus();
+    });
+    document.getElementById('mobileIncognitoBtn')?.addEventListener('click', () => {
+        overflowMenu?.classList.add('hidden');
+        overflowBtn?.setAttribute('aria-expanded', 'false');
+        toggleIncognitoState();
+    });
+    document.getElementById('mobileMemoryBtn')?.addEventListener('click', () => {
+        overflowMenu?.classList.add('hidden');
+        overflowBtn?.setAttribute('aria-expanded', 'false');
+        document.getElementById('memoryConsoleBtn')?.click();
+    });
+    document.getElementById('mobileExportMdBtn')?.addEventListener('click', () => {
+        overflowMenu?.classList.add('hidden');
+        overflowBtn?.setAttribute('aria-expanded', 'false');
+        exportConversation();
+    });
+    document.getElementById('mobileExportCopyBtn')?.addEventListener('click', () => {
+        overflowMenu?.classList.add('hidden');
+        overflowBtn?.setAttribute('aria-expanded', 'false');
+        copyConversationTranscript();
+    });
+    document.getElementById('mobileExportPrintBtn')?.addEventListener('click', () => {
+        overflowMenu?.classList.add('hidden');
+        overflowBtn?.setAttribute('aria-expanded', 'false');
+        window.print();
+    });
+
+    // Enterprise Memory Diary, Telemetry & Privacy Console
+    initEnterpriseConsole();
+
+    // Close all dropdown menus on outside click
     document.addEventListener('click', (e) => {
         if (!e.target.closest('.session-actions')) {
-            document.querySelectorAll('.session-context-menu').forEach(menu => menu.classList.add('hidden'));
-            document.querySelectorAll('.session-menu-trigger').forEach(trigger => trigger.setAttribute('aria-expanded', 'false'));
+            document.querySelectorAll('.session-options-menu').forEach(menu => menu.classList.add('hidden'));
+            document.querySelectorAll('.session-menu-btn').forEach(trigger => trigger.setAttribute('aria-expanded', 'false'));
         }
-        if (!e.target.closest('.mode-picker-wrap')) {
+        if (!e.target.closest('.chip-dropdown-wrapper')) {
             searchModeMenu?.classList.add('hidden');
             searchModeButton?.setAttribute('aria-expanded', 'false');
-        }
-        if (!e.target.closest('.composer-model-wrap')) {
             modelMenu?.classList.add('hidden');
             modelButton?.setAttribute('aria-expanded', 'false');
         }
-        if (!e.target.closest('.topbar-export-wrap')) {
+        if (!e.target.closest('.export-dropdown-wrapper')) {
             exportDropdown?.classList.add('hidden');
             exportBtn?.setAttribute('aria-expanded', 'false');
         }
+        if (!e.target.closest('.mobile-header-overflow')) {
+            overflowMenu?.classList.add('hidden');
+            overflowBtn?.setAttribute('aria-expanded', 'false');
+        }
         if (userMenu && !userMenu.contains(e.target) && !userAvatarBtn?.contains(e.target)) {
             userMenu.classList.add('hidden');
+            userAvatarBtn?.setAttribute('aria-expanded', 'false');
         }
     });
 
@@ -2367,6 +2566,7 @@ function setupEventListeners() {
         sessionSearchInput.value = '';
         clearSearchBtn.classList.add('hidden');
         renderSessionList(allSessions);
+        sessionSearchInput?.focus();
     });
 
     // Scroll
@@ -2375,10 +2575,9 @@ function setupEventListeners() {
     });
     messagesDiv?.addEventListener('scroll', updateScrollBottomBtn);
 
-    // Initial state sync
     updateSendButtonState();
 
-    // Keyboard Shortcuts
+    // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
@@ -2389,17 +2588,27 @@ function setupEventListeners() {
         } else if (e.key === 'Escape') {
             closeConfirmDialog(false);
             closePromptDialog(null);
-            document.getElementById('enterpriseConsoleModal')?.classList.add('hidden');
+            const consoleModal = document.getElementById('enterpriseConsoleModal');
+            if (consoleModal && !consoleModal.classList.contains('hidden')) {
+                consoleModal.classList.add('hidden');
+                document.getElementById('memoryConsoleBtn')?.setAttribute('aria-pressed', 'false');
+                restoreFocusAfterModal();
+            }
             modelMenu?.classList.add('hidden');
+            modelButton?.setAttribute('aria-expanded', 'false');
             searchModeMenu?.classList.add('hidden');
+            searchModeButton?.setAttribute('aria-expanded', 'false');
             exportDropdown?.classList.add('hidden');
             exportBtn?.setAttribute('aria-expanded', 'false');
-            document.querySelectorAll('.session-context-menu').forEach(menu => menu.classList.add('hidden'));
+            overflowMenu?.classList.add('hidden');
+            overflowBtn?.setAttribute('aria-expanded', 'false');
+            document.querySelectorAll('.session-options-menu').forEach(menu => menu.classList.add('hidden'));
             userMenu?.classList.add('hidden');
+            userAvatarBtn?.setAttribute('aria-expanded', 'false');
+            closeMobileSidebar();
         }
     });
 }
-
 
 // ============================================================================
 // ENTERPRISE MEMORY DIARY, SHA-256 CACHE TELEMETRY & GDPR CONSOLE
@@ -2461,7 +2670,7 @@ async function saveActiveDiaryBlock() {
 
 async function loadCacheTelemetryStats() {
     if (!token) return;
-    const fmt = (s) => s ? `${s.hits || 0} hits \u00b7 ${s.size || 0}/${s.max_size || 0}` : '\u2014';
+    const fmt = (s) => s ? `${s.hits || 0} hits · ${s.size || 0}/${s.max_size || 0}` : '—';
     try {
         const res = await fetch(`${API_URL}/cache/stats`, {
             headers: { 'Authorization': `Bearer ${token}` }
@@ -2480,13 +2689,8 @@ async function loadCacheTelemetryStats() {
 
 function initEnterpriseConsole() {
     const modal = document.getElementById('enterpriseConsoleModal');
+    const memoryBtn = document.getElementById('memoryConsoleBtn');
     if (!modal) return;
-    const openModal = async (defaultTab = 'diary') => {
-        modal.classList.remove('hidden');
-        switchConsoleTab(defaultTab);
-        await Promise.all([loadMemoryDiaryBlocks(), loadCacheTelemetryStats()]);
-    };
-    const closeModal = () => modal.classList.add('hidden');
 
     const switchConsoleTab = (tabName) => {
         modal.querySelectorAll('.console-tab-btn').forEach(b => {
@@ -2496,11 +2700,29 @@ function initEnterpriseConsole() {
         });
         const map = { diary: 'consolePanelDiary', telemetry: 'consolePanelTelemetry', privacy: 'consolePanelPrivacy' };
         Object.entries(map).forEach(([k, id]) => {
-            document.getElementById(id)?.classList.toggle('active', k === tabName);
+            const panel = document.getElementById(id);
+            if (!panel) return;
+            const isMatch = k === tabName;
+            panel.classList.toggle('active', isMatch);
+            panel.classList.toggle('hidden', !isMatch);
         });
     };
 
-    document.getElementById('memoryConsoleBtn')?.addEventListener('click', () => openModal('diary'));
+    const openModal = async (defaultTab = 'diary') => {
+        modal.classList.remove('hidden');
+        memoryBtn?.setAttribute('aria-pressed', 'true');
+        switchConsoleTab(defaultTab);
+        activateModalFocusTrap(modal, document.getElementById('closeEnterpriseConsoleBtn'));
+        await Promise.all([loadMemoryDiaryBlocks(), loadCacheTelemetryStats()]);
+    };
+
+    const closeModal = () => {
+        modal.classList.add('hidden');
+        memoryBtn?.setAttribute('aria-pressed', 'false');
+        restoreFocusAfterModal();
+    };
+
+    memoryBtn?.addEventListener('click', () => openModal('diary'));
     document.getElementById('railSettingsBtn')?.addEventListener('click', () => openModal('telemetry'));
     document.getElementById('closeEnterpriseConsoleBtn')?.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });

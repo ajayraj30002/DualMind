@@ -2,231 +2,203 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-    <title>DualMind | Agentic Hybrid RAG</title>
-    <link rel="icon" type="image/png" href="favicon.png">
-    <script>
-    window.__ENV__ = {
-        BACKEND_URL: '${BACKEND_URL}' 
-    };
-    </script>
-    <!-- Modern Typography: Plus Jakarta Sans & JetBrains Mono -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+    <title>DualMind — AI Research Workspace</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23ff9a3c'/%3E%3Cstop offset='100%25' stop-color='%23ffad5e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b0b0d'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='none' stroke='%232a2a31' stroke-width='2'/%3E%3Cpath d='M31 15c-6 0-11 4.2-11.8 10.2-3.3 1.4-5.2 4.8-5.2 8.8 0 4.3 2.5 8 6.2 9.4.8 3.8 4 6.6 8 6.6h2.8V15H31zm2 0v35h2.8c4 0 7.2-2.8 8-6.6 3.7-1.4 6.2-5.1 6.2-9.4 0-4-1.9-7.4-5.2-8.8C44 19.2 39 15 33 15z' fill='none' stroke='url(%23g)' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='27' r='2' fill='%23ff9a3c'/%3E%3Ccircle cx='39' cy='27' r='2' fill='%23ffad5e'/%3E%3Ccircle cx='26' cy='38' r='2' fill='%23ffad5e'/%3E%3Ccircle cx='38' cy='38' r='2' fill='%23ff9a3c'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    
-    <!-- Font Awesome 6.5.1 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    
-    <!-- Design System Stylesheet -->
-    <link rel="stylesheet" href="styles.css?v=3.6.0">
-    
-    <!-- Markdown & Syntax Highlighting -->
-    <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <link rel="stylesheet" href="styles.css?v=4.0.0">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
 </head>
-<body class="dark-theme">
+<body>
+    <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
-<!-- Ambient Background Glow Layer -->
-<div class="ambient-glow-layer"></div>
-
-<!-- Toast Notifications Container -->
-<div id="toastContainer" class="toast-container" aria-live="polite"></div>
-
-<!-- Loading Overlay -->
-<div id="loadingOverlay" class="loading-overlay hidden">
-    <div class="loading-spinner-card">
-        <div class="spinner-ring"></div>
-        <p>Connecting to DualMind Intelligence Engine...</p>
-    </div>
-</div>
-
-<!-- ========================================================================= -->
-<!-- IN-APP CUSTOM CONFIRMATION MODAL (Replaces browser confirm popup) -->
-<!-- ========================================================================= -->
-<div id="customConfirmModal" class="app-modal-overlay hidden">
-    <div class="app-modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
-        <div class="modal-icon-wrap danger" id="confirmModalIcon">
-            <i class="fas fa-trash-alt"></i>
-        </div>
-        <h3 id="confirmModalTitle">Delete conversation?</h3>
-        <p id="confirmModalMessage">This action cannot be undone. All messages and retrieved context will be permanently removed.</p>
-        <div class="app-modal-actions">
-            <button type="button" class="modal-btn-cancel" id="confirmModalCancelBtn">Cancel</button>
-            <button type="button" class="modal-btn-danger" id="confirmModalActionBtn">Delete</button>
-        </div>
-    </div>
-</div>
-
-<!-- ========================================================================= -->
-<!-- IN-APP CUSTOM PROMPT MODAL (Replaces browser prompt popup) -->
-<!-- ========================================================================= -->
-<div id="customPromptModal" class="app-modal-overlay hidden">
-    <div class="app-modal-card" role="dialog" aria-modal="true" aria-labelledby="promptModalTitle">
-        <div class="modal-icon-wrap brand">
-            <i class="fas fa-pen"></i>
-        </div>
-        <h3 id="promptModalTitle">Rename conversation</h3>
-        <p id="promptModalMessage">Enter a descriptive title for this session:</p>
-        <div class="prompt-input-wrap">
-            <input type="text" id="promptModalInput" class="app-modal-input" placeholder="e.g. Q3 Financials & Web Cross-Check" maxlength="60">
-        </div>
-        <div class="app-modal-actions">
-            <button type="button" class="modal-btn-cancel" id="promptModalCancelBtn">Cancel</button>
-            <button type="button" class="modal-btn-primary" id="promptModalSaveBtn">Save</button>
-        </div>
-    </div>
-</div>
-
-<!-- ========================================================================= -->
-<!-- WORKSPACE MEMORY DIARY, PERFORMANCE & PRIVACY CONSOLE MODAL               -->
-<!-- ========================================================================= -->
-<div id="enterpriseConsoleModal" class="app-modal-overlay hidden">
-    <div class="app-modal-card enterprise-console-card" role="dialog" aria-modal="true" aria-labelledby="enterpriseConsoleTitle">
-        <div class="console-modal-header">
-            <div class="console-header-left">
-                <div class="console-header-icon"><i class="fas fa-sliders"></i></div>
-                <div>
-                    <h3 id="enterpriseConsoleTitle">Workspace Preferences &amp; Memory</h3>
-                    <p>Manage persistent instructions, workspace performance, and data privacy</p>
-                </div>
+    <!-- Confirmation Modal (Focus Trapped, Esc Closes) -->
+    <div id="customConfirmModal" class="custom-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+        <div class="custom-modal-card">
+            <div class="custom-modal-icon" id="confirmModalIcon">
+                <i class="fas fa-exclamation-triangle"></i>
             </div>
-            <button type="button" class="console-close-btn" id="closeEnterpriseConsoleBtn" aria-label="Close console">
-                <i class="fas fa-times"></i>
-            </button>
-        </div>
-
-        <div class="console-tabs" role="tablist">
-            <button type="button" class="console-tab-btn active" id="consoleTabDiary" data-console-tab="diary" role="tab" aria-selected="true">
-                <i class="fas fa-book-bookmark"></i> Memory Diary
-            </button>
-            <button type="button" class="console-tab-btn" id="consoleTabTelemetry" data-console-tab="telemetry" role="tab" aria-selected="false">
-                <i class="fas fa-gauge-high"></i> Performance
-            </button>
-            <button type="button" class="console-tab-btn" id="consoleTabPrivacy" data-console-tab="privacy" role="tab" aria-selected="false">
-                <i class="fas fa-shield-halved"></i> Data &amp; Privacy
-            </button>
-        </div>
-
-        <!-- Tab 1: Memory Diary -->
-        <div class="console-tab-panel active" id="consolePanelDiary">
-            <div class="console-field-row">
-                <label for="diaryBlockSelect">Workspace Context Block</label>
-                <select id="diaryBlockSelect" class="sleek-input console-select">
-                    <option value="user_profile">Your Profile — Role, domain &amp; background</option>
-                    <option value="response_preferences">Response Style — Tone, formatting &amp; depth</option>
-                    <option value="standing_instructions">Standing Instructions — Always-on rules</option>
-                    <option value="active_projects">Active Projects — Ongoing initiatives &amp; goals</option>
-                </select>
-            </div>
-            <div class="console-field-row">
-                <label for="diaryBlockContent">Saved Context <span class="console-cap-note">(2,500 chars per section · 1,500 tokens total)</span></label>
-                <textarea id="diaryBlockContent" class="sleek-input console-textarea" rows="5" maxlength="2500" placeholder="e.g. Executive summary first, cite document sections inline, highlight key risks and action items."></textarea>
-            </div>
-            <div class="console-actions-bar">
-                <button type="button" class="modal-btn-cancel" id="refreshDiaryBtn"><i class="fas fa-rotate"></i> Reload</button>
-                <button type="button" class="modal-btn-primary" id="saveDiaryBtn"><i class="fas fa-floppy-disk"></i> Save Changes</button>
-            </div>
-        </div>
-
-        <!-- Tab 2: Performance -->
-        <div class="console-tab-panel" id="consolePanelTelemetry">
-            <div class="telemetry-stats-grid" id="telemetryStatsGrid">
-                <div class="telemetry-stat-card">
-                    <span class="stat-label">Instant Replay</span>
-                    <strong class="stat-value" id="statDirect">—</strong>
-                    <span class="stat-sub">Repeated queries</span>
-                </div>
-                <div class="telemetry-stat-card">
-                    <span class="stat-label">Similar Queries</span>
-                    <strong class="stat-value" id="statSemantic">—</strong>
-                    <span class="stat-sub">Paraphrased lookups</span>
-                </div>
-                <div class="telemetry-stat-card">
-                    <span class="stat-label">Document Search</span>
-                    <strong class="stat-value" id="statRetrieval">—</strong>
-                    <span class="stat-sub">Reused evidence sets</span>
-                </div>
-                <div class="telemetry-stat-card">
-                    <span class="stat-label">Query Vectors</span>
-                    <strong class="stat-value" id="statEmbedding">—</strong>
-                    <span class="stat-sub">Accelerated lookups</span>
-                </div>
-            </div>
-            <div class="console-actions-bar">
-                <button type="button" class="modal-btn-primary" id="refreshTelemetryBtn"><i class="fas fa-sync-alt"></i> Refresh Metrics</button>
-            </div>
-        </div>
-
-        <!-- Tab 3: Data & Privacy -->
-        <div class="console-tab-panel" id="consolePanelPrivacy">
-            <div class="privacy-callout">
-                <i class="fas fa-user-shield"></i>
-                <div>
-                    <strong>Dedicated Workspace Isolation</strong>
-                    <p>Your documents, saved memories, and conversation history stay strictly isolated to your account and are never shared across workspaces.</p>
-                </div>
-            </div>
-            <div class="privacy-danger-zone">
-                <div>
-                    <strong>Delete All Saved Memory</strong>
-                    <p>Permanently remove your saved preferences, personal facts, and conversation history from this workspace.</p>
-                </div>
-                <button type="button" class="modal-btn-danger" id="gdprEraseBtn"><i class="fas fa-trash-can"></i> Erase All Personal Memory</button>
+            <h3 id="confirmModalTitle">Confirm Action</h3>
+            <p id="confirmModalMessage">Are you sure you want to proceed?</p>
+            <div class="custom-modal-actions">
+                <button type="button" id="confirmModalCancelBtn" class="btn btn-secondary btn-md">Cancel</button>
+                <button type="button" id="confirmModalActionBtn" class="btn btn-primary btn-md">Confirm</button>
             </div>
         </div>
     </div>
-</div>
 
-<!-- ========================================================================= -->
-<!-- AUTHENTICATION VIEW: CLEAN SPLIT WORKSPACE SIGN-IN                        -->
-<!-- ========================================================================= -->
-<div id="loginPage" class="login-page">
-    <div class="auth-backdrop-grid" aria-hidden="true"></div>
-    <div class="mac-window-frame enterprise-auth-shell">
-        <div class="auth-split-grid">
-            <!-- Left Panel: Product Value Proposition & Brand -->
-            <div class="auth-hero-card">
-                <div class="auth-nebula-mesh"></div>
-                <div class="auth-hero-content">
-                    <div class="auth-top-meta">
+    <!-- Input / Rename Prompt Modal -->
+    <div id="customPromptModal" class="custom-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="promptModalTitle">
+        <div class="custom-modal-card">
+            <h3 id="promptModalTitle">Rename Conversation</h3>
+            <p id="promptModalMessage">Enter a new title for this conversation.</p>
+            <input type="text" id="promptModalInput" class="sleek-input prompt-modal-input" placeholder="Conversation title..." autocomplete="off">
+            <div class="custom-modal-actions">
+                <button type="button" id="promptModalCancelBtn" class="btn btn-secondary btn-md">Cancel</button>
+                <button type="button" id="promptModalSaveBtn" class="btn btn-primary btn-md">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Memory Diary & Telemetry Console Modal -->
+    <div id="enterpriseConsoleModal" class="custom-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="consoleModalHeading">
+        <div class="custom-modal-card enterprise-console-card">
+            <div class="enterprise-console-header">
+                <div class="enterprise-console-title-row">
+                    <div class="enterprise-console-icon">
+                        <i class="fas fa-microchip"></i>
+                    </div>
+                    <div>
+                        <h3 id="consoleModalHeading">Memory &amp; Workspace Console</h3>
+                        <p class="enterprise-console-subtitle">Pinned memory blocks, retrieval metrics &amp; privacy controls</p>
+                    </div>
+                </div>
+                <button type="button" id="closeEnterpriseConsoleBtn" class="btn btn-ghost btn-icon-sm" aria-label="Close console">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+
+            <div class="enterprise-tabs" role="tablist">
+                <button type="button" class="enterprise-tab console-tab-btn active" data-console-tab="diary" id="consoleTabDiary" role="tab" aria-selected="true">
+                    <i class="fas fa-book-open"></i> Memory Diary
+                </button>
+                <button type="button" class="enterprise-tab console-tab-btn" data-console-tab="telemetry" id="consoleTabTelemetry" role="tab" aria-selected="false">
+                    <i class="fas fa-bolt"></i> Cache Telemetry
+                </button>
+                <button type="button" class="enterprise-tab console-tab-btn" data-console-tab="privacy" id="consoleTabPrivacy" role="tab" aria-selected="false">
+                    <i class="fas fa-user-shield"></i> Privacy &amp; Erasure
+                </button>
+            </div>
+
+            <!-- Panel 1: Memory Diary -->
+            <div class="enterprise-tab-panel" id="consolePanelDiary" role="tabpanel">
+                <div class="diary-toolbar">
+                    <label for="diaryBlockSelect">Pinned Block:</label>
+                    <select id="diaryBlockSelect" class="sleek-select">
+                        <option value="user_profile">user_profile (Role, stack, identity)</option>
+                        <option value="response_preferences">response_preferences (Formatting, tone)</option>
+                        <option value="standing_instructions">standing_instructions (Always-on rules)</option>
+                        <option value="active_projects">active_projects (Current deliverables)</option>
+                    </select>
+                </div>
+                <textarea id="diaryBlockContent" class="diary-textarea" rows="6" maxlength="2500" placeholder="Write pinned context loaded into every session (max 2,500 chars)..."></textarea>
+                <div class="diary-footer">
+                    <span class="diary-hint"><i class="fas fa-lock"></i> Frozen across active session turns for cache stability</span>
+                    <div class="diary-btn-group">
+                        <button type="button" id="refreshDiaryBtn" class="btn btn-secondary btn-sm"><i class="fas fa-sync"></i> Reload</button>
+                        <button type="button" id="saveDiaryBtn" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save Block</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Panel 2: Telemetry -->
+            <div class="enterprise-tab-panel hidden" id="consolePanelTelemetry" role="tabpanel">
+                <div class="telemetry-stats-grid">
+                    <div class="telemetry-stat-box">
+                        <span class="stat-label">Direct Cache Hits</span>
+                        <strong class="stat-value" id="statDirect">—</strong>
+                    </div>
+                    <div class="telemetry-stat-box">
+                        <span class="stat-label">Semantic Cache Hits</span>
+                        <strong class="stat-value" id="statSemantic">—</strong>
+                    </div>
+                    <div class="telemetry-stat-box">
+                        <span class="stat-label">Retrieval Cache Hits</span>
+                        <strong class="stat-value" id="statRetrieval">—</strong>
+                    </div>
+                    <div class="telemetry-stat-box">
+                        <span class="stat-label">Embedding Cache Hits</span>
+                        <strong class="stat-value" id="statEmbedding">—</strong>
+                    </div>
+                </div>
+                <div class="diary-footer">
+                    <span class="diary-hint"><i class="fas fa-database"></i> SHA-256 + pgvector HNSW cache telemetry</span>
+                    <button type="button" id="refreshTelemetryBtn" class="btn btn-secondary btn-sm"><i class="fas fa-sync"></i> Refresh</button>
+                </div>
+            </div>
+
+            <!-- Panel 3: Privacy & GDPR Erasure -->
+            <div class="enterprise-tab-panel hidden" id="consolePanelPrivacy" role="tabpanel">
+                <div class="privacy-callout">
+                    <i class="fas fa-shield-alt"></i>
+                    <div>
+                        <strong>Incognito Session Mode</strong>
+                        <p>When enabled via the header Incognito pill, messages are neither saved to Supabase nor indexed in Neo4j or semantic caches.</p>
+                    </div>
+                </div>
+                <div class="privacy-danger-zone">
+                    <div>
+                        <strong>GDPR Right to Erasure (Permanent)</strong>
+                        <p>Permanently wipe all personal conversations, verbatim messages, diary blocks, vector memory facts, and your Neo4j subgraph.</p>
+                    </div>
+                    <button type="button" id="gdprEraseBtn" class="btn btn-danger btn-sm">
+                        <i class="fas fa-trash-alt"></i> Erase All Personal Memory
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- LOGIN PAGE -->
+    <div id="loginPage" class="page active">
+        <div class="auth-ambient-backdrop" aria-hidden="true"></div>
+        <main class="auth-viewport">
+            <div class="auth-bento-shell">
+                <!-- Left Info Panel (Clean, no false selected cards) -->
+                <section class="auth-hero-card" aria-label="About DualMind">
+                    <div class="auth-hero-top">
                         <div class="auth-brand-row">
-                            <span class="brand-logo-mark"><img class="brand-brain-logo" src="dualmind_logo.png?v=2.8.0" width="48" height="48" alt="DualMind brain logo"></span>
-                            <span class="brand-lockup-copy">
-                                <span class="brand-name">DualMind</span>
-                                <span class="brand-tagline">Private AI Research Workspace</span>
-                            </span>
+                            <div class="brand-brain-logo" aria-hidden="true">
+                                <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M58 26 C40 26, 28 38, 28 54 C28 60, 30 65, 34 70 C30 76, 32 88, 42 94 C48 98, 55 96, 58 92 L58 26 Z" stroke="#ff9a3c" stroke-width="2.6" stroke-linecap="round"/>
+                                    <path d="M62 26 C80 26, 92 38, 92 54 C92 60, 90 65, 86 70 C90 76, 88 88, 78 94 C72 98, 65 96, 62 92 L62 26 Z" stroke="#ffad5e" stroke-width="2.6" stroke-linecap="round"/>
+                                    <circle cx="44" cy="48" r="3" fill="#ff9a3c"/>
+                                    <circle cx="42" cy="68" r="3" fill="#ffad5e"/>
+                                    <circle cx="76" cy="48" r="3" fill="#ffad5e"/>
+                                    <circle cx="78" cy="68" r="3" fill="#ff9a3c"/>
+                                    <path d="M44 48 L42 68 M76 48 L78 68" stroke="rgba(255,154,60,0.45)" stroke-width="1.6"/>
+                                </svg>
+                            </div>
+                            <div class="auth-brand-copy">
+                                <h1 class="brand-wordmark">DualMind</h1>
+                                <p class="brand-tagline">Private AI Research Workspace</p>
+                            </div>
                         </div>
-                    </div>
 
-                    <div class="auth-hero-copy-block">
-                        <h1 class="auth-hero-title">Trusted answers from<br><span class="auth-title-accent">your files and the web.</span></h1>
-                        <p class="auth-hero-desc">Analyze complex documents, keep context across projects, and verify claims against live web sources in one workspace.</p>
-                    </div>
+                        <h2 class="auth-hero-title">Trusted answers from <span class="title-accent">your files</span> and the web.</h2>
+                        <p class="auth-hero-desc">
+                            Analyze dense documents, keep project memory across sessions, and verify every claim against live web sources in one grounded workspace.
+                        </p>
 
-                    <div class="auth-steps-stack" role="tablist" aria-label="Workspace capabilities">
-                        <button type="button" class="auth-step-pill active" id="authStepPill1" data-step="1">
-                            <span class="step-badge"><i class="fas fa-file-lines"></i></span>
-                            <div class="step-copy">
-                                <span class="step-title">Deep Document Intelligence</span>
-                                <span class="step-subtext">Extract insights, clauses, and metrics from PDFs with inline citations</span>
-                            </div>
-                        </button>
-                        <button type="button" class="auth-step-pill" id="authStepPill2" data-step="2">
-                            <span class="step-badge"><i class="fas fa-layer-group"></i></span>
-                            <div class="step-copy">
-                                <span class="step-title">Persistent Project Memory</span>
-                                <span class="step-subtext">Retain goals, preferences, and prior context across every session</span>
-                            </div>
-                        </button>
-                        <button type="button" class="auth-step-pill" id="authStepPill3" data-step="3">
-                            <span class="step-badge"><i class="fas fa-globe"></i></span>
-                            <div class="step-copy">
-                                <span class="step-title">Live Web Cross-Verification</span>
-                                <span class="step-subtext">Validate internal findings against real-time public sources</span>
-                            </div>
-                        </button>
+                        <ul class="auth-feature-list">
+                            <li class="auth-feature-row">
+                                <span class="auth-feature-icon"><i class="fas fa-file-lines"></i></span>
+                                <div class="auth-feature-copy">
+                                    <strong>Deep Document Intelligence</strong>
+                                    <span>Extract insights, clauses, and metrics from PDFs with inline citations.</span>
+                                </div>
+                            </li>
+                            <li class="auth-feature-row">
+                                <span class="auth-feature-icon"><i class="fas fa-layer-group"></i></span>
+                                <div class="auth-feature-copy">
+                                    <strong>Persistent Project Memory</strong>
+                                    <span>Retain active goals, preferences, and prior context across every session.</span>
+                                </div>
+                            </li>
+                            <li class="auth-feature-row">
+                                <span class="auth-feature-icon"><i class="fas fa-globe"></i></span>
+                                <div class="auth-feature-copy">
+                                    <strong>Live Web Cross-Verification</strong>
+                                    <span>Validate internal findings against real-time public sources.</span>
+                                </div>
+                            </li>
+                        </ul>
                     </div>
 
                     <div class="auth-trust-strip">
@@ -234,388 +206,346 @@
                         <span><i class="fas fa-lock"></i> Verified Access</span>
                         <span><i class="fas fa-quote-right"></i> Cited Sources</span>
                     </div>
-                </div>
-            </div>
+                </section>
 
-            <!-- Right Panel: Clean Business Sign-In Form -->
-            <div class="auth-form-card">
-                <div class="auth-form-inner">
-                    <!-- Sign In Form -->
-                    <div id="loginForm" class="auth-form-block active">
-                        <div class="auth-access-pill">
-                            <i class="fas fa-lock"></i>
-                            <span>Workspace Access</span>
-                        </div>
-
+                <!-- Right Sign In Form Panel -->
+                <section class="auth-form-card" aria-label="Sign in">
+                    <div class="auth-form-inner">
                         <div class="form-title-group">
                             <h2>Welcome back</h2>
-                            <p>Sign in with your workspace credentials to continue.</p>
+                            <p>Sign in to continue to your DualMind workspace.</p>
                         </div>
 
-                        <div id="loginError" class="form-error hidden"></div>
-
-                        <div class="form-field-group">
-                            <label for="loginEmail">Work Email</label>
-                            <div class="input-icon-wrap">
-                                <i class="fas fa-envelope field-leading-icon" aria-hidden="true"></i>
-                                <input type="email" id="loginEmail" placeholder="name@company.com" class="sleek-input has-leading-icon" autocomplete="email">
+                        <form id="loginForm" class="auth-form" novalidate>
+                            <div class="input-group-sleek">
+                                <label for="loginEmail">Work Email</label>
+                                <input type="email" id="loginEmail" class="sleek-input" placeholder="name@company.com" autocomplete="email" autofocus required>
                             </div>
-                        </div>
 
-                        <div class="form-field-group">
-                            <label for="loginPassword">Password</label>
-                            <div class="password-input-wrap input-icon-wrap">
-                                <i class="fas fa-lock field-leading-icon" aria-hidden="true"></i>
-                                <input type="password" id="loginPassword" placeholder="••••••••••••" class="sleek-input has-leading-icon has-trailing-icon" autocomplete="current-password">
-                                <button type="button" class="password-toggle" data-target="loginPassword" title="Toggle password">
-                                    <i class="fas fa-eye"></i>
-                                </button>
+                            <div class="input-group-sleek">
+                                <label for="loginPassword">Password</label>
+                                <div class="password-input-wrap">
+                                    <input type="password" id="loginPassword" class="sleek-input" placeholder="Enter your password" autocomplete="current-password" required>
+                                    <button type="button" class="password-toggle" data-target="loginPassword" aria-label="Show password" aria-pressed="false">
+                                        <i class="fas fa-eye"></i>
+                                    </button>
+                                </div>
                             </div>
-                        </div>
 
-                        <button type="button" id="loginBtn" class="primary-cta-btn">
-                            <span>Sign In</span>
-                            <i class="fas fa-arrow-right"></i>
-                        </button>
+                            <div id="loginError" class="auth-error-msg hidden" role="alert">
+                                <i class="fas fa-circle-exclamation"></i>
+                                <span id="loginErrorText"></span>
+                            </div>
 
-                        <div class="auth-security-note">
-                            <i class="fas fa-shield-halved"></i>
-                            <span>Your documents and conversations stay private to your workspace.</span>
-                        </div>
+                            <button type="submit" id="loginBtn" class="btn btn-primary btn-lg auth-submit-btn">
+                                <span class="btn-text">Sign In</span>
+                                <span class="btn-loader hidden" aria-hidden="true"><span class="btn-spinner"></span> Signing in...</span>
+                            </button>
+
+                            <p class="auth-privacy-note">
+                                <i class="fas fa-shield-halved"></i>
+                                <span>Conversations remain strictly isolated inside your private workspace.</span>
+                            </p>
+                        </form>
                     </div>
-                </div>
+                </section>
             </div>
-        </div>
+        </main>
     </div>
-</div>
 
-<!-- ========================================================================= -->
-<!-- MAIN APPLICATION WORKSPACE: ICON RAIL + CHATGPT-STYLE WORKSPACE -->
-<!-- ========================================================================= -->
-<div id="chatPage" class="chat-page hidden">
-    <!-- Left Icon Rail (64px wide) -->
-    <aside class="icon-rail" id="iconRail">
-        <div class="rail-top">
-            <button class="rail-brand-btn" id="railBrandBtn" title="DualMind Hybrid Engine">
-                <img src="dualmind_logo.png?v=2.8.0" width="32" height="32" alt="DualMind brain logo">
-            </button>
-        </div>
-
-        <nav class="rail-middle">
-            <button class="rail-item active" id="railHomeBtn" title="Home Stage">
-                <i class="fas fa-house"></i>
-            </button>
-            <button class="rail-item" id="railNewThreadBtn" title="New Thread (Ctrl+K)">
-                <i class="fas fa-plus"></i>
-            </button>
-            <button class="rail-item" id="railHistoryBtn" title="Session History (Threads)">
-                <i class="fas fa-clock-rotate-left"></i>
-            </button>
-            <button class="rail-item" id="railDocumentsBtn" title="Attach PDF Document">
-                <i class="fas fa-file-pdf"></i>
-            </button>
-            <button class="rail-item" id="railClearChatBtn" title="Clear current chat view" aria-label="Clear current chat view">
-                <i class="fas fa-eraser"></i>
-            </button>
-        </nav>
-
-        <div class="rail-bottom">
-            <button class="rail-item" id="railSettingsBtn" title="System Status">
-                <i class="fas fa-sliders"></i>
-            </button>
-            <!-- User Avatar & Popover -->
-            <div class="rail-user-wrap">
-                <button class="rail-user-avatar" id="railUserAvatarBtn" title="Account Settings">
-                    <span id="userAvatarLetter">U</span>
-                </button>
-                <div class="user-popup-menu hidden" id="userPopupMenu">
-                    <div class="user-info-row">
-                        <strong id="userEmailSidebar">user@dualmind.ai</strong>
-                        <span class="user-status-pill"><i class="fas fa-circle"></i> Authenticated</span>
-                    </div>
-                    <button type="button" class="popup-item" id="logoutSidebarBtn">
-                        <i class="fas fa-sign-out-alt"></i>
-                        <span>Sign Out</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-    </aside>
-
-    <!-- Slide-out Conversation Drawer -->
-    <div class="session-drawer" id="sessionDrawer">
-        <div class="drawer-header">
-            <div class="drawer-title-row">
-                <h3>Sessions</h3>
-                <div class="drawer-header-actions">
-                    <button class="drawer-new-thread-btn" id="newChatBtn" title="Start a new thread">
-                        <i class="fas fa-plus"></i><span>New Thread</span>
-                    </button>
-                    <button class="drawer-close-btn" id="closeDrawerBtn" title="Close drawer"><i class="fas fa-times"></i></button>
-                </div>
-            </div>
-            <div class="drawer-search-wrap">
-                <i class="fas fa-search search-icon"></i>
-                <input type="text" id="sessionSearchInput" placeholder="Filter conversations..." autocomplete="off">
-                <button id="clearSearchBtn" class="clear-search-btn hidden" title="Clear">
-                    <i class="fas fa-times"></i>
-                </button>
-            </div>
-        </div>
-        <div id="sessionList" class="session-list"></div>
-        <!-- Mobile Drawer Footer (User Info & Logout) -->
-        <div class="drawer-mobile-footer" id="drawerMobileFooter">
-            <div class="drawer-mobile-user">
-                <div class="drawer-user-avatar" id="drawerUserAvatarLetter">U</div>
-                <div class="drawer-user-meta">
-                    <span class="drawer-user-email" id="drawerUserEmail">user@dualmind.ai</span>
-                    <span class="drawer-user-badge"><i class="fas fa-circle"></i> Authenticated</span>
-                </div>
-            </div>
-            <button type="button" class="drawer-logout-btn" id="drawerLogoutBtn" title="Sign Out">
-                <i class="fas fa-sign-out-alt"></i>
-            </button>
-        </div>
+    <!-- LOADING OVERLAY -->
+    <div id="loadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite">
+        <div class="loading-spinner"></div>
+        <p>Connecting to DualMind...</p>
     </div>
-    <!-- Drawer backdrop overlay for mobile -->
-    <div class="drawer-backdrop" id="drawerBackdrop"></div>
 
-    <!-- Main Workspace Container -->
-    <main class="main-workspace" id="mainWorkspace">
-        <!-- Top Navigation Bar -->
-        <!-- Top Navigation Bar -->
-        <header class="top-nav-bar">
-            <div class="nav-left-cluster">
-                <button class="drawer-toggle-btn" id="drawerToggleBtn" type="button" title="Toggle session history" aria-label="Toggle session history" aria-controls="sessionDrawer" aria-expanded="true">
-                    <i class="fas fa-bars"></i>
-                </button>
-                <!-- Enterprise Breadcrumb Navigation -->
-                <div class="nav-breadcrumb-wrap" aria-label="Breadcrumb">
-                    <span class="nav-breadcrumb-root"><i class="fas fa-layer-group"></i> Workspace</span>
-                    <span class="nav-breadcrumb-sep">/</span>
-                    <span id="chatTitle" class="active-thread-title" title="Current conversation">New conversation</span>
-                </div>
-            </div>
-
-            <div class="nav-right-cluster">
-                <button id="incognitoToggleBtn" class="top-tool-pill incognito-toggle-pill" type="button" title="Toggle incognito mode (skips memory & cache persistence)" aria-pressed="false">
-                    <i class="fas fa-user-secret"></i>
-                    <span>Incognito</span>
-                </button>
-                <button id="memoryConsoleBtn" class="top-tool-pill" type="button" title="Memory Diary, SHA-256 Cache & Privacy Console">
-                    <i class="fas fa-microchip"></i>
-                    <span>Memory</span>
-                </button>
-                <div class="topbar-brand" aria-label="DualMind">
-                    <span class="brand-logo-mark"><img src="dualmind_logo.png?v=2.9.0" width="34" height="34" alt=""></span>
-                    <span class="topbar-brand-name">DualMind</span>
-                </div>
-                <div class="topbar-export-wrap">
-                    <button id="exportChatBtn" class="top-tool-pill top-tool-export" title="Export conversation" aria-haspopup="true" aria-expanded="false">
-                        <i class="fas fa-arrow-up-right-from-square"></i>
-                        <span>Export</span>
-                        <i class="fas fa-chevron-down pill-chevron-small"></i>
+    <!-- MAIN CHAT WORKSPACE -->
+    <div id="chatPage" class="page">
+        <div class="chat-layout">
+            <!-- Unified Collapsible Sidebar (260px -> 64px collapsed; drawer on <768px) -->
+            <aside id="sessionDrawer" class="app-sidebar" aria-label="Workspace navigation">
+                <div class="sidebar-brand-row">
+                    <div class="sidebar-brand-lockup">
+                        <div class="dualmind-brand-logo" aria-hidden="true">
+                            <svg class="brand-logo-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M31 15C24.5 15 19.5 19.2 18.8 25.2C15.5 26.6 13.5 30 13.5 34C13.5 38.3 16 42 19.8 43.4C20.6 47.2 23.8 50 27.8 50H31V15Z" stroke="#ff9a3c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M33 15C39.5 15 44.5 19.2 45.2 25.2C48.5 26.6 50.5 30 50.5 34C50.5 38.3 48 42 44.2 43.4C43.4 47.2 40.2 50 36.2 50H33V15Z" stroke="#ffad5e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                                <circle cx="24" cy="27" r="2.2" fill="#ff9a3c"/>
+                                <circle cx="40" cy="27" r="2.2" fill="#ffad5e"/>
+                                <circle cx="25" cy="38" r="2.2" fill="#ffad5e"/>
+                                <circle cx="39" cy="38" r="2.2" fill="#ff9a3c"/>
+                            </svg>
+                        </div>
+                        <span class="sidebar-brand-name">DualMind</span>
+                    </div>
+                    <button type="button" id="sidebarCollapseBtn" class="btn btn-ghost btn-icon-sm desktop-only-btn" aria-label="Collapse sidebar" data-tooltip="Collapse sidebar (Ctrl+B)">
+                        <i class="fas fa-angles-left"></i>
                     </button>
-                    <div class="export-dropdown-menu hidden" id="exportDropdownMenu" role="menu">
-                        <button type="button" class="export-menu-item" id="exportMarkdownOption" role="menuitem">
-                            <i class="fas fa-file-lines"></i>
-                            <span><strong>Markdown (.md)</strong><small>Formatted notes with citations</small></span>
-                        </button>
-                        <button type="button" class="export-menu-item" id="exportCopyOption" role="menuitem">
-                            <i class="fas fa-copy"></i>
-                            <span><strong>Copy Transcript</strong><small>Copy all turns to clipboard</small></span>
-                        </button>
-                        <button type="button" class="export-menu-item" id="exportPrintOption" role="menuitem">
-                            <i class="fas fa-print"></i>
-                            <span><strong>Print / PDF</strong><small>Executive report format</small></span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </header>
-
-        <!-- Messages Stream & Center Stage -->
-        <div id="messagesContainer" class="messages-container">
-            <!-- Welcome Hero State -->
-            <div class="welcome-stage" id="welcomeHero">
-                <div class="orb-visual-wrap">
-                    <div class="dynamic-brain-core">
-                        <div class="brain-backdrop-glow"></div>
-                        <svg class="brain-orbit-svg" viewBox="0 0 200 200" aria-hidden="true">
-                            <circle cx="100" cy="100" r="92" fill="none" stroke="rgba(255, 173, 104, 0.28)" stroke-width="1" class="orbit-ring-outer"/>
-                            <circle cx="100" cy="100" r="85" fill="none" stroke="rgba(255, 255, 255, 0.08)" stroke-width="1" stroke-dasharray="2 12" class="orbit-ring-ticks"/>
-                            <circle cx="100" cy="100" r="76" fill="none" stroke="rgba(180, 154, 255, 0.24)" stroke-width="1" stroke-dasharray="24 16" class="orbit-ring-inner"/>
-                        </svg>
-                        <img class="dynamic-brain-image" src="dualmind_brain_tight.png?v=2.9.0" alt="DualMind Neural Brain Core" width="160" height="165">
-                        <div class="synapse-spark spark-1"></div>
-                        <div class="synapse-spark spark-2"></div>
-                        <div class="synapse-spark spark-3"></div>
-                    </div>
-                </div>
-
-                <!-- Dynamic Greeting & Headline -->
-                <h2 class="welcome-greeting-text" id="welcomeGreeting">Welcome back, Ajayraj</h2>
-                <h1 class="welcome-headline-text">Ready to dig into your next <span class="gradient-orange-text">deep inquiry?</span></h1>
-
-                <!-- Real DualMind Capabilities Starter Cards (Bento Grid) -->
-                <div class="starter-section-wrap">
-                    <div class="starter-section-heading">AGENTIC RETRIEVAL CAPABILITIES</div>
-                    <div class="starter-cards-grid">
-                        <button class="starter-tall-card" data-prompt="Synthesize the core takeaways, methodology, and empirical conclusions from the attached PDF document.">
-                            <div class="card-header-row">
-                                <span class="card-eyebrow"><span class="eyebrow-accent dot-amber"></span>HYBRID RAG</span>
-                                <span class="card-top-icon"><i class="fas fa-file-lines"></i></span>
-                            </div>
-                            <div class="card-body-wrap">
-                                <span class="card-prompt-label">Synthesize document findings & methodology</span>
-                                <span class="card-desc">Multi-vector neural embeddings + BM25 keyword reranking</span>
-                            </div>
-                            <div class="card-action-cue">
-                                <span>Synthesize</span>
-                                <i class="fas fa-arrow-right"></i>
-                            </div>
-                        </button>
-
-                        <button class="starter-tall-card" data-prompt="Cross-examine the claims in my attached document against current public industry consensus found online.">
-                            <div class="card-header-row">
-                                <span class="card-eyebrow"><span class="eyebrow-accent dot-violet"></span>LIVE INTEL</span>
-                                <span class="card-top-icon"><i class="fas fa-globe"></i></span>
-                            </div>
-                            <div class="card-body-wrap">
-                                <span class="card-prompt-label">Cross-examine claims with live web</span>
-                                <span class="card-desc">Real-time public consensus & source verification</span>
-                            </div>
-                            <div class="card-action-cue">
-                                <span>Cross-examine</span>
-                                <i class="fas fa-arrow-right"></i>
-                            </div>
-                        </button>
-
-                        <button class="starter-tall-card" data-prompt="Perform an in-depth ATS resume audit with score breakdown, keyword density, and actionable fixes.">
-                            <div class="card-header-row">
-                                <span class="card-eyebrow"><span class="eyebrow-accent dot-green"></span>ATS AUDIT</span>
-                                <span class="card-top-icon"><i class="fas fa-shield-halved"></i></span>
-                            </div>
-                            <div class="card-body-wrap">
-                                <span class="card-prompt-label">Comprehensive ATS resume audit</span>
-                                <span class="card-desc">Keyword density, section scoring & structural fixes</span>
-                            </div>
-                            <div class="card-action-cue">
-                                <span>Audit</span>
-                                <i class="fas fa-arrow-right"></i>
-                            </div>
-                        </button>
-
-                        <button class="starter-tall-card" data-prompt="Explain the architecture of hybrid reciprocal rank fusion (RRF) and provide a Python implementation.">
-                            <div class="card-header-row">
-                                <span class="card-eyebrow"><span class="eyebrow-accent dot-blue"></span>ARCHITECTURE</span>
-                                <span class="card-top-icon"><i class="fas fa-code"></i></span>
-                            </div>
-                            <div class="card-body-wrap">
-                                <span class="card-prompt-label">Hybrid RRF architecture & code</span>
-                                <span class="card-desc">Reciprocal Rank Fusion formula & runnable Python</span>
-                            </div>
-                            <div class="card-action-cue">
-                                <span>Explain</span>
-                                <i class="fas fa-arrow-right"></i>
-                            </div>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Scroll to Bottom Button -->
-        <button id="scrollBottomBtn" class="scroll-bottom-floating hidden" title="Scroll to bottom">
-            <i class="fas fa-arrow-down"></i>
-        </button>
-
-        <!-- Floating Command Dock (Pinned at bottom of main workspace) -->
-        <div class="bottom-dock-wrapper" id="bottomDockWrapper">
-            <div class="floating-command-dock">
-                <!-- Attached File Badge -->
-                <div id="fileBadge" class="file-attachment-badge hidden">
-                    <div class="badge-content">
-                        <i class="fas fa-file-pdf"></i>
-                        <span id="fileBadgeName">document.pdf</span>
-                    </div>
-                    <button type="button" id="removeFileBtn" class="badge-remove-btn" title="Remove attachment">
+                    <button type="button" id="closeDrawerBtn" class="btn btn-ghost btn-icon-sm mobile-only-btn" aria-label="Close menu">
                         <i class="fas fa-times"></i>
                     </button>
                 </div>
 
-                <!-- Main Input Row -->
-                <div class="dock-input-row">
-                    <textarea id="messageInput" placeholder="Query documents, cross-examine with live web, or attach a PDF..." rows="1"></textarea>
+                <!-- Labeled Navigation List -->
+                <nav class="sidebar-nav-list" aria-label="Primary actions">
+                    <button type="button" class="sidebar-nav-item active" id="railHomeBtn" aria-label="Home" data-tooltip="Home">
+                        <i class="fas fa-house"></i>
+                        <span class="nav-item-label">Home</span>
+                    </button>
+                    <button type="button" class="sidebar-nav-item" id="railNewThreadBtn" aria-label="New chat" data-tooltip="New chat (Ctrl+K)">
+                        <i class="fas fa-plus"></i>
+                        <span class="nav-item-label">New chat</span>
+                    </button>
+                    <button type="button" class="sidebar-nav-item" id="railHistoryBtn" aria-label="History" data-tooltip="History (Ctrl+B)">
+                        <i class="fas fa-clock-rotate-left"></i>
+                        <span class="nav-item-label">History</span>
+                    </button>
+                    <button type="button" class="sidebar-nav-item" id="railDocumentsBtn" aria-label="PDFs" data-tooltip="PDFs">
+                        <i class="fas fa-file-pdf"></i>
+                        <span class="nav-item-label">PDFs</span>
+                    </button>
+                    <button type="button" class="sidebar-nav-item" id="railClearChatBtn" aria-label="Clear" data-tooltip="Clear conversation">
+                        <i class="fas fa-trash-can"></i>
+                        <span class="nav-item-label">Clear</span>
+                    </button>
+                </nav>
+
+                <!-- Primary New Thread CTA + Search + Grouped Session History -->
+                <div class="sidebar-sessions-panel">
+                    <button type="button" id="newChatBtn" class="btn btn-primary btn-md sidebar-new-thread-btn">
+                        <i class="fas fa-plus"></i>
+                        <span>New Thread</span>
+                    </button>
+
+                    <div class="sidebar-search-wrap">
+                        <i class="fas fa-magnifying-glass search-icon" aria-hidden="true"></i>
+                        <input type="text" id="sessionSearchInput" class="sidebar-search-input" placeholder="Search threads..." autocomplete="off" aria-label="Filter conversations">
+                        <button type="button" id="clearSearchBtn" class="clear-search-btn hidden" aria-label="Clear filter">
+                            <i class="fas fa-times"></i>
+                        </button>
+                    </div>
+
+                    <div id="sessionList" class="session-list" role="list" aria-label="Conversation history">
+                        <!-- Dynamically populated with TODAY / YESTERDAY / EARLIER groups or skeletons -->
+                    </div>
                 </div>
 
-                <!-- Dock Controls Bar -->
-                <div class="dock-controls-bar">
-                    <div class="controls-left">
-                        <button type="button" id="attachPdfBtn" class="dock-pill-btn" title="Attach PDF document for semantic analysis">
-                            <i class="fas fa-paperclip"></i>
-                            <span>Attach PDF</span>
+                <!-- Sidebar Footer: Settings + User Avatar Menu -->
+                <div class="sidebar-footer">
+                    <div class="sidebar-footer-row">
+                        <button type="button" id="railSettingsBtn" class="btn btn-ghost btn-icon-md" aria-label="Memory and privacy settings" data-tooltip="Settings &amp; Memory">
+                            <i class="fas fa-gear"></i>
                         </button>
-                        <input type="file" id="pdfFileInput" accept=".pdf" hidden>
+                        <button type="button" id="railUserAvatarBtn" class="sidebar-user-btn" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false" data-tooltip="Account">
+                            <span class="user-avatar-circle" id="userAvatarLetter">U</span>
+                            <span class="sidebar-user-meta">
+                                <span class="sidebar-user-label" id="userDisplayShort">Workspace User</span>
+                            </span>
+                            <i class="fas fa-ellipsis sidebar-user-caret" aria-hidden="true"></i>
+                        </button>
+                    </div>
 
-                        <div class="writing-style-wrap mode-picker-wrap">
-                            <button type="button" class="dock-pill-btn" id="writingStyleBtn" aria-haspopup="true" aria-expanded="false" title="Switch retrieval strategy">
-                                <i class="fas fa-diagram-project"></i><span id="currentWritingStyle">Hybrid search</span><i class="fas fa-chevron-down pill-chevron-small"></i>
-                            </button>
-                            <div class="composer-menu hidden" id="searchModeMenu" role="menu">
-                                <button type="button" class="composer-menu-option selected" data-search-mode="hybrid" role="menuitemradio" aria-checked="true"><span><strong>Hybrid Search</strong><small>Search your PDFs with live web fallback</small></span><i class="fas fa-check"></i></button>
-                                <button type="button" class="composer-menu-option" data-search-mode="closed" role="menuitemradio" aria-checked="false"><span><strong>Documents Only</strong><small>Search strictly inside uploaded PDFs</small></span><i class="fas fa-check"></i></button>
-                                <button type="button" class="composer-menu-option" data-search-mode="open" role="menuitemradio" aria-checked="false"><span><strong>Live Web</strong><small>Search current information on the web</small></span><i class="fas fa-check"></i></button>
-                            </div>
+                    <div id="userPopupMenu" class="user-popup-menu hidden" role="menu">
+                        <div class="popup-user-email" id="userEmailSidebar">user@example.com</div>
+                        <div class="popup-divider"></div>
+                        <button type="button" id="logoutSidebarBtn" class="popup-menu-item danger" role="menuitem">
+                            <i class="fas fa-right-from-bracket"></i> Sign Out
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <div id="drawerBackdrop" class="drawer-backdrop"></div>
+
+            <!-- Main Chat Area -->
+            <main class="main-chat-workspace">
+                <!-- Header (56px, blur, single-line breadcrumb + clear toggles) -->
+                <header class="top-nav-bar">
+                    <div class="topbar-left">
+                        <button type="button" id="drawerToggleBtn" class="btn btn-ghost btn-icon-md" aria-label="Toggle sidebar" data-tooltip="Toggle sidebar (Ctrl+B)">
+                            <i class="fas fa-bars"></i>
+                        </button>
+                        <div class="chat-breadcrumb">
+                            <span class="breadcrumb-root">Workspace</span>
+                            <span class="breadcrumb-sep" aria-hidden="true">/</span>
+                            <span class="chat-title-text" id="chatTitle">New Conversation</span>
                         </div>
-                        <div class="model-picker-wrap composer-model-wrap">
-                            <button type="button" class="dock-pill-btn model-select-btn" id="composerModelBtn" aria-haspopup="true" aria-expanded="false" title="Choose LLM reasoning model">
-                                <i class="fas fa-microchip"></i><span id="selectedModelLabel">Auto</span><i class="fas fa-chevron-down pill-chevron-small"></i>
+                    </div>
+
+                    <div class="topbar-right">
+                        <span id="incognitoActiveChip" class="incognito-status-chip hidden" aria-live="polite">
+                            <span class="chip-dot"></span> Incognito Active
+                        </span>
+
+                        <div class="topbar-desktop-controls">
+                            <button type="button" id="incognitoToggleBtn" class="pill-toggle-btn" aria-pressed="false" data-tooltip="Zero-persistence Incognito mode">
+                                <span class="toggle-status-dot" aria-hidden="true"></span>
+                                <i class="fas fa-user-secret" aria-hidden="true"></i>
+                                <span>Incognito</span>
                             </button>
-                            <div class="composer-menu model-menu hidden" id="composerModelMenu" role="menu">
-                                <div class="composer-menu-heading">Model</div>
-                                <div class="composer-model-list" id="composerModelList">
-                                    <button type="button" class="composer-menu-option selected" data-model="auto" data-name="Auto" role="menuitemradio" aria-checked="true">
-                                        <span><strong>Auto</strong><small>Routes each query to the optimal model</small></span>
-                                        <i class="fas fa-check"></i>
+                            <button type="button" id="memoryConsoleBtn" class="pill-toggle-btn" aria-pressed="false" data-tooltip="Open Memory Diary &amp; Telemetry">
+                                <span class="toggle-status-dot" aria-hidden="true"></span>
+                                <i class="fas fa-microchip" aria-hidden="true"></i>
+                                <span>Memory</span>
+                            </button>
+
+                            <div class="export-dropdown-wrapper">
+                                <button type="button" id="exportChatBtn" class="btn btn-ghost btn-md export-btn" aria-haspopup="menu" aria-expanded="false" data-tooltip="Export conversation">
+                                    <i class="fas fa-arrow-up-from-bracket" aria-hidden="true"></i>
+                                    <span>Export</span>
+                                    <i class="fas fa-chevron-down dropdown-chevron" aria-hidden="true"></i>
+                                </button>
+                                <div id="exportDropdownMenu" class="dropdown-menu-panel export-menu hidden" role="menu">
+                                    <button type="button" id="exportMarkdownOption" class="dropdown-menu-item" role="menuitem">
+                                        <i class="fas fa-file-code"></i> Download Markdown (.md)
                                     </button>
-                                    <button type="button" class="composer-menu-option" data-model="gemini-2.5-flash" data-name="Gemini 2.5 Flash" role="menuitemradio" aria-checked="false">
-                                        <span><strong>Gemini 2.5 Flash</strong><small>Balanced speed & intelligence · 1M context</small></span>
-                                        <i class="fas fa-check"></i>
+                                    <button type="button" id="exportCopyOption" class="dropdown-menu-item" role="menuitem">
+                                        <i class="fas fa-copy"></i> Copy All Text
                                     </button>
-                                    <button type="button" class="composer-menu-option" data-model="gemini-2.5-pro" data-name="Gemini 2.5 Pro" role="menuitemradio" aria-checked="false">
-                                        <span><strong>Gemini 2.5 Pro</strong><small>Deep reasoning for coding, PDFs & analysis</small></span>
-                                        <i class="fas fa-check"></i>
-                                    </button>
-                                    <button type="button" class="composer-menu-option" data-model="gemini-2.5-flash-lite" data-name="Gemini 2.5 Flash-Lite" role="menuitemradio" aria-checked="false">
-                                        <span><strong>Gemini 2.5 Flash-Lite</strong><small>Ultra-fast responses for quick chat & lookups</small></span>
-                                        <i class="fas fa-check"></i>
+                                    <button type="button" id="exportPrintOption" class="dropdown-menu-item" role="menuitem">
+                                        <i class="fas fa-file-pdf"></i> Print / Save as PDF
                                     </button>
                                 </div>
-                                <div class="composer-menu-note" id="composerModelNote">Auto-synced with active API key</div>
+                            </div>
+                        </div>
+
+                        <!-- Mobile Header Overflow (<768px) -->
+                        <div class="mobile-header-overflow">
+                            <button type="button" id="mobileHeaderOverflowBtn" class="btn btn-ghost btn-icon-md" aria-label="Workspace actions" aria-haspopup="menu" aria-expanded="false">
+                                <i class="fas fa-ellipsis-vertical"></i>
+                            </button>
+                            <div id="mobileHeaderOverflowMenu" class="dropdown-menu-panel mobile-overflow-menu hidden" role="menu">
+                                <button type="button" id="mobileIncognitoBtn" class="dropdown-menu-item" role="menuitem">
+                                    <i class="fas fa-user-secret"></i> <span id="mobileIncognitoLabel">Enable Incognito</span>
+                                </button>
+                                <button type="button" id="mobileMemoryBtn" class="dropdown-menu-item" role="menuitem">
+                                    <i class="fas fa-microchip"></i> Memory &amp; Telemetry
+                                </button>
+                                <button type="button" id="mobileExportMdBtn" class="dropdown-menu-item" role="menuitem">
+                                    <i class="fas fa-file-code"></i> Export Markdown
+                                </button>
+                                <button type="button" id="mobileExportCopyBtn" class="dropdown-menu-item" role="menuitem">
+                                    <i class="fas fa-copy"></i> Copy Conversation
+                                </button>
+                                <button type="button" id="mobileExportPrintBtn" class="dropdown-menu-item" role="menuitem">
+                                    <i class="fas fa-file-pdf"></i> Print / PDF
+                                </button>
                             </div>
                         </div>
                     </div>
+                </header>
 
-                    <div class="controls-right">
-                        <span class="dock-kbd-hint" title="Press Enter to send, Shift+Enter for newline">
-                            <span class="kbd-key">↵</span>
-                        </span>
-                        <!-- Precision Send Button -->
-                        <button type="button" id="sendMsgBtn" class="send-action-circle" title="Send message (Enter)" aria-label="Send message">
-                            <i class="fas fa-arrow-up"></i>
-                        </button>
+                <!-- Scrollable Thread Stage -->
+                <div class="chat-stage-scroll" id="chatStageScroll">
+                    <div id="messagesContainer" class="messages-container thread" role="log" aria-live="polite">
+                        <!-- Initial hero / messages populated via script.js -->
+                    </div>
+
+                    <div class="composer-fade" aria-hidden="true"></div>
+
+                    <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn hidden" aria-label="Scroll to bottom" data-tooltip="Scroll to bottom">
+                        <i class="fas fa-arrow-down"></i>
+                    </button>
+
+                    <!-- Floating Bottom Composer -->
+                    <div class="bottom-dock-wrapper" id="bottomDockWrapper">
+                        <div class="composer-shell">
+                            <div id="fileBadge" class="file-badge-chip hidden">
+                                <i class="fas fa-file-pdf"></i>
+                                <span id="fileBadgeName">document.pdf</span>
+                                <button type="button" id="removeFileBtn" class="remove-file-btn" aria-label="Remove attached PDF">&times;</button>
+                            </div>
+
+                            <div class="composer-textarea-wrap">
+                                <textarea id="messageInput" class="composer-textarea" placeholder="Ask across your documents, knowledge graph, or live web..." rows="1" aria-label="Message input"></textarea>
+                            </div>
+
+                            <div class="composer-toolbar">
+                                <div class="composer-chips-left">
+                                    <button type="button" id="attachPdfBtn" class="composer-chip-btn" aria-label="Attach PDF" data-tooltip="Attach a PDF document">
+                                        <i class="fas fa-paperclip" aria-hidden="true"></i>
+                                        <span class="chip-label-text">Attach PDF</span>
+                                    </button>
+                                    <input type="file" id="pdfFileInput" accept=".pdf" class="hidden" aria-hidden="true">
+
+                                    <div class="chip-dropdown-wrapper">
+                                        <button type="button" id="writingStyleBtn" class="composer-chip-btn" aria-haspopup="menu" aria-expanded="false" data-tooltip="Search scope">
+                                            <i class="fas fa-sliders" aria-hidden="true"></i>
+                                            <span class="chip-label-text">
+                                                <span class="chip-prefix">Mode:</span>
+                                                <span class="chip-value" id="currentWritingStyle">Hybrid search</span>
+                                            </span>
+                                            <i class="fas fa-chevron-down chip-chevron" aria-hidden="true"></i>
+                                        </button>
+                                        <div id="searchModeMenu" class="dropdown-menu-panel composer-menu-up hidden" role="menu">
+                                            <button type="button" class="dropdown-menu-item active" data-search-mode="hybrid" role="menuitemradio" aria-checked="true">
+                                                <span class="menu-item-icon"><i class="fas fa-code-branch"></i></span>
+                                                <span class="menu-item-body">
+                                                    <strong>Hybrid search</strong>
+                                                    <small>Auto-routes PDF, GraphRAG &amp; live web</small>
+                                                </span>
+                                                <i class="fas fa-check menu-check" aria-hidden="true"></i>
+                                            </button>
+                                            <button type="button" class="dropdown-menu-item" data-search-mode="closed" role="menuitemradio" aria-checked="false">
+                                                <span class="menu-item-icon"><i class="fas fa-file-pdf"></i></span>
+                                                <span class="menu-item-body">
+                                                    <strong>Documents Only</strong>
+                                                    <small>Strict grounding in uploaded PDFs</small>
+                                                </span>
+                                                <i class="fas fa-check menu-check" aria-hidden="true"></i>
+                                            </button>
+                                            <button type="button" class="dropdown-menu-item" data-search-mode="open" role="menuitemradio" aria-checked="false">
+                                                <span class="menu-item-icon"><i class="fas fa-globe"></i></span>
+                                                <span class="menu-item-body">
+                                                    <strong>Live Web</strong>
+                                                    <small>Real-time Google &amp; DuckDuckGo grounding</small>
+                                                </span>
+                                                <i class="fas fa-check menu-check" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div class="chip-dropdown-wrapper">
+                                        <button type="button" id="composerModelBtn" class="composer-chip-btn" aria-haspopup="menu" aria-expanded="false" data-tooltip="Response mode">
+                                            <i class="fas fa-microchip" aria-hidden="true"></i>
+                                            <span class="chip-label-text">
+                                                <span class="chip-prefix">Model:</span>
+                                                <span class="chip-value" id="selectedModelLabel">Auto</span>
+                                            </span>
+                                            <i class="fas fa-chevron-down chip-chevron" aria-hidden="true"></i>
+                                        </button>
+                                        <div id="composerModelMenu" class="dropdown-menu-panel composer-menu-up model-menu-panel hidden" role="menu">
+                                            <div class="dropdown-section-label">Response Model</div>
+                                            <div id="composerModelList" class="composer-model-list">
+                                                <button type="button" class="dropdown-menu-item active" data-model="auto" role="menuitemradio" aria-checked="true">
+                                                    <span class="menu-item-icon"><i class="fas fa-wand-magic-sparkles"></i></span>
+                                                    <span class="menu-item-body">
+                                                        <strong>Auto (Smart Router)</strong>
+                                                        <small>Balances speed &amp; reasoning per query</small>
+                                                    </span>
+                                                    <i class="fas fa-check menu-check" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
+                                            <div class="dropdown-menu-note" id="composerModelNote"></div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="composer-actions-right">
+                                    <span class="composer-kb-hint" aria-hidden="true">Enter to send · Shift+Enter for new line</span>
+                                    <button type="button" id="sendMsgBtn" class="send-circle-btn" aria-label="Send" disabled>
+                                        <i class="fas fa-arrow-up"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
-            </div>
+            </main>
         </div>
-    </main>
-</div>
+    </div>
 
-<!-- 3D Glowing Orb Engine -->
-<script src="orb.js?v=2.6.0"></script>
-
-<!-- Application Controller -->
-<script src="script.js?v=3.6.0"></script>
+    <script src="orb.js?v=2.1"></script>
+    <script src="script.js?v=4.0.0"></script>
 </body>
 </html>
