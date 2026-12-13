@@ -320,3 +320,63 @@ def test_stream_gemini_api_recovers_from_midstream_recitation(monkeypatch):
     assert "Born on November 5, 1988," in full
     assert "most successful batters" in full
 
+
+def test_stream_gemini_api_self_heals_deprecated_model_and_promotes_replacement(monkeypatch):
+    import json
+    from app.services.model_service import model_service
+
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", [])
+    monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 0.0)
+    monkeypatch.setattr(hybrid, "_REJECTED_GEMINI_MODELS", set())
+    monkeypatch.setattr(model_service, "_unavailable_models", set())
+    monkeypatch.setattr(model_service, "_model_replacements", {})
+    monkeypatch.setattr(model_service, "_cached_models", [])
+
+    called_urls = []
+
+    class FakeStreamResponse:
+        def __init__(self, url):
+            self.url = url
+            self.status_code = 404 if "gemini-2.5-flash-lite" in url else 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aread(self):
+            return json.dumps({
+                "error": {
+                    "message": (
+                        "This model models/gemini-2.5-flash-lite is no longer available to new users. "
+                        "Please update your code to use models/gemini-3.5-flash-lite for the latest features."
+                    )
+                }
+            }).encode("utf-8")
+
+        async def aiter_lines(self):
+            yield 'data: ' + json.dumps({
+                "candidates": [{"content": {"parts": [{"text": "Hello from Gemini 3.5 Flash-Lite!"}]}}]
+            })
+
+    class FakeAsyncClient:
+        def stream(self, method, url, headers=None, json=None):
+            called_urls.append(url)
+            return FakeStreamResponse(url)
+
+    monkeypatch.setattr(hybrid, "_get_async_httpx_client", lambda: FakeAsyncClient())
+    monkeypatch.setattr(hybrid, "_get_dynamic_gemini_models", lambda key, force_refresh=False: ["gemini-3.5-flash-lite", "gemini-2.5-flash"])
+
+    async def collect():
+        chunks = []
+        async for ch in hybrid._stream_gemini_api("gemini-2.5-flash-lite", "sys", "hi", api_key="AIzaFake"):
+            chunks.append(ch)
+        return "".join(chunks)
+
+    out = asyncio.run(collect())
+    assert out == "Hello from Gemini 3.5 Flash-Lite!"
+    assert any("gemini-3.5-flash-lite" in u for u in called_urls)
+    assert "gemini-2.5-flash-lite" in hybrid._REJECTED_GEMINI_MODELS
+    assert model_service.get_tier_mapping()["fast_workhorse"] == "gemini-3.5-flash-lite"
+

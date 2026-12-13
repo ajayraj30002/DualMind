@@ -60,6 +60,14 @@ app.add_middleware(
 # Ensure upload directory exists
 os.makedirs(Config.UPLOAD_DIR, exist_ok=True)
 
+@app.on_event("startup")
+def _warmup_model_catalog():
+    if os.getenv("DISABLE_MODEL_WARMUP", "false").lower() == "true":
+        return
+    if Config.get_gemini_key():
+        threading.Thread(target=lambda: model_service.get_models(force_refresh=True), daemon=True).start()
+
+
 # ========== HEALTH CHECK & METADATA ==========
 @app.get("/")
 def root():
@@ -76,9 +84,9 @@ def health_check():
     }
 
 @app.get("/models")
-def get_available_models():
+def get_available_models(refresh: int = 0):
     """Returns dynamic list of models available with the configured API key."""
-    return model_service.get_models()
+    return model_service.get_models(force_refresh=bool(refresh))
 
 # ========== AUTH ENDPOINTS ==========
 

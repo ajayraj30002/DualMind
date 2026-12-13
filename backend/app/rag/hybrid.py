@@ -1,8 +1,9 @@
 import asyncio
+import hashlib
 import json
 import os
+import re
 import time
-import hashlib
 from typing import Any, Dict, List, Optional, AsyncGenerator
 
 import httpx
@@ -37,16 +38,8 @@ def _normalize_gemini_model(model: Optional[str]) -> str:
     if m.startswith("models/"):
         m = m[len("models/"):]
     low = m.lower()
-    if "2.5-flash-lite" in low:
-        return "gemini-2.5-flash-lite"
-    if "2.5-flash" in low:
-        return "gemini-2.5-flash"
-    if "2.5-pro" in low:
-        return "gemini-2.5-pro"
-    if "2.0-flash-lite" in low:
-        return "gemini-2.0-flash-lite"
-    if "2.0-flash" in low:
-        return "gemini-2.0-flash"
+    if low.startswith("gemini-") and any(v in low for v in ("3.5-", "3-", "2.5-", "2.0-")):
+        return m
     if "1.5-pro" in low or "pro" in low or "reasoning" in low:
         return "gemini-2.5-pro"
     if "lite" in low or "instant" in low:
@@ -61,24 +54,115 @@ def _normalize_gemini_model(model: Optional[str]) -> str:
 _last_llm_error: str = ""
 _cached_gemini_models: List[str] = []
 _cached_gemini_models_time: float = 0.0
+_REJECTED_GEMINI_MODELS: set[str] = set()
 _EXCLUDED_DYNAMIC_PATTERNS = (
     "embedding", "aqa", "imagen", "image", "tts", "audio", "whisper",
     "robotics", "computer-use", "live", "exp", "latest", "gemini-1.",
 )
 _PREFERRED_GEMINI_ORDER = [
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-pro",
+    "gemini-3-flash",
+    "gemini-3-flash-lite",
+    "gemini-3-pro",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-2.5-pro",
     "gemini-2.0-flash",
     "gemini-2.0-flash-lite",
 ]
+_VERSION_SORT_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?", re.IGNORECASE)
+_REPLACEMENT_MODEL_RE = re.compile(
+    r"(?:to\s+use|switch\s+to|try)\s+(?:models/)?(gemini-[a-zA-Z0-9._-]+)",
+    re.IGNORECASE,
+)
 
-def _get_dynamic_gemini_models(api_key: str) -> List[str]:
+
+def _dynamic_model_sort_key(model_id: str) -> tuple:
+    m = _VERSION_SORT_RE.search(model_id or "")
+    maj = int(m.group(1)) if m else 0
+    min_v = int(m.group(2) or 0) if m else 0
+    low = (model_id or "").lower()
+    is_ga = 0 if "preview" in low else 1
+    tier = 3 if ("flash" in low and "lite" not in low) else (2 if "lite" in low else (1 if "pro" in low else 0))
+    return (maj, min_v, is_ga, tier)
+
+
+def _extract_replacement_gemini_model(err_msg: str, failing_model: str) -> Optional[str]:
+    if not err_msg:
+        return None
+    m = _REPLACEMENT_MODEL_RE.search(err_msg)
+    if m:
+        cand = m.group(1).strip().rstrip(".,;)")
+        if cand and cand != failing_model:
+            return cand
+    for cand in re.findall(r"models/(gemini-[a-zA-Z0-9._-]+)", err_msg, re.IGNORECASE):
+        cand_clean = cand.strip().rstrip(".,;)")
+        if cand_clean and cand_clean != failing_model:
+            return cand_clean
+    return None
+
+
+def _is_unavailable_model_error(status_code: int, err_msg: str) -> bool:
+    if status_code == 404:
+        return True
+    low = (err_msg or "").lower()
+    return any(
+        marker in low
+        for marker in (
+            "no longer available",
+            "not found",
+            "not supported",
+            "deprecated",
+            "update your code",
+            "does not exist",
+        )
+    )
+
+
+def _record_rejected_gemini_model(
+    target_model: str,
+    err_msg: str,
+    api_key: str,
+    candidate_models: List[str],
+    insert_pos: int,
+    refreshed_flag: List[bool],
+) -> None:
+    """Blacklist a rejected model, promote Google's suggested replacement, and discover active models."""
+    global _cached_gemini_models
+    _REJECTED_GEMINI_MODELS.add(target_model)
+    _cached_gemini_models = [m for m in _cached_gemini_models if m != target_model]
+
+    repl = _extract_replacement_gemini_model(err_msg, target_model)
+    try:
+        from ..services.model_service import model_service
+        model_service.mark_model_unavailable(target_model, replacement=repl)
+    except Exception:
+        pass
+
+    inserted = 0
+    if repl and repl not in _REJECTED_GEMINI_MODELS and repl not in candidate_models:
+        candidate_models.insert(insert_pos, repl)
+        inserted += 1
+
+    if not refreshed_flag[0]:
+        refreshed_flag[0] = True
+        discovered = _get_dynamic_gemini_models(api_key, force_refresh=True)
+        for d in discovered:
+            if d not in _REJECTED_GEMINI_MODELS and d not in candidate_models:
+                candidate_models.insert(insert_pos + inserted, d)
+                inserted += 1
+                if inserted >= 4:
+                    break
+
+
+def _get_dynamic_gemini_models(api_key: str, force_refresh: bool = False) -> List[str]:
     """Query Google AI Studio to discover which chat models are active and permitted for this API key."""
     global _cached_gemini_models, _cached_gemini_models_time
     now = time.time()
-    if _cached_gemini_models and (now - _cached_gemini_models_time < 300):
-        return _cached_gemini_models
+    if not force_refresh and _cached_gemini_models and (now - _cached_gemini_models_time < 300):
+        return [m for m in _cached_gemini_models if m not in _REJECTED_GEMINI_MODELS]
 
     discovered: List[str] = []
     try:
@@ -93,20 +177,25 @@ def _get_dynamic_gemini_models(api_key: str) -> List[str]:
                     if "generateContent" in methods:
                         m_id = name[len("models/"):] if name.startswith("models/") else name
                         low_id = m_id.lower()
-                        if "gemini" in low_id and not any(x in low_id for x in _EXCLUDED_DYNAMIC_PATTERNS):
+                        if (
+                            "gemini" in low_id
+                            and m_id not in _REJECTED_GEMINI_MODELS
+                            and not any(x in low_id for x in _EXCLUDED_DYNAMIC_PATTERNS)
+                            and not re.search(r"-(\d{3}|\d{2}-\d{2})$", m_id)
+                        ):
                             discovered.append(m_id)
     except Exception as e:
         print(f"Warning: Dynamic Gemini models discovery error: {e}")
 
-    ordered: List[str] = []
+    discovered_sorted = sorted(set(discovered), key=_dynamic_model_sort_key, reverse=True)
+    ordered: List[str] = list(discovered_sorted)
     for p in _PREFERRED_GEMINI_ORDER:
         if p in discovered and p not in ordered:
             ordered.append(p)
-    for d in discovered:
-        if d not in ordered:
-            ordered.append(d)
 
-    fallback = ordered if ordered else ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]
+    fallback = [m for m in ordered if m not in _REJECTED_GEMINI_MODELS]
+    if not fallback:
+        fallback = [m for m in ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"] if m not in _REJECTED_GEMINI_MODELS]
     if ordered:
         _cached_gemini_models = fallback
         _cached_gemini_models_time = now
@@ -114,6 +203,12 @@ def _get_dynamic_gemini_models(api_key: str) -> List[str]:
 
 
 _CANONICAL_GEMINI_GA = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-pro",
+    "gemini-3-flash",
+    "gemini-3-flash-lite",
+    "gemini-3-pro",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-2.5-pro",
@@ -124,11 +219,18 @@ _CANONICAL_GEMINI_GA = (
 def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 4) -> List[str]:
     """Build an ordered list of active Gemini models starting with the requested/routed model."""
     clean_model = _normalize_gemini_model(requested_model)
-    # Fast-path canonical GA models on cold start without blocking on a ListModels HTTP round-trip
-    if not _cached_gemini_models and clean_model in _CANONICAL_GEMINI_GA:
+    try:
+        from ..services.model_service import model_service
+        if clean_model in model_service._model_replacements:
+            clean_model = model_service._model_replacements[clean_model]
+    except Exception:
+        pass
+
+    # Fast-path active canonical GA models on cold start unless already marked rejected
+    if not _cached_gemini_models and clean_model in _CANONICAL_GEMINI_GA and clean_model not in _REJECTED_GEMINI_MODELS:
         candidates = [clean_model]
-        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"):
-            if m not in candidates:
+        for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"):
+            if m not in candidates and m not in _REJECTED_GEMINI_MODELS:
                 candidates.append(m)
             if len(candidates) >= max_candidates:
                 break
@@ -136,15 +238,15 @@ def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_c
 
     active_models = _get_dynamic_gemini_models(api_key)
     candidates: List[str] = []
-    if clean_model in active_models:
+    if clean_model in active_models and clean_model not in _REJECTED_GEMINI_MODELS:
         candidates.append(clean_model)
     for m in active_models:
-        if m not in candidates:
+        if m not in candidates and m not in _REJECTED_GEMINI_MODELS:
             candidates.append(m)
         if len(candidates) >= max_candidates:
             break
     if not candidates:
-        candidates = [clean_model]
+        candidates = [clean_model] if clean_model not in _REJECTED_GEMINI_MODELS else ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
     return candidates
 
 
@@ -196,17 +298,25 @@ def _get_async_httpx_client() -> httpx.AsyncClient:
     return client
 
 
-def _generation_config(target_model: str, temperature: float, max_tokens: int) -> Dict[str, Any]:
+def _generation_config(
+    target_model: str,
+    temperature: float,
+    max_tokens: int,
+    allow_thinking_cfg: bool = True,
+) -> Dict[str, Any]:
     cfg: Dict[str, Any] = {
         "temperature": float(temperature),
         "maxOutputTokens": int(max_tokens),
     }
-    # Minimize/disable hidden thinking tokens across all intents so every response streams fast
+    if not allow_thinking_cfg:
+        return cfg
+    # Minimize/disable hidden thinking tokens across Gemini 2.5+ & 3.x models so every response streams fast
     low_model = (target_model or "").lower()
-    if low_model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
-        cfg["thinkingConfig"] = {"thinkingBudget": 0}
-    elif low_model == "gemini-2.5-pro":
-        cfg["thinkingConfig"] = {"thinkingBudget": 128}
+    if any(v in low_model for v in ("2.5-", "3.", "3-")):
+        if "pro" in low_model:
+            cfg["thinkingConfig"] = {"thinkingBudget": 128}
+        elif "flash" in low_model:
+            cfg["thinkingConfig"] = {"thinkingBudget": 0}
     return cfg
 
 
@@ -258,6 +368,7 @@ def _call_gemini_api(
     client = _get_httpx_client()
     primary_err = ""
     last_err = ""
+    refreshed_dynamic = [False]
 
     def _record_err(target_m: str, msg: str) -> None:
         nonlocal primary_err, last_err
@@ -265,47 +376,69 @@ def _call_gemini_api(
         if not primary_err:
             primary_err = f"[{target_m}] {msg}"
 
-    for target_model in candidate_models:
-        # ── Tier 1: Native Gemini REST endpoint (v1beta generateContent) ──
-        try:
-            url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={key}"
-            headers = {
-                "Content-Type": "application/json",
-                "x-goog-api-key": key,
-            }
-            native_body: Dict[str, Any] = {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": user_prompt}],
-                    }
-                ],
-                "generationConfig": _generation_config(target_model, temperature, max_tokens),
-            }
-            if system_prompt:
-                native_body["system_instruction"] = {
-                    "parts": [{"text": system_prompt}]
-                }
+    idx = 0
+    while idx < len(candidate_models):
+        target_model = candidate_models[idx]
+        idx += 1
+        model_unavailable = False
 
-            resp = client.post(url_native, headers=headers, json=native_body)
-            if resp.status_code == 200:
-                data = resp.json()
-                candidates = data.get("candidates", [])
-                if candidates:
-                    content = candidates[0].get("content", {})
-                    parts = content.get("parts", [])
-                    texts = [p.get("text", "") for p in parts if "text" in p]
-                    if texts:
-                        return "".join(texts).strip()
-            else:
-                err_text = _extract_google_error(resp)
-                _record_err(target_model, err_text)
-                print(f"Gemini native REST ({target_model}) status {resp.status_code}: {err_text}")
-                if resp.status_code in (401, 403):
+        # ── Tier 1: Native Gemini REST endpoint (v1beta generateContent) ──
+        for allow_tc in (True, False):
+            try:
+                url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={key}"
+                headers = {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": key,
+                }
+                native_body: Dict[str, Any] = {
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [{"text": user_prompt}],
+                        }
+                    ],
+                    "generationConfig": _generation_config(
+                        target_model, temperature, max_tokens, allow_thinking_cfg=allow_tc
+                    ),
+                }
+                if system_prompt:
+                    native_body["system_instruction"] = {
+                        "parts": [{"text": system_prompt}]
+                    }
+
+                resp = client.post(url_native, headers=headers, json=native_body)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    candidates = data.get("candidates", [])
+                    if candidates:
+                        content = candidates[0].get("content", {})
+                        parts = content.get("parts", [])
+                        texts = [p.get("text", "") for p in parts if "text" in p]
+                        if texts:
+                            return "".join(texts).strip()
                     break
-        except Exception as err:
-            _record_err(target_model, str(err))
-            print(f"Gemini native REST ({target_model}) error: {err}")
+                else:
+                    err_text = _extract_google_error(resp)
+                    if allow_tc and resp.status_code == 400 and "thinking" in err_text.lower():
+                        continue
+                    _record_err(target_model, err_text)
+                    print(f"Gemini native REST ({target_model}) status {resp.status_code}: {err_text}")
+                    if resp.status_code in (401, 403):
+                        _last_llm_error = f"Google Gemini API error: [{target_model}] {err_text}"
+                        return None
+                    if _is_unavailable_model_error(resp.status_code, err_text):
+                        _record_rejected_gemini_model(
+                            target_model, err_text, key, candidate_models, idx, refreshed_dynamic
+                        )
+                        model_unavailable = True
+                    break
+            except Exception as err:
+                _record_err(target_model, str(err))
+                print(f"Gemini native REST ({target_model}) error: {err}")
+                break
+
+        if model_unavailable:
+            continue
 
         # ── Tier 2: OpenAI-compatible endpoint (/v1beta/openai/chat/completions) ──
         try:
@@ -670,66 +803,84 @@ async def _stream_gemini_api(
         return
 
     candidate_models = _build_gemini_candidates(model, key)
-    clean_model = candidate_models[0]
     async_client = _get_async_httpx_client()
+    refreshed_dynamic = [False]
+    _last_llm_error = ""
 
-    for target_model in candidate_models:
+    idx = 0
+    while idx < len(candidate_models):
+        target_model = candidate_models[idx]
+        idx += 1
         streamed_parts: List[str] = []
         streamed_any = False
         auth_failed = False
+        model_unavailable = False
         finish_reason: Optional[str] = None
         stream_errored = False
 
         # ── Primary: Native Gemini SSE (lowest latency + native thinkingConfig support) ──
-        try:
-            url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse&key={key}"
-            headers = {"Content-Type": "application/json"}
-            native_body: Dict[str, Any] = {
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": _generation_config(target_model, temperature, max_tokens),
-            }
-            if system_prompt:
-                native_body["system_instruction"] = {"parts": [{"text": system_prompt}]}
+        for allow_tc in (True, False):
+            try:
+                url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse&key={key}"
+                headers = {"Content-Type": "application/json"}
+                native_body: Dict[str, Any] = {
+                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                    "generationConfig": _generation_config(
+                        target_model, temperature, max_tokens, allow_thinking_cfg=allow_tc
+                    ),
+                }
+                if system_prompt:
+                    native_body["system_instruction"] = {"parts": [{"text": system_prompt}]}
 
-            async with async_client.stream("POST", url_native, headers=headers, json=native_body) as resp:
-                if resp.status_code == 200:
-                    async for line in resp.aiter_lines():
-                        line = line.strip()
-                        if line.startswith("data:"):
-                            data_str = line[5:].strip()
-                            if not data_str or data_str == "[DONE]":
-                                continue
-                            try:
-                                chunk_obj = json.loads(data_str)
-                                candidates = chunk_obj.get("candidates", [])
-                                if candidates:
-                                    cand = candidates[0]
-                                    if cand.get("finishReason"):
-                                        finish_reason = cand["finishReason"]
-                                    parts = cand.get("content", {}).get("parts", [])
-                                    for p in parts:
-                                        txt = p.get("text", "")
-                                        if txt:
-                                            streamed_any = True
-                                            streamed_parts.append(txt)
-                                            yield txt
-                            except Exception:
-                                pass
-                else:
-                    body_bytes = await resp.aread()
-                    try:
-                        err_json = json.loads(body_bytes.decode("utf-8", errors="ignore"))
-                        err_msg = (err_json.get("error") or {}).get("message") or body_bytes[:200].decode("utf-8", errors="ignore")
-                    except Exception:
-                        err_msg = body_bytes[:200].decode("utf-8", errors="ignore")
-                    if not _last_llm_error:
-                        _last_llm_error = f"Google Gemini API error: [{target_model}] {err_msg}"
-                    print(f"Gemini native stream ({target_model}) status {resp.status_code}: {err_msg}")
-                    if resp.status_code in (401, 403):
-                        auth_failed = True
-        except Exception as err:
-            stream_errored = True
-            print(f"Gemini native stream error ({target_model}): {err}")
+                async with async_client.stream("POST", url_native, headers=headers, json=native_body) as resp:
+                    if resp.status_code == 200:
+                        async for line in resp.aiter_lines():
+                            line = line.strip()
+                            if line.startswith("data:"):
+                                data_str = line[5:].strip()
+                                if not data_str or data_str == "[DONE]":
+                                    continue
+                                try:
+                                    chunk_obj = json.loads(data_str)
+                                    candidates = chunk_obj.get("candidates", [])
+                                    if candidates:
+                                        cand = candidates[0]
+                                        if cand.get("finishReason"):
+                                            finish_reason = cand["finishReason"]
+                                        parts = cand.get("content", {}).get("parts", [])
+                                        for p in parts:
+                                            txt = p.get("text", "")
+                                            if txt:
+                                                streamed_any = True
+                                                streamed_parts.append(txt)
+                                                yield txt
+                                except Exception:
+                                    pass
+                        break
+                    else:
+                        body_bytes = await resp.aread()
+                        try:
+                            err_json = json.loads(body_bytes.decode("utf-8", errors="ignore"))
+                            err_msg = (err_json.get("error") or {}).get("message") or body_bytes[:200].decode("utf-8", errors="ignore")
+                        except Exception:
+                            err_msg = body_bytes[:200].decode("utf-8", errors="ignore")
+                        if allow_tc and resp.status_code == 400 and "thinking" in err_msg.lower():
+                            continue
+                        if not _last_llm_error:
+                            _last_llm_error = f"Google Gemini API error: [{target_model}] {err_msg}"
+                        print(f"Gemini native stream ({target_model}) status {resp.status_code}: {err_msg}")
+                        if resp.status_code in (401, 403):
+                            auth_failed = True
+                        elif _is_unavailable_model_error(resp.status_code, err_msg):
+                            _record_rejected_gemini_model(
+                                target_model, err_msg, key, candidate_models, idx, refreshed_dynamic
+                            )
+                            model_unavailable = True
+                        break
+            except Exception as err:
+                stream_errored = True
+                print(f"Gemini native stream error ({target_model}): {err}")
+                break
 
         # Handle mid-stream recitation/interruption instead of returning half a sentence
         so_far = "".join(streamed_parts)
@@ -757,6 +908,8 @@ async def _stream_gemini_api(
             return
         if auth_failed:
             break
+        if model_unavailable:
+            continue
 
         # ── Secondary: OpenAI-compatible streaming fallback ──
         try:
@@ -805,7 +958,7 @@ async def _stream_gemini_api(
 
     fallback = await asyncio.to_thread(
         _call_gemini_api,
-        clean_model,
+        candidate_models[-1] if candidate_models else model,
         system_prompt,
         user_prompt,
         temperature,
