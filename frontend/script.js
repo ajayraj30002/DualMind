@@ -37,179 +37,57 @@ let promptModal, promptTitle, promptMessage, promptInput, promptSaveBtn, promptC
 let confirmResolveFn = null;
 let promptResolveFn = null;
 
+const UI_ICONS = {
+    'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    'check': '<path d="M20 6 9 17l-5-5"/>',
+    'volume': '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    'thumbs-up': '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+    'thumbs-down': '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
+    'ellipsis': '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+    'pin': '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+    'pencil': '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+    'trash': '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+    'file': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    'globe': '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    'search': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    'alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+    'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    'eye': '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+    'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>'
+};
+
+function uiIcon(name, extraClass = '') {
+    const paths = UI_ICONS[name] || UI_ICONS.info;
+    return `<svg class="ui-icon ${extraClass}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+}
+
+const BRAND_MARK_SVG = `<svg class="brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+    <path d="M12 4.5c-3.3 0-5.8 2.4-6.1 5.6C4.1 10.9 3 12.7 3 14.8c0 2.4 1.5 4.4 3.6 5.1.5 2 2.3 3.6 4.5 3.6H12V4.5Zm2 0v19h.9c2.2 0 4-1.6 4.5-3.6 2.1-.7 3.6-2.7 3.6-5.1 0-2.1-1.1-3.9-2.9-4.7C19.8 6.9 17.3 4.5 14 4.5Z" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8.5 10.5v4.5M17.5 10.5v4.5" stroke="#e8963f" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`;
+
 function getUserDisplayName() {
-    if (!user || !user.email) return 'Analyst';
+    if (!user || !user.email) return '';
     const raw = user.email.split('@')[0].replace(/[0-9_.-]/g, ' ').trim();
-    if (!raw) return 'Analyst';
+    if (!raw) return '';
     const firstWord = raw.split(/\s+/)[0];
     return firstWord.charAt(0).toUpperCase() + firstWord.slice(1).toLowerCase();
 }
 
-function getDynamicCatchUpMessage(userName = 'Analyst') {
+function getTimeGreeting(name = null) {
     const hour = new Date().getHours();
-    let timeGreeting = '';
-    let headlinePre = '';
-    let headlineHighlight = '';
+    const prefix = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 17 ? 'Good afternoon' : 'Good evening';
+    const first = (name !== null ? name : getUserDisplayName()).trim();
+    return first ? `${prefix}, ${first}.` : `${prefix}.`;
+}
 
-    if (hour >= 5 && hour < 12) {
-        // Morning: High energy, fresh start, productive
-        const morningGreetings = [
-            `Good morning, ${userName}`,
-            `Welcome back, ${userName}`,
-            `Bright and early, ${userName}`,
-            `Ready to tackle the day, ${userName}?`
-        ];
-        const morningHeadlines = [
-            { pre: 'Ready to dig into your next ', highlight: 'deep inquiry?' },
-            { pre: 'What would you like to ', highlight: 'synthesize today?' },
-            { pre: 'What intelligence shall we ', highlight: 'uncover this morning?' },
-            { pre: 'Ready to turn complex documents into ', highlight: 'clear answers?' }
-        ];
-        timeGreeting = morningGreetings[Math.floor(Math.random() * morningGreetings.length)];
-        const h = morningHeadlines[Math.floor(Math.random() * morningHeadlines.length)];
-        headlinePre = h.pre;
-        headlineHighlight = h.highlight;
-    } else if (hour >= 12 && hour < 17) {
-        // Afternoon: Flow state, execution, deep dive
-        const afternoonGreetings = [
-            `Good afternoon, ${userName}`,
-            `Welcome back, ${userName}`,
-            `Midday momentum, ${userName}`,
-            `Keeping up the pace, ${userName}`
-        ];
-        const afternoonHeadlines = [
-            { pre: 'Ready to dig into your next ', highlight: 'deep inquiry?' },
-            { pre: 'What would you like to ', highlight: 'synthesize today?' },
-            { pre: 'Where shall we direct your ', highlight: 'focus this afternoon?' },
-            { pre: 'What files or live web data shall we ', highlight: 'cross-examine?' }
-        ];
-        timeGreeting = afternoonGreetings[Math.floor(Math.random() * afternoonGreetings.length)];
-        const h = afternoonHeadlines[Math.floor(Math.random() * afternoonHeadlines.length)];
-        headlinePre = h.pre;
-        headlineHighlight = h.highlight;
-    } else if (hour >= 17 && hour < 21) {
-        // Evening: Winding down, review, synthesis, clarity
-        const eveningGreetings = [
-            `Good evening, ${userName}`,
-            `Welcome back, ${userName}`,
-            `Evening synthesis, ${userName}`,
-            `Wrapping up discoveries, ${userName}`
-        ];
-        const eveningHeadlines = [
-            { pre: 'Ready to dig into your next ', highlight: 'deep inquiry?' },
-            { pre: "Let's review and synthesize your ", highlight: 'findings tonight.' },
-            { pre: 'What final insights would you like to ', highlight: 'uncover today?' },
-            { pre: 'What questions shall we ', highlight: 'clarify this evening?' }
-        ];
-        timeGreeting = eveningGreetings[Math.floor(Math.random() * eveningGreetings.length)];
-        const h = eveningHeadlines[Math.floor(Math.random() * eveningHeadlines.length)];
-        headlinePre = h.pre;
-        headlineHighlight = h.highlight;
-    } else {
-        // Late Night / Midnight (21:00 - 05:00): Quiet, deep work, curiosity
-        const nightGreetings = [
-            `Quiet hours, ${userName}`,
-            `Welcome back, ${userName}`,
-            `Late night deep work, ${userName}`,
-            `Midnight inspiration, ${userName}`
-        ];
-        const nightHeadlines = [
-            { pre: 'Ready to dig into your next ', highlight: 'deep inquiry?' },
-            { pre: 'Deep focus hours. What are we ', highlight: 'investigating tonight?' },
-            { pre: 'Uninterrupted thinking. What shall we ', highlight: 'synthesize tonight?' },
-            { pre: 'Midnight breakthroughs start with the ', highlight: 'right question.' }
-        ];
-        timeGreeting = nightGreetings[Math.floor(Math.random() * nightGreetings.length)];
-        const h = nightHeadlines[Math.floor(Math.random() * nightHeadlines.length)];
-        headlinePre = h.pre;
-        headlineHighlight = h.highlight;
+function syncEmptyState(isEmpty) {
+    const stage = document.getElementById('chatStageScroll');
+    if (stage) stage.classList.toggle('is-empty', Boolean(isEmpty));
+    if (isEmpty) {
+        const greetingEl = document.getElementById('welcomeGreeting');
+        if (greetingEl) greetingEl.textContent = getTimeGreeting();
     }
-
-    return {
-        greeting: timeGreeting,
-        headlineHtml: `${headlinePre}<span class="gradient-orange-text">${headlineHighlight}</span>`
-    };
-}
-
-function getTimeGreeting(name) {
-    return getDynamicCatchUpMessage(name).greeting;
-}
-
-const ASSISTANT_BRAIN_SVG = `<img src="dualmind_logo.png?v=2.9.0" alt="" width="20" height="20">`;
-
-function getDynamicBrainMarkup() {
-    return `
-    <div class="brain-core-stage">
-        <div class="brain-core-glow" aria-hidden="true"></div>
-        <img class="dualmind-hero-brain" src="dualmind_brain_tight.png?v=2.9.0" alt="DualMind Neural Brain Core" width="120" height="120">
-    </div>
-    `;
-}
-
-// DualMind Workspace Welcome State
-function getWelcomeHtml(userName = null) {
-    const displayName = userName || getUserDisplayName();
-    return `
-    <div class="welcome-hero-wrapper" id="welcomeHero">
-        ${getDynamicBrainMarkup()}
-
-        <p class="welcome-greeting-text" id="welcomeGreeting">Welcome back, ${escapeHtml(displayName)}</p>
-        <h1 class="welcome-headline-text">Ready to dig into your <span class="headline-gradient">deep inquiry?</span></h1>
-
-        <div class="capabilities-grid-block">
-            <h2 class="capabilities-section-label">AGENTIC RETRIEVAL CAPABILITIES</h2>
-            <div class="starter-tall-grid">
-                <button type="button" class="starter-tall-card" data-prompt="Synthesize the core takeaways, methodology, and empirical conclusions from the attached PDF document.">
-                    <div class="starter-card-top">
-                        <span class="starter-tag"><span class="starter-dot dot-doc"></span>HYBRID RAG</span>
-                        <span class="starter-corner-icon"><i class="fas fa-file-lines" aria-hidden="true"></i></span>
-                    </div>
-                    <div class="starter-card-body">
-                        <h3 class="starter-title">Synthesize document findings &amp; methodology</h3>
-                        <p class="starter-desc">Multi-vector neural embeddings + BM25 keyword reranking</p>
-                    </div>
-                    <span class="starter-action"><span>Synthesize</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
-                </button>
-
-                <button type="button" class="starter-tall-card" data-prompt="Cross-examine the claims in my attached document against current public industry consensus found online.">
-                    <div class="starter-card-top">
-                        <span class="starter-tag"><span class="starter-dot dot-web"></span>LIVE INTEL</span>
-                        <span class="starter-corner-icon"><i class="fas fa-globe" aria-hidden="true"></i></span>
-                    </div>
-                    <div class="starter-card-body">
-                        <h3 class="starter-title">Cross-examine claims with live web</h3>
-                        <p class="starter-desc">Real-time public consensus &amp; source verification</p>
-                    </div>
-                    <span class="starter-action"><span>Cross-examine</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
-                </button>
-
-                <button type="button" class="starter-tall-card" data-prompt="Perform an in-depth ATS resume audit with score breakdown, keyword density, and actionable fixes.">
-                    <div class="starter-card-top">
-                        <span class="starter-tag"><span class="starter-dot dot-graph"></span>ATS AUDIT</span>
-                        <span class="starter-corner-icon"><i class="fas fa-shield-halved" aria-hidden="true"></i></span>
-                    </div>
-                    <div class="starter-card-body">
-                        <h3 class="starter-title">Comprehensive ATS resume audit</h3>
-                        <p class="starter-desc">Keyword density, section scoring &amp; structural fixes</p>
-                    </div>
-                    <span class="starter-action"><span>Audit</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
-                </button>
-
-                <button type="button" class="starter-tall-card" data-prompt="Explain the architecture of hybrid reciprocal rank fusion (RRF) and provide a Python implementation.">
-                    <div class="starter-card-top">
-                        <span class="starter-tag"><span class="starter-dot dot-reason"></span>ARCHITECTURE</span>
-                        <span class="starter-corner-icon"><i class="fas fa-code" aria-hidden="true"></i></span>
-                    </div>
-                    <div class="starter-card-body">
-                        <h3 class="starter-title">Hybrid RRF architecture &amp; code</h3>
-                        <p class="starter-desc">Reciprocal Rank Fusion formula &amp; runnable Python</p>
-                    </div>
-                    <span class="starter-action"><span>Explain</span> <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
-                </button>
-            </div>
-        </div>
-    </div>
-    `;
 }
 
 // ============================================================================
@@ -267,15 +145,7 @@ function showConfirmDialog(title, message, confirmText = 'Delete', isDanger = tr
         confirmTitle.textContent = title;
         confirmMessage.textContent = message;
         confirmActionBtn.textContent = confirmText;
-        confirmActionBtn.className = isDanger ? 'btn btn-danger btn-md' : 'btn btn-primary btn-md';
-        const confirmIconWrap = document.getElementById('confirmModalIcon');
-        const confirmIcon = confirmIconWrap?.querySelector('i');
-        const action = confirmText.toLowerCase();
-        const icon = action.includes('delete') ? 'fa-trash-can'
-            : action.includes('sign out') ? 'fa-right-from-bracket'
-            : action.includes('clear') ? 'fa-eraser'
-            : 'fa-circle-question';
-        if (confirmIcon) confirmIcon.className = `fas ${icon}`;
+        confirmActionBtn.className = isDanger ? 'btn-danger' : 'btn-primary';
 
         confirmResolveFn = resolve;
         confirmModal.classList.remove('hidden');
@@ -383,11 +253,8 @@ function showToast(message, type = 'info', duration = 4000) {
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
 
-    let iconClass = 'fa-circle-info';
-    if (type === 'success') iconClass = 'fa-circle-check';
-    if (type === 'error') iconClass = 'fa-circle-exclamation';
-
-    toast.innerHTML = `<i class="fas ${iconClass}" aria-hidden="true"></i><span>${escapeHtml(message)}</span>`;
+    const iconName = type === 'success' ? 'check' : type === 'error' ? 'alert' : 'info';
+    toast.innerHTML = `${uiIcon(iconName, 'ui-icon-sm')}<span>${escapeHtml(message)}</span>`;
     container.appendChild(toast);
 
     setTimeout(() => {
@@ -442,7 +309,7 @@ function addCopyButtonsToCodeBlocks() {
         header.innerHTML = `
             <span>${escapeHtml(lang)}</span>
             <button type="button" class="copy-btn" aria-label="Copy code">
-                <i class="fas fa-copy" aria-hidden="true"></i> Copy
+                ${uiIcon('copy', 'ui-icon-sm')} Copy
             </button>
         `;
 
@@ -454,11 +321,11 @@ function addCopyButtonsToCodeBlocks() {
         copyBtn.onclick = async () => {
             try {
                 await navigator.clipboard.writeText(code.textContent || '');
-                copyBtn.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Copied';
+                copyBtn.innerHTML = `${uiIcon('check', 'ui-icon-sm')} Copied`;
                 copyBtn.classList.add('copied');
-                showToast('Code copied to clipboard', 'success', 2500);
+                showToast('Code copied', 'success', 2500);
                 setTimeout(() => {
-                    copyBtn.innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i> Copy';
+                    copyBtn.innerHTML = `${uiIcon('copy', 'ui-icon-sm')} Copy`;
                     copyBtn.classList.remove('copied');
                 }, 2000);
             } catch (err) {
@@ -553,15 +420,10 @@ function buildTelemetryChips(routingMeta) {
     if (!routingMeta || typeof routingMeta !== 'object') return '';
     const chips = [];
     if (routingMeta.incognito) {
-        chips.push('<span class="source-badge-chip" title="No memory or cache persisted"><i class="fas fa-user-secret" aria-hidden="true"></i> Incognito</span>');
+        chips.push('<span class="source-badge-chip">Incognito</span>');
     }
-    if (routingMeta.cache_hit === 'direct') {
-        chips.push('<span class="source-badge-chip" title="Exact SHA-256 Direct Cache hit"><i class="fas fa-bolt" aria-hidden="true"></i> Direct Cache</span>');
-    } else if (routingMeta.cache_hit === 'semantic') {
-        const sim = routingMeta.semantic_cache_similarity ? ` (${Math.round(routingMeta.semantic_cache_similarity * 100)}%)` : '';
-        chips.push(`<span class="source-badge-chip" title="SHA-256 Semantic Cache hit"><i class="fas fa-sparkles" aria-hidden="true"></i> Semantic Cache${sim}</span>`);
-    } else if (Array.isArray(routingMeta.retrieval_cache_hits) && routingMeta.retrieval_cache_hits.length > 0) {
-        chips.push('<span class="source-badge-chip" title="SHA-256 Retrieval Cache hit"><i class="fas fa-database" aria-hidden="true"></i> Retrieval Cache</span>');
+    if (routingMeta.cache_hit === 'direct' || routingMeta.cache_hit === 'semantic') {
+        chips.push('<span class="source-badge-chip">Cached</span>');
     }
     return chips.join('');
 }
@@ -569,19 +431,19 @@ function buildTelemetryChips(routingMeta) {
 function buildSourceBadge(searchTypeUsed, routingMeta = null) {
     let baseBadge = '';
     if (searchTypeUsed && searchTypeUsed !== 'Conversation') {
-        let icon, label;
+        let iconName, label;
         const type = String(searchTypeUsed).toLowerCase();
         if (type.includes('pdf') || type.includes('document') || type.includes('closed')) {
-            icon = 'fa-file-pdf';
-            label = 'PDF Document';
+            iconName = 'file';
+            label = 'Documents';
         } else if (type.includes('web') || type.includes('open')) {
-            icon = 'fa-globe';
-            label = 'Web Search';
+            iconName = 'globe';
+            label = 'Live web';
         } else {
-            icon = 'fa-code-branch';
-            label = 'Hybrid Search';
+            iconName = 'search';
+            label = 'All sources';
         }
-        baseBadge = `<span class="source-badge-chip"><i class="fas ${icon}" aria-hidden="true"></i><span>${label}</span></span>`;
+        baseBadge = `<span class="source-badge-chip">${uiIcon(iconName, 'ui-icon-sm')}<span>${label}</span></span>`;
     }
     return `${baseBadge}${buildTelemetryChips(routingMeta)}`;
 }
@@ -589,27 +451,17 @@ function buildSourceBadge(searchTypeUsed, routingMeta = null) {
 function buildAssistantActionBar() {
     return `
         <div class="msg-actions-group">
-            <button type="button" class="msg-action-icon-btn copy-msg-btn" aria-label="Copy response" data-tooltip="Copy">
-                <i class="fas fa-copy" aria-hidden="true"></i>
-            </button>
-            <button type="button" class="msg-action-icon-btn tts-msg-btn" aria-label="Read aloud" data-tooltip="Read aloud">
-                <i class="fas fa-volume-high" aria-hidden="true"></i>
-            </button>
-            <button type="button" class="msg-action-icon-btn thumbs-up-btn" aria-label="Helpful" aria-pressed="false" data-tooltip="Helpful">
-                <i class="fas fa-thumbs-up" aria-hidden="true"></i>
-            </button>
-            <button type="button" class="msg-action-icon-btn thumbs-down-btn" aria-label="Not helpful" aria-pressed="false" data-tooltip="Not helpful">
-                <i class="fas fa-thumbs-down" aria-hidden="true"></i>
-            </button>
+            <button type="button" class="msg-action-icon-btn copy-msg-btn" aria-label="Copy response">${uiIcon('copy')}</button>
+            <button type="button" class="msg-action-icon-btn tts-msg-btn" aria-label="Read aloud">${uiIcon('volume')}</button>
+            <button type="button" class="msg-action-icon-btn thumbs-up-btn" aria-label="Helpful" aria-pressed="false">${uiIcon('thumbs-up')}</button>
+            <button type="button" class="msg-action-icon-btn thumbs-down-btn" aria-label="Not helpful" aria-pressed="false">${uiIcon('thumbs-down')}</button>
         </div>
     `;
 }
 
 async function addMessageToChat(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null) {
     if (!messagesDiv) return;
-    const welcome = document.getElementById('welcomeHero');
-    if (welcome && role === 'user') welcome.remove();
-    messagesDiv.classList.remove('is-empty');
+    syncEmptyState(false);
 
     const messageDiv = document.createElement('div');
     let finalContent = content;
@@ -618,7 +470,7 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
 
     let attachmentHTML = '';
     if (filename) {
-        attachmentHTML = `<div class="user-attachment-tag"><i class="fas fa-file-pdf" aria-hidden="true"></i> ${escapeHtml(filename)}</div>`;
+        attachmentHTML = `<div class="user-attachment-tag">${uiIcon('file', 'ui-icon-sm')} <span>${escapeHtml(filename)}</span></div>`;
     }
 
     if (role === 'user') {
@@ -633,13 +485,13 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
         if (atsData && atsData.overall_score) {
             const scoreCardHtml = renderResumeScoreCard(atsData);
             messageDiv.innerHTML = `
-                <div class="assistant-avatar" aria-hidden="true">${ASSISTANT_BRAIN_SVG}</div>
+                <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
                 <div class="message-content assistant-content-col">
                     ${scoreCardHtml}
                     <div class="assistant-footer-row">
                         ${buildAssistantActionBar()}
                         <div class="source-badge-container">
-                            <span class="source-badge-chip"><i class="fas fa-file-contract" aria-hidden="true"></i><span>ATS Analysis</span></span>
+                            <span class="source-badge-chip">${uiIcon('file', 'ui-icon-sm')}<span>Résumé review</span></span>
                         </div>
                     </div>
                 </div>
@@ -661,7 +513,7 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
             const actionBar = buildAssistantActionBar();
 
             messageDiv.innerHTML = `
-                <div class="assistant-avatar" aria-hidden="true">${ASSISTANT_BRAIN_SVG}</div>
+                <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
                 <div class="message-content assistant-content-col">
                     ${renderedContent}
                     <div class="assistant-footer-row">
@@ -687,11 +539,11 @@ function bindAssistantActions(messageEl, rawText) {
         copyBtn.onclick = async () => {
             try {
                 await navigator.clipboard.writeText(rawText);
-                copyBtn.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i>';
+                copyBtn.innerHTML = uiIcon('check');
                 copyBtn.classList.add('active');
-                showToast('Response copied to clipboard', 'success', 2000);
+                showToast('Response copied', 'success', 2000);
                 setTimeout(() => {
-                    copyBtn.innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i>';
+                    copyBtn.innerHTML = uiIcon('copy');
                     copyBtn.classList.remove('active');
                 }, 2000);
             } catch (err) {
@@ -751,7 +603,7 @@ function bindAssistantActions(messageEl, rawText) {
 // ============================================================================
 function createStreamingAssistantMessage(initialMode = null) {
     if (!messagesDiv) return null;
-    messagesDiv.classList.remove('is-empty');
+    syncEmptyState(false);
 
     const messageDiv = document.createElement('div');
     messageDiv.className = 'message message-row assistant';
@@ -759,7 +611,7 @@ function createStreamingAssistantMessage(initialMode = null) {
     const avatarDiv = document.createElement('div');
     avatarDiv.className = 'assistant-avatar';
     avatarDiv.setAttribute('aria-hidden', 'true');
-    avatarDiv.innerHTML = ASSISTANT_BRAIN_SVG;
+    avatarDiv.innerHTML = BRAND_MARK_SVG;
 
     const contentDiv = document.createElement('div');
     contentDiv.className = 'message-content assistant-content-col';
@@ -819,7 +671,7 @@ function createStreamingAssistantMessage(initialMode = null) {
             renderedAts = true;
             if (cursorSpan.parentNode) cursorSpan.remove();
             bodyDiv.innerHTML = renderResumeScoreCard(atsData);
-            badgeContainer.innerHTML = '<span class="source-badge-chip"><i class="fas fa-file-contract" aria-hidden="true"></i><span>ATS Analysis</span></span>';
+            badgeContainer.innerHTML = `<span class="source-badge-chip">${uiIcon('file', 'ui-icon-sm')}<span>Résumé review</span></span>`;
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         },
@@ -830,12 +682,12 @@ function createStreamingAssistantMessage(initialMode = null) {
 
             if (atsData && atsData.overall_score) {
                 bodyDiv.innerHTML = renderResumeScoreCard(atsData);
-                badgeContainer.innerHTML = '<span class="source-badge-chip"><i class="fas fa-file-contract" aria-hidden="true"></i><span>ATS Analysis</span></span>';
+                badgeContainer.innerHTML = `<span class="source-badge-chip">${uiIcon('file', 'ui-icon-sm')}<span>Résumé review</span></span>`;
             } else {
                 const clean = cleanDualMindResponse(textToUse);
                 const displayClean = (clean && clean.trim())
                     ? clean
-                    : '\u26a0\ufe0f No response was generated. Please verify your API key / model configuration and try again.';
+                    : 'No response was generated. Please check your model settings and try again.';
                 const effectiveText = (textToUse && textToUse.trim()) ? textToUse : displayClean;
                 const isCasual = isCasualConversation(displayClean);
                 if (isCasual) {
@@ -1126,11 +978,10 @@ async function loadSession(sessionId) {
 
         if (messagesDiv) {
             if (!data.messages || data.messages.length === 0) {
-                messagesDiv.classList.add('is-empty');
-                messagesDiv.innerHTML = getWelcomeHtml(getUserDisplayName());
-                bindStarterChips();
+                messagesDiv.innerHTML = '';
+                syncEmptyState(true);
             } else {
-                messagesDiv.classList.remove('is-empty');
+                syncEmptyState(false);
                 messagesDiv.innerHTML = '';
                 for (const msg of data.messages) {
                     const searchType = msg.metadata?.search_type_used || null;
@@ -1185,38 +1036,37 @@ function savePinnedSessionIds(pinned) {
 }
 
 function formatRelativeTime(dateInput) {
-    if (!dateInput) return 'Earlier';
+    if (!dateInput) return '';
     const d = new Date(dateInput);
-    if (Number.isNaN(d.getTime())) return 'Earlier';
+    if (Number.isNaN(d.getTime())) return '';
     const diffMs = Date.now() - d.getTime();
     const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 1) return 'Just now';
-    if (diffMin < 60) return `${diffMin}m ago`;
+    if (diffMin < 1) return 'now';
+    if (diffMin < 60) return `${diffMin}m`;
     const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ago`;
+    if (diffHr < 24) return `${diffHr}h`;
     const diffDay = Math.floor(diffHr / 24);
-    if (diffDay === 1) return 'Yesterday';
-    if (diffDay < 7) return `${diffDay}d ago`;
+    if (diffDay < 7) return `${diffDay}d`;
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function getSessionDateGroup(dateInput) {
-    if (!dateInput) return 'EARLIER';
+    if (!dateInput) return 'Earlier';
     const d = new Date(dateInput);
-    if (Number.isNaN(d.getTime())) return 'EARLIER';
+    if (Number.isNaN(d.getTime())) return 'Earlier';
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const startOfYesterday = startOfToday - 86400000;
     const t = d.getTime();
-    if (t >= startOfToday) return 'TODAY';
-    if (t >= startOfYesterday) return 'YESTERDAY';
-    return 'EARLIER';
+    if (t >= startOfToday) return 'Today';
+    if (t >= startOfYesterday) return 'Yesterday';
+    return 'Earlier';
 }
 
 function renderSessionSkeletons(count = 6) {
     let html = '';
     for (let i = 0; i < count; i++) {
-        html += `<div class="skeleton-row" aria-hidden="true"><div class="skeleton-line title"></div><div class="skeleton-line meta"></div></div>`;
+        html += '<div class="skeleton-row" aria-hidden="true"><div class="skeleton-line title"></div><div class="skeleton-line meta"></div></div>';
     }
     return html;
 }
@@ -1238,11 +1088,11 @@ async function loadSessions(shouldSelectFirst = false) {
             }
         } else {
             allSessions = [];
-            sessionListDiv.innerHTML = '<div class="session-empty-state">No conversations yet</div>';
+            sessionListDiv.innerHTML = '<div class="session-empty-state">No chats yet</div>';
         }
     } catch (err) {
         if (!allSessions || allSessions.length === 0) {
-            sessionListDiv.innerHTML = '<div class="session-empty-state" style="color: var(--danger);">Failed to load conversations</div>';
+            sessionListDiv.innerHTML = '<div class="session-empty-state">Unable to load chats</div>';
         }
     }
 }
@@ -1256,7 +1106,7 @@ function renderSessionList(sessions) {
     const sanitized = (sessions || []).filter(s => {
         if (!s) return false;
         const title = (s.title || '').trim();
-        if (title === 'New Chat' || title === 'New conversation' || title === 'Untitled' || title === '') {
+        if (title === 'New Chat' || title === 'New chat' || title === 'New conversation' || title === 'Untitled' || title === '') {
             return s.id === currentSessionId;
         }
         return true;
@@ -1277,17 +1127,17 @@ function renderSessionList(sessions) {
     sessionListDiv.innerHTML = '';
 
     if (filtered.length === 0) {
-        sessionListDiv.innerHTML = '<div class="session-empty-state">No matching conversations</div>';
+        sessionListDiv.innerHTML = '<div class="session-empty-state">No matching chats</div>';
         return;
     }
 
-    const groups = { TODAY: [], YESTERDAY: [], EARLIER: [] };
+    const groups = { Today: [], Yesterday: [], Earlier: [] };
     filtered.forEach(s => {
         const groupKey = getSessionDateGroup(s.updated_at || s.created_at);
         groups[groupKey].push(s);
     });
 
-    ['TODAY', 'YESTERDAY', 'EARLIER'].forEach(groupLabel => {
+    ['Today', 'Yesterday', 'Earlier'].forEach(groupLabel => {
         const items = groups[groupLabel];
         if (!items || items.length === 0) return;
 
@@ -1305,21 +1155,21 @@ function renderSessionList(sessions) {
             div.dataset.id = s.id;
             div.setAttribute('role', 'listitem');
             div.innerHTML = `
-                <div class="session-item-text">
-                    <div class="session-title-row">
-                        ${isPinned ? '<i class="fas fa-thumbtack session-pin-icon" title="Pinned" aria-hidden="true"></i>' : ''}
-                        <span class="session-title-label">${escapeHtml(s.title || 'Untitled')}</span>
-                    </div>
-                    <span class="session-time-label">${escapeHtml(relTime)}</span>
+                <div class="session-title-row">
+                    ${isPinned ? uiIcon('pin', 'ui-icon-sm session-pin-icon') : ''}
+                    <span class="session-title-label">${escapeHtml(s.title || 'Untitled')}</span>
                 </div>
-                <div class="session-actions">
-                    <button class="session-menu-btn" type="button" aria-label="Conversation options" aria-haspopup="menu" aria-expanded="false">
-                        <i class="fas fa-ellipsis" aria-hidden="true"></i>
-                    </button>
-                    <div class="session-options-menu hidden" role="menu">
-                        <button type="button" class="session-option-item" data-action="pin" role="menuitem"><i class="fas fa-thumbtack" aria-hidden="true"></i><span>${isPinned ? 'Unpin' : 'Pin'}</span></button>
-                        <button type="button" class="session-option-item" data-action="rename" role="menuitem"><i class="fas fa-pen" aria-hidden="true"></i><span>Rename</span></button>
-                        <button type="button" class="session-option-item danger" data-action="delete" role="menuitem"><i class="fas fa-trash-can" aria-hidden="true"></i><span>Delete</span></button>
+                <div class="session-right-slot">
+                    <span class="session-time-label">${escapeHtml(relTime)}</span>
+                    <div class="session-actions">
+                        <button class="session-menu-btn" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false">
+                            ${uiIcon('ellipsis')}
+                        </button>
+                        <div class="session-options-menu hidden" role="menu">
+                            <button type="button" class="session-option-item" data-action="pin" role="menuitem">${uiIcon('pin', 'ui-icon-sm')}<span>${isPinned ? 'Unpin' : 'Pin'}</span></button>
+                            <button type="button" class="session-option-item" data-action="rename" role="menuitem">${uiIcon('pencil', 'ui-icon-sm')}<span>Rename</span></button>
+                            <button type="button" class="session-option-item danger" data-action="delete" role="menuitem">${uiIcon('trash', 'ui-icon-sm')}<span>Delete</span></button>
+                        </div>
                     </div>
                 </div>
             `;
@@ -1338,8 +1188,8 @@ function renderSessionList(sessions) {
                 document.querySelectorAll('.session-menu-btn').forEach(trigger => trigger.setAttribute('aria-expanded', 'false'));
                 if (willOpen) {
                     const rect = menuTrigger.getBoundingClientRect();
-                    contextMenu.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 130)}px`;
-                    contextMenu.style.left = `${Math.min(rect.right - 168, window.innerWidth - 180)}px`;
+                    contextMenu.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 120)}px`;
+                    contextMenu.style.left = `${Math.min(rect.right - 156, window.innerWidth - 170)}px`;
                     contextMenu.classList.remove('hidden');
                     menuTrigger.setAttribute('aria-expanded', 'true');
                     contextMenu.querySelector('.session-option-item')?.focus();
@@ -1358,9 +1208,9 @@ function renderSessionList(sessions) {
                     else updatedPins.add(String(s.id));
                     savePinnedSessionIds(updatedPins);
                     renderSessionList(allSessions);
-                    showToast(updatedPins.has(String(s.id)) ? 'Thread pinned on this device' : 'Thread unpinned', 'info', 2000);
+                    showToast(updatedPins.has(String(s.id)) ? 'Chat pinned' : 'Chat unpinned', 'info', 2000);
                 } else if (option.dataset.action === 'rename') {
-                    await renameSessionFromSidebar(s.id, s.title || 'Conversation');
+                    await renameSessionFromSidebar(s.id, s.title || 'Chat');
                 } else if (option.dataset.action === 'delete') {
                     await deleteSessionFromSidebar(s.id);
                 }
@@ -1373,7 +1223,7 @@ function renderSessionList(sessions) {
 
 // IN-APP RENAME POPUP
 async function renameSessionFromSidebar(sessionId, currentTitle) {
-    const newName = await showPromptDialog('Rename conversation', 'Enter a new title for this conversation:', currentTitle);
+    const newName = await showPromptDialog('Rename chat', 'Enter a new title for this chat.', currentTitle);
     if (!newName || newName === currentTitle) return;
 
     try {
@@ -1383,7 +1233,7 @@ async function renameSessionFromSidebar(sessionId, currentTitle) {
         if (currentSessionId === sessionId && chatTitleSpan) {
             chatTitleSpan.innerText = newName;
         }
-        showToast('Conversation renamed', 'success');
+        showToast('Chat renamed', 'success');
         await loadSessions();
     } catch (err) {
         showToast('Failed to rename', 'error');
@@ -1394,8 +1244,8 @@ async function renameSessionFromSidebar(sessionId, currentTitle) {
 // IN-APP DELETE CONFIRMATION POPUP
 async function deleteSessionFromSidebar(sessionId) {
     const confirmed = await showConfirmDialog(
-        'Delete conversation?',
-        'This will permanently delete this conversation and its history. This action cannot be undone.',
+        'Delete chat?',
+        'This permanently deletes this chat and its messages.',
         'Delete'
     );
     if (!confirmed) return;
@@ -1407,7 +1257,7 @@ async function deleteSessionFromSidebar(sessionId) {
         const pinned = getPinnedSessionIds();
         pinned.delete(String(sessionId));
         savePinnedSessionIds(pinned);
-        showToast('Conversation deleted', 'info');
+        showToast('Chat deleted', 'info');
         if (currentSessionId === sessionId) {
             startNewChat();
         }
@@ -1420,14 +1270,13 @@ async function deleteSessionFromSidebar(sessionId) {
 function startNewChat() {
     currentSessionId = null;
     currentSessionDocuments = [];
-    if (chatTitleSpan) chatTitleSpan.innerText = 'New conversation';
+    if (chatTitleSpan) chatTitleSpan.innerText = 'New chat';
     if (fileBadge) fileBadge.classList.add('hidden');
     if (fileInput) fileInput.value = '';
     pendingFile = null;
     clearMessages();
     renderSessionList(allSessions);
     closeMobileSidebar();
-    showToast('New thread started', 'info', 1400);
 }
 
 async function createNewSession() {
@@ -1450,22 +1299,20 @@ async function loadSessionDocuments(sessionId) {
 
 function clearMessages() {
     if (!messagesDiv) return;
-    const displayName = getUserDisplayName();
-    messagesDiv.classList.add('is-empty');
-    messagesDiv.innerHTML = getWelcomeHtml(displayName);
-    bindStarterChips();
+    messagesDiv.innerHTML = '';
+    syncEmptyState(true);
     updateScrollBottomBtn();
 }
 
 function showTyping() {
     if (!messagesDiv) return;
     hideTyping();
-    messagesDiv.classList.remove('is-empty');
+    syncEmptyState(false);
     const typing = document.createElement('div');
     typing.className = 'message message-row assistant';
     typing.id = 'typingIndicator';
     typing.innerHTML = `
-        <div class="assistant-avatar" aria-hidden="true">${ASSISTANT_BRAIN_SVG}</div>
+        <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
         <div class="message-content assistant-content-col">
             <div class="typing-indicator" aria-label="DualMind is thinking">
                 <span class="typing-dot"></span>
@@ -1568,7 +1415,7 @@ async function autoTitle(sessionId, firstMsg) {
 
 async function renameSession() {
     const current = chatTitleSpan?.innerText || 'Conversation';
-    const newName = await showPromptDialog('Rename conversation', 'Enter a new title for this conversation:', current);
+    const newName = await showPromptDialog('Rename chat', 'Enter a new title for this chat.', current);
     if (!newName || newName === current || !currentSessionId) return;
 
     try {
@@ -1576,7 +1423,7 @@ async function renameSession() {
             method: 'PUT', headers: { 'Authorization': `Bearer ${token}` }
         });
         if (chatTitleSpan) chatTitleSpan.innerText = newName;
-        showToast('Conversation renamed', 'success');
+        showToast('Chat renamed', 'success');
         await loadSessions();
     } catch (err) {
         showToast('Failed to rename', 'error');
@@ -1636,7 +1483,7 @@ function getScoreLabel(score) {
 
 function renderResumeScoreCard(data) {
     if (!data || data.error) {
-        return `<div class="ats-error"><i class="fas fa-exclamation-triangle"></i> Unable to analyze resume. Please try again.</div>`;
+        return `<div class="ats-error">Unable to analyze resume. Please try again.</div>`;
     }
 
     const overall = data.overall_score || 0;
@@ -1647,22 +1494,13 @@ function renderResumeScoreCard(data) {
 
     let sectionsHtml = '';
     if (data.sections && data.sections.length > 0) {
-        const sectionIcons = {
-            'Contact Information': 'fa-address-card',
-            'Professional Summary': 'fa-file-lines',
-            'Work Experience': 'fa-briefcase',
-            'Skills & Keywords': 'fa-tags',
-            'Education': 'fa-graduation-cap',
-            'Formatting & ATS Compatibility': 'fa-align-left',
-        };
         for (const section of data.sections) {
             const sColor = getScoreColor(section.score);
             const barWidth = (section.score / 10) * 100;
-            const icon = sectionIcons[section.name] || 'fa-check-circle';
             sectionsHtml += `
                 <div class="ats-section-card">
                     <div class="ats-section-header">
-                        <div class="ats-section-title"><i class="fas ${icon}"></i><span>${escapeHtml(section.name)}</span></div>
+                        <div class="ats-section-title"><span>${escapeHtml(section.name)}</span></div>
                         <div class="ats-section-score" style="color: ${sColor}">${section.score}/10</div>
                     </div>
                     <div class="ats-bar-track"><div class="ats-bar-fill" style="width: ${barWidth}%; background: ${sColor}"></div></div>
@@ -1673,7 +1511,7 @@ function renderResumeScoreCard(data) {
 
     let strengthsHtml = '';
     if (data.top_strengths && data.top_strengths.length > 0) {
-        strengthsHtml = `<div class="ats-pills-section"><h4><i class="fas fa-star"></i> Top Strengths</h4><div class="ats-pills">`;
+        strengthsHtml = `<div class="ats-pills-section"><h4>Top Strengths</h4><div class="ats-pills">`;
         for (const s of data.top_strengths) {
             strengthsHtml += `<span class="ats-pill strength">${escapeHtml(s)}</span>`;
         }
@@ -1682,7 +1520,7 @@ function renderResumeScoreCard(data) {
 
     let fixesHtml = '';
     if (data.critical_fixes && data.critical_fixes.length > 0) {
-        fixesHtml = `<div class="ats-pills-section"><h4><i class="fas fa-tools"></i> Critical Improvements</h4><div class="ats-pills">`;
+        fixesHtml = `<div class="ats-pills-section"><h4>Critical Improvements</h4><div class="ats-pills">`;
         for (const f of data.critical_fixes) {
             fixesHtml += `<span class="ats-pill fix">${escapeHtml(f)}</span>`;
         }
@@ -1692,7 +1530,7 @@ function renderResumeScoreCard(data) {
     return `
     <div class="ats-score-card">
         <div class="ats-header">
-            <div class="ats-badge"><i class="fas fa-file-contract"></i> ATS Resume Analysis</div>
+            <div class="ats-badge">ATS Resume Analysis</div>
         </div>
 
         <div class="ats-overall">
@@ -1714,7 +1552,7 @@ function renderResumeScoreCard(data) {
         </div>
 
         <div class="ats-sections">
-            <h4><i class="fas fa-chart-bar"></i> Section Breakdown</h4>
+            <h4>Section Breakdown</h4>
             ${sectionsHtml}
         </div>
 
@@ -1767,7 +1605,7 @@ function setAuthAlert(el, msg) {
         el.classList.remove('shake');
         return;
     }
-    el.innerHTML = `<i class="fas fa-circle-exclamation" aria-hidden="true"></i><span>${escapeHtml(msg)}</span>`;
+    el.innerHTML = `${uiIcon('alert', 'ui-icon-sm')}<span>${escapeHtml(msg)}</span>`;
     el.classList.remove('hidden');
     el.classList.remove('shake');
     void el.offsetWidth;
@@ -1785,11 +1623,14 @@ async function doLogin() {
     setAuthAlert(errorEl, null);
 
     if (!email || !password) {
-        setAuthAlert(errorEl, 'Please enter your work email and password.');
+        setAuthAlert(errorEl, 'Enter your work email and password.');
         return;
     }
 
-    if (btn) btn.disabled = true;
+    if (btn) {
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+    }
     btnText?.classList.add('hidden');
     btnLoader?.classList.remove('hidden');
 
@@ -1817,7 +1658,10 @@ async function doLogin() {
     } catch (err) {
         setAuthAlert(errorEl, 'Unable to connect right now. Check your network and try again.');
     } finally {
-        if (btn) btn.disabled = false;
+        if (btn) {
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+        }
         btnText?.classList.remove('hidden');
         btnLoader?.classList.add('hidden');
     }
@@ -1945,13 +1789,14 @@ function showChatUI() {
     const avatarLetter = document.getElementById('userAvatarLetter');
     const displayShort = document.getElementById('userDisplayShort');
     const name = getUserDisplayName();
-    if (emailSidebar) emailSidebar.innerText = user?.email || name;
-    if (displayShort) displayShort.innerText = name;
-    if (avatarLetter) avatarLetter.innerText = name.charAt(0).toUpperCase();
+    const displayFallback = name || 'Workspace';
+    if (emailSidebar) emailSidebar.innerText = user?.email || displayFallback;
+    if (displayShort) displayShort.innerText = displayFallback;
+    if (avatarLetter) avatarLetter.innerText = displayFallback.charAt(0).toUpperCase();
 
     currentSessionId = null;
     currentSessionDocuments = [];
-    if (chatTitleSpan) chatTitleSpan.innerText = 'New Conversation';
+    if (chatTitleSpan) chatTitleSpan.innerText = 'New chat';
     clearMessages();
 }
 
@@ -2172,7 +2017,7 @@ async function loadAvailableModels(forceRefresh = false) {
                 renderModelOptions(data.models, data.default);
                 if (noteEl) {
                     const readyCount = Math.max(data.models.length - 1, 1);
-                    noteEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:5px;"><i class="fas fa-bolt" style="color:#65d69a;"></i> Gemini API active</span> <span style="color:#6c7280;font-size:0.65rem;">${readyCount} models</span>`;
+                    noteEl.textContent = `${readyCount} models available`;
                 }
                 return;
             }
@@ -2225,17 +2070,13 @@ function renderModelOptions(models, defaultModelId = 'gemini-2.5-flash') {
         btn.setAttribute('role', 'menuitemradio');
         btn.setAttribute('aria-checked', String(isSelected));
 
-        const badgeHtml = m.badge
-            ? `<small>${escapeHtml(m.badge)} · ${escapeHtml(m.description || '')}</small>`
-            : `<small>${escapeHtml(m.description || '')}</small>`;
-
+        const descText = m.description ? escapeHtml(m.description) : '';
         btn.innerHTML = `
-            <span class="menu-item-icon"><i class="fas fa-microchip" aria-hidden="true"></i></span>
             <span class="menu-item-body">
                 <strong>${escapeHtml(m.name)}</strong>
-                ${badgeHtml}
+                ${descText ? `<small>${descText}</small>` : ''}
             </span>
-            <i class="fas fa-check menu-check" aria-hidden="true"></i>
+            ${uiIcon('check', 'ui-icon-sm menu-check')}
         `;
 
         btn.addEventListener('click', (e) => {
@@ -2291,18 +2132,15 @@ function enableMenuArrowNavigation(menuEl, triggerBtn = null) {
 function toggleIncognitoState() {
     isIncognito = !isIncognito;
     const incognitoBtn = document.getElementById('incognitoToggleBtn');
-    const activeChip = document.getElementById('incognitoActiveChip');
     const mobileLabel = document.getElementById('mobileIncognitoLabel');
-    incognitoBtn?.classList.toggle('active', isIncognito);
     incognitoBtn?.setAttribute('aria-pressed', String(isIncognito));
-    activeChip?.classList.toggle('hidden', !isIncognito);
     if (mobileLabel) {
-        mobileLabel.textContent = isIncognito ? 'Disable Incognito' : 'Enable Incognito';
+        mobileLabel.textContent = isIncognito ? 'Turn off Incognito' : 'Turn on Incognito';
     }
     showToast(
-        isIncognito ? 'Incognito enabled — memory & caches bypassed' : 'Incognito disabled — memory active',
+        isIncognito ? 'Incognito is on' : 'Incognito is off',
         'info',
-        2500
+        2000
     );
 }
 
@@ -2317,7 +2155,7 @@ function setupEventListeners() {
                 targetInput.type = reveal ? 'text' : 'password';
                 btn.setAttribute('aria-pressed', String(reveal));
                 btn.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
-                btn.innerHTML = `<i class="fas fa-${reveal ? 'eye-slash' : 'eye'}" aria-hidden="true"></i>`;
+                btn.innerHTML = uiIcon(reveal ? 'eye-off' : 'eye');
             }
         });
     });
@@ -2345,9 +2183,6 @@ function setupEventListeners() {
 
     document.getElementById('railNewThreadBtn')?.addEventListener('click', startNewChat);
     document.getElementById('railHomeBtn')?.addEventListener('click', startNewChat);
-    document.getElementById('sidebarSearchBtn')?.addEventListener('click', () => {
-        showToast('Search functionality coming soon', 'info', 2000);
-    });
 
     logoutBtn?.addEventListener('click', async () => {
         const confirmed = await showConfirmDialog('Sign out?', 'Are you sure you want to sign out of DualMind?', 'Sign Out', false);
@@ -2407,9 +2242,9 @@ function setupEventListeners() {
             item.classList.toggle('active', selected);
             item.setAttribute('aria-checked', String(selected));
         });
-        const modeLabels = { hybrid: 'Hybrid search', closed: 'Documents Only', open: 'Live Web' };
+        const modeLabels = { hybrid: 'All sources', closed: 'Documents only', open: 'Live web' };
         const labelEl = document.getElementById('currentWritingStyle');
-        if (labelEl) labelEl.textContent = modeLabels[currentMode] || 'Hybrid search';
+        if (labelEl) labelEl.textContent = modeLabels[currentMode] || 'All sources';
         searchModeMenu.classList.add('hidden');
         searchModeButton.setAttribute('aria-expanded', 'false');
         searchModeButton.focus();
@@ -2541,12 +2376,14 @@ function setupEventListeners() {
     sessionSearchInput?.addEventListener('input', () => {
         const query = sessionSearchInput.value.trim();
         clearSearchBtn?.classList.toggle('hidden', !query);
+        document.getElementById('searchShortcutHint')?.classList.toggle('hidden', Boolean(query));
         renderSessionList(allSessions);
     });
 
     clearSearchBtn?.addEventListener('click', () => {
         sessionSearchInput.value = '';
         clearSearchBtn.classList.add('hidden');
+        document.getElementById('searchShortcutHint')?.classList.remove('hidden');
         renderSessionList(allSessions);
         sessionSearchInput?.focus();
     });
@@ -2563,7 +2400,12 @@ function setupEventListeners() {
     window.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
-            createNewSession();
+            if (window.innerWidth < 768 && sidebar && !sidebar.classList.contains('open')) {
+                toggleSidebar();
+            } else if (sidebar?.classList.contains('collapsed')) {
+                toggleSidebar();
+            }
+            sessionSearchInput?.focus();
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
             e.preventDefault();
             toggleSidebar();
