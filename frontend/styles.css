@@ -1744,7 +1744,7 @@ button:disabled {
 
 .composer-shell:focus-within {
   border-color: #4a453e;
-  box-shadow: 0 0 0 3px var(--ring);
+  box-shadow: none;
 }
 
 .file-badge-chip {
@@ -1792,7 +1792,8 @@ button:disabled {
   color: var(--text-3);
 }
 
-.composer-textarea:focus {
+.composer-textarea:focus,
+.composer-textarea:focus-visible {
   outline: none;
   box-shadow: none;
 }
