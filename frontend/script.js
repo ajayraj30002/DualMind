@@ -135,12 +135,7 @@ function getTimeGreeting(name) {
     return getDynamicCatchUpMessage(name).greeting;
 }
 
-const ASSISTANT_BRAIN_SVG = `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <path d="M31 15C24.5 15 19.5 19.2 18.8 25.2C15.5 26.6 13.5 30 13.5 34C13.5 38.3 16 42 19.8 43.4C20.6 47.2 23.8 50 27.8 50H31V15Z" stroke="#ff9a3c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M33 15C39.5 15 44.5 19.2 45.2 25.2C48.5 26.6 50.5 30 50.5 34C50.5 38.3 48 42 44.2 43.4C43.4 47.2 40.2 50 36.2 50H33V15Z" stroke="#ffad5e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="24" cy="27" r="2.2" fill="#ff9a3c"/>
-    <circle cx="40" cy="27" r="2.2" fill="#ffad5e"/>
-</svg>`;
+const ASSISTANT_BRAIN_SVG = `<img src="dualmind_logo.png?v=2.9.0" alt="" width="20" height="20">`;
 
 function getDynamicBrainMarkup() {
     return `
@@ -2348,9 +2343,11 @@ function setupEventListeners() {
         updateSendButtonState();
     });
 
-    newChatBtn?.addEventListener('click', startNewChat);
     document.getElementById('railNewThreadBtn')?.addEventListener('click', startNewChat);
     document.getElementById('railHomeBtn')?.addEventListener('click', startNewChat);
+    document.getElementById('sidebarSearchBtn')?.addEventListener('click', () => {
+        showToast('Search functionality coming soon', 'info', 2000);
+    });
 
     logoutBtn?.addEventListener('click', async () => {
         const confirmed = await showConfirmDialog('Sign out?', 'Are you sure you want to sign out of DualMind?', 'Sign Out', false);
@@ -2359,7 +2356,6 @@ function setupEventListeners() {
 
     // File attachments
     attachBtn?.addEventListener('click', () => fileInput?.click());
-    document.getElementById('railDocumentsBtn')?.addEventListener('click', () => fileInput?.click());
     fileInput?.addEventListener('change', onFileSelect);
     document.getElementById('removeFileBtn')?.addEventListener('click', () => {
         pendingFile = null;
@@ -2370,24 +2366,10 @@ function setupEventListeners() {
     });
 
     // Sidebar / Drawer Navigation
-    document.getElementById('railHistoryBtn')?.addEventListener('click', toggleSidebar);
     document.getElementById('drawerToggleBtn')?.addEventListener('click', toggleSidebar);
     document.getElementById('sidebarCollapseBtn')?.addEventListener('click', toggleSidebar);
     document.getElementById('closeDrawerBtn')?.addEventListener('click', closeMobileSidebar);
     document.getElementById('drawerBackdrop')?.addEventListener('click', closeMobileSidebar);
-
-    document.getElementById('railClearChatBtn')?.addEventListener('click', async () => {
-        const confirmed = await showConfirmDialog(
-            'Clear this chat view?',
-            'This clears the messages from view. Your saved thread remains in conversation history.',
-            'Clear chat',
-            false
-        );
-        if (confirmed) {
-            clearMessages();
-            showToast('Chat view cleared', 'info', 2500);
-        }
-    });
 
     window.addEventListener('resize', () => {
         if (window.innerWidth >= 768) {
@@ -2591,7 +2573,6 @@ function setupEventListeners() {
             const consoleModal = document.getElementById('enterpriseConsoleModal');
             if (consoleModal && !consoleModal.classList.contains('hidden')) {
                 consoleModal.classList.add('hidden');
-                document.getElementById('memoryConsoleBtn')?.setAttribute('aria-pressed', 'false');
                 restoreFocusAfterModal();
             }
             modelMenu?.classList.add('hidden');
@@ -2710,7 +2691,6 @@ function initEnterpriseConsole() {
 
     const openModal = async (defaultTab = 'diary') => {
         modal.classList.remove('hidden');
-        memoryBtn?.setAttribute('aria-pressed', 'true');
         switchConsoleTab(defaultTab);
         activateModalFocusTrap(modal, document.getElementById('closeEnterpriseConsoleBtn'));
         await Promise.all([loadMemoryDiaryBlocks(), loadCacheTelemetryStats()]);
@@ -2718,12 +2698,10 @@ function initEnterpriseConsole() {
 
     const closeModal = () => {
         modal.classList.add('hidden');
-        memoryBtn?.setAttribute('aria-pressed', 'false');
         restoreFocusAfterModal();
     };
 
     memoryBtn?.addEventListener('click', () => openModal('diary'));
-    document.getElementById('railSettingsBtn')?.addEventListener('click', () => openModal('telemetry'));
     document.getElementById('closeEnterpriseConsoleBtn')?.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 

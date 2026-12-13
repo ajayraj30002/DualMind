@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>DualMind — AI Research Workspace</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23ff9a3c'/%3E%3Cstop offset='100%25' stop-color='%23ffad5e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b0b0d'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='none' stroke='%232a2a31' stroke-width='2'/%3E%3Cpath d='M31 15c-6 0-11 4.2-11.8 10.2-3.3 1.4-5.2 4.8-5.2 8.8 0 4.3 2.5 8 6.2 9.4.8 3.8 4 6.6 8 6.6h2.8V15H31zm2 0v35h2.8c4 0 7.2-2.8 8-6.6 3.7-1.4 6.2-5.1 6.2-9.4 0-4-1.9-7.4-5.2-8.8C44 19.2 39 15 33 15z' fill='none' stroke='url(%23g)' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='27' r='2' fill='%23ff9a3c'/%3E%3Ccircle cx='39' cy='27' r='2' fill='%23ffad5e'/%3E%3Ccircle cx='26' cy='38' r='2' fill='%23ffad5e'/%3E%3Ccircle cx='38' cy='38' r='2' fill='%23ff9a3c'/%3E%3C/svg%3E">
+    <link rel="icon" type="image/png" href="favicon.png">
     <script>
     window.__ENV__ = {
         BACKEND_URL: '${BACKEND_URL}'
@@ -15,7 +15,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
-    <link rel="stylesheet" href="styles.css?v=4.0.0">
+    <link rel="stylesheet" href="styles.css?v=4.0.1">
     <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -160,15 +160,7 @@
                     <div class="auth-hero-top">
                         <div class="auth-brand-row">
                             <div class="brand-brain-logo" aria-hidden="true">
-                                <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <path d="M58 26 C40 26, 28 38, 28 54 C28 60, 30 65, 34 70 C30 76, 32 88, 42 94 C48 98, 55 96, 58 92 L58 26 Z" stroke="#ff9a3c" stroke-width="2.6" stroke-linecap="round"/>
-                                    <path d="M62 26 C80 26, 92 38, 92 54 C92 60, 90 65, 86 70 C90 76, 88 88, 78 94 C72 98, 65 96, 62 92 L62 26 Z" stroke="#ffad5e" stroke-width="2.6" stroke-linecap="round"/>
-                                    <circle cx="44" cy="48" r="3" fill="#ff9a3c"/>
-                                    <circle cx="42" cy="68" r="3" fill="#ffad5e"/>
-                                    <circle cx="76" cy="48" r="3" fill="#ffad5e"/>
-                                    <circle cx="78" cy="68" r="3" fill="#ff9a3c"/>
-                                    <path d="M44 48 L42 68 M76 48 L78 68" stroke="rgba(255,154,60,0.45)" stroke-width="1.6"/>
-                                </svg>
+                                <img class="brand-logo-img" src="dualmind_logo.png?v=2.9.0" width="34" height="34" alt="">
                             </div>
                             <div class="auth-brand-copy">
                                 <h1 class="brand-wordmark">DualMind</h1>
@@ -272,14 +264,7 @@
                 <div class="sidebar-brand-row">
                     <div class="sidebar-brand-lockup">
                         <div class="dualmind-brand-logo" aria-hidden="true">
-                            <svg class="brand-logo-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                <path d="M31 15C24.5 15 19.5 19.2 18.8 25.2C15.5 26.6 13.5 30 13.5 34C13.5 38.3 16 42 19.8 43.4C20.6 47.2 23.8 50 27.8 50H31V15Z" stroke="#ff9a3c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-                                <path d="M33 15C39.5 15 44.5 19.2 45.2 25.2C48.5 26.6 50.5 30 50.5 34C50.5 38.3 48 42 44.2 43.4C43.4 47.2 40.2 50 36.2 50H33V15Z" stroke="#ffad5e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-                                <circle cx="24" cy="27" r="2.2" fill="#ff9a3c"/>
-                                <circle cx="40" cy="27" r="2.2" fill="#ffad5e"/>
-                                <circle cx="25" cy="38" r="2.2" fill="#ffad5e"/>
-                                <circle cx="39" cy="38" r="2.2" fill="#ff9a3c"/>
-                            </svg>
+                            <img class="brand-logo-img" src="dualmind_logo.png?v=2.9.0" width="24" height="24" alt="">
                         </div>
                         <span class="sidebar-brand-name">DualMind</span>
                     </div>
@@ -301,27 +286,14 @@
                         <i class="fas fa-plus"></i>
                         <span class="nav-item-label">New chat</span>
                     </button>
-                    <button type="button" class="sidebar-nav-item" id="railHistoryBtn" aria-label="History" data-tooltip="History (Ctrl+B)">
-                        <i class="fas fa-clock-rotate-left"></i>
-                        <span class="nav-item-label">History</span>
-                    </button>
-                    <button type="button" class="sidebar-nav-item" id="railDocumentsBtn" aria-label="PDFs" data-tooltip="PDFs">
-                        <i class="fas fa-file-pdf"></i>
-                        <span class="nav-item-label">PDFs</span>
-                    </button>
-                    <button type="button" class="sidebar-nav-item" id="railClearChatBtn" aria-label="Clear" data-tooltip="Clear conversation">
-                        <i class="fas fa-trash-can"></i>
-                        <span class="nav-item-label">Clear</span>
+                    <button type="button" class="sidebar-nav-item" id="sidebarSearchBtn" aria-label="Search" data-tooltip="Search">
+                        <i class="fas fa-magnifying-glass"></i>
+                        <span class="nav-item-label">Search</span>
                     </button>
                 </nav>
 
-                <!-- Primary New Thread CTA + Search + Grouped Session History -->
+                <!-- Search + Grouped Session History -->
                 <div class="sidebar-sessions-panel">
-                    <button type="button" id="newChatBtn" class="btn btn-primary btn-md sidebar-new-thread-btn">
-                        <i class="fas fa-plus"></i>
-                        <span>New Thread</span>
-                    </button>
-
                     <div class="sidebar-search-wrap">
                         <i class="fas fa-magnifying-glass search-icon" aria-hidden="true"></i>
                         <input type="text" id="sessionSearchInput" class="sidebar-search-input" placeholder="Search threads..." autocomplete="off" aria-label="Filter conversations">
@@ -335,12 +307,9 @@
                     </div>
                 </div>
 
-                <!-- Sidebar Footer: Settings + User Avatar Menu -->
+                <!-- Sidebar Footer: User Avatar Menu -->
                 <div class="sidebar-footer">
                     <div class="sidebar-footer-row">
-                        <button type="button" id="railSettingsBtn" class="btn btn-ghost btn-icon-md" aria-label="Memory and privacy settings" data-tooltip="Settings &amp; Memory">
-                            <i class="fas fa-gear"></i>
-                        </button>
                         <button type="button" id="railUserAvatarBtn" class="sidebar-user-btn" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false" data-tooltip="Account">
                             <span class="user-avatar-circle" id="userAvatarLetter">U</span>
                             <span class="sidebar-user-meta">
@@ -388,8 +357,7 @@
                                 <i class="fas fa-user-secret" aria-hidden="true"></i>
                                 <span>Incognito</span>
                             </button>
-                            <button type="button" id="memoryConsoleBtn" class="pill-toggle-btn" aria-pressed="false" data-tooltip="Open Memory Diary &amp; Telemetry">
-                                <span class="toggle-status-dot" aria-hidden="true"></span>
+                            <button type="button" id="memoryConsoleBtn" class="btn btn-secondary btn-md" aria-haspopup="dialog" data-tooltip="Memory Diary &amp; Workspace Settings">
                                 <i class="fas fa-microchip" aria-hidden="true"></i>
                                 <span>Memory</span>
                             </button>
@@ -551,6 +519,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=4.0.0"></script>
+    <script src="script.js?v=4.0.1"></script>
 </body>
 </html>

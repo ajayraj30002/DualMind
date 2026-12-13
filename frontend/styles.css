@@ -455,9 +455,12 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.brand-brain-logo svg {
-  width: 28px;
-  height: 28px;
+.brand-brain-logo svg,
+.brand-brain-logo img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  display: block;
 }
 
 .brand-wordmark {
@@ -819,9 +822,12 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.brand-logo-svg {
-  width: 22px;
-  height: 22px;
+.brand-logo-svg,
+.brand-logo-img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  display: block;
 }
 
 .sidebar-brand-name {
@@ -1746,9 +1752,12 @@ button:disabled {
   margin-top: 2px;
 }
 
-.assistant-avatar svg {
-  width: 16px;
-  height: 16px;
+.assistant-avatar svg,
+.assistant-avatar img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  display: block;
 }
 
 .assistant-content-col {
