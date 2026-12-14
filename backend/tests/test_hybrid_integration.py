@@ -528,3 +528,22 @@ def test_hybrid_candidates_respect_verified_model_service_catalog(monkeypatch):
     assert "gemini-2.5-pro" not in cands
     assert "gemini-3.5-flash" not in cands
 
+
+def test_attached_pdf_with_zero_indexed_chunks_returns_explicit_notice(monkeypatch):
+    monkeypatch.setattr(hybrid, "fetch_full_document", lambda uid, fname: "")
+    monkeypatch.setattr(hybrid, "search_closed_domain", lambda q, uid, top_k=5, filename=None: [])
+    hybrid._query_cache.clear()
+    hybrid.get_cache_manager().clear_all()
+
+    res = asyncio.run(
+        hybrid.hybrid_search(
+            question="whats this?",
+            user_id="u_missing_pdf",
+            filename="scanned_tax_notice.pdf",
+            search_type="hybrid",
+        )
+    )
+    assert res["search_type_used"] == "No results"
+    assert "scanned_tax_notice.pdf" in res["answer"]
+    assert "re-uploading" in res["answer"].lower()
+

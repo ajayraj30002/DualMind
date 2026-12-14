@@ -1031,29 +1031,74 @@ def _background_enrich_ontology(user_id: str, filename: str) -> None:
 async def upload_pdf(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    session_id: Optional[str] = None,
     current_user: dict = Depends(get_current_user),
 ):
-    if not file.filename.endswith('.pdf'):
+    safe_filename = os.path.basename(file.filename or "")
+    if not safe_filename.lower().endswith(".pdf"):
         raise HTTPException(400, "Only PDF files are supported")
-    
+
     user_folder = os.path.join(Config.UPLOAD_DIR, current_user["user_id"])
     os.makedirs(user_folder, exist_ok=True)
-    file_path = os.path.join(user_folder, file.filename)
-    
+    file_path = os.path.join(user_folder, safe_filename)
+
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
-    
-    chunk_count = process_and_store_pdf(file_path, current_user["user_id"], file.filename)
-    if chunk_count > 0:
-        try:
-            os.remove(file_path)
-        except OSError:
-            pass
-        background_tasks.add_task(_background_enrich_ontology, current_user["user_id"], file.filename)
+
+    chunk_count = await asyncio.to_thread(
+        process_and_store_pdf, file_path, current_user["user_id"], safe_filename
+    )
+    try:
+        os.remove(file_path)
+    except OSError:
+        pass
+
+    if chunk_count <= 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Could not extract readable text from this PDF (it may be scanned/image-only or corrupted).",
+        )
+
+    if session_id:
+        def _link_session_doc():
+            try:
+                doc = (
+                    supabase.table("user_documents")
+                    .select("id")
+                    .eq("user_id", current_user["user_id"])
+                    .eq("filename", safe_filename)
+                    .limit(1)
+                    .execute()
+                )
+                if doc.data:
+                    doc_id = doc.data[0]["id"]
+                    existing_link = (
+                        supabase.table("session_documents")
+                        .select("document_id")
+                        .eq("session_id", session_id)
+                        .eq("document_id", doc_id)
+                        .limit(1)
+                        .execute()
+                    )
+                    if not existing_link.data:
+                        supabase.table("session_documents").insert({
+                            "session_id": session_id,
+                            "document_id": doc_id,
+                        }).execute()
+            except Exception as link_err:
+                print(f"Warning linking uploaded document to session: {link_err}")
+
+        await asyncio.to_thread(_link_session_doc)
+        with _SESSION_CACHE_LOCK:
+            entry = _SESSION_CONTEXT_CACHE.get(session_id)
+            if entry and safe_filename not in entry.get("docs", []):
+                entry.setdefault("docs", []).append(safe_filename)
+
+    background_tasks.add_task(_background_enrich_ontology, current_user["user_id"], safe_filename)
     return UploadResponse(
         message="File uploaded and processed successfully",
-        filename=file.filename,
-        chunk_count=chunk_count
+        filename=safe_filename,
+        chunk_count=chunk_count,
     )
 
 @app.post("/query", response_model=QueryResponse)

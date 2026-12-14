@@ -2383,6 +2383,30 @@ async def hybrid_search_stream(
     if retrieval_cache_hits:
         routing_meta["retrieval_cache_hits"] = list(retrieval_cache_hits)
 
+    # Guard against misleading "unseen document" general-knowledge hallucinations when a target file has 0 indexed chunks
+    if (
+        filename
+        and not closed_results
+        and not open_results
+        and scope in (RetrievalScope.FULL_DOCUMENT, RetrievalScope.LOCAL_FACT_RAG, RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG)
+    ):
+        missing_msg = (
+            f"I could not find any readable indexed text for **{filename}** in your document store. "
+            "It may have failed extraction during upload or be a scanned image-only PDF. "
+            "Please try re-uploading the PDF (or a text-selectable version) and ask again."
+        )
+        yield {"type": "metadata", "search_type_used": "No results", "sources": [], "closed_source_count": 0, "open_source_count": 0, "routing_metadata": routing_meta}
+        yield {"type": "token", "chunk": missing_msg}
+        yield {
+            "type": "done",
+            "full_answer": missing_msg,
+            "sources": [],
+            "search_type_used": "No results",
+            "rewritten_query": rewritten_query,
+            "routing_metadata": routing_meta,
+        }
+        return
+
     # ── Step 3: Assemble & Rerank Sources ──
     all_sources = []
     for r in closed_results:

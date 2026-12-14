@@ -430,14 +430,16 @@ function buildSourceBadge(searchTypeUsed, routingMeta = null) {
     let baseBadges = '';
     if (searchTypeUsed) {
         const type = String(searchTypeUsed).toLowerCase();
-        if (type === 'conversation' || type.includes('direct')) {
+        if (type === 'conversation' || type.includes('direct') || type.includes('no results') || type === 'none') {
             baseBadges = '';
+        } else if (type.includes('hybrid')) {
+            baseBadges = '<span class="src doc">Documents</span><span class="src web">Web</span>';
         } else if (type.includes('pdf') || type.includes('document') || type.includes('closed')) {
             baseBadges = '<span class="src doc">Documents</span>';
         } else if (type.includes('web') || type.includes('open')) {
             baseBadges = '<span class="src web">Web</span>';
         } else {
-            baseBadges = '<span class="src doc">Documents</span><span class="src web">Web</span>';
+            baseBadges = '';
         }
     }
     return `${baseBadges}${buildTelemetryChips(routingMeta)}`;
@@ -1455,12 +1457,15 @@ async function uploadFile(file, sessionId) {
         method: 'POST', headers: { 'Authorization': `Bearer ${token}` }, body: fd
     });
     if (res.status === 401) { doLogout(); throw new Error('Unauthorized'); }
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.detail || 'Upload failed');
+        throw new Error(data.detail || 'Upload failed');
+    }
+    if (!data.chunk_count || data.chunk_count <= 0) {
+        throw new Error(data.detail || 'No readable text could be extracted from this PDF.');
     }
     showToast('Document ready in chat', 'success', 2500);
-    return await res.json();
+    return data;
 }
 
 async function autoTitle(sessionId, firstMsg) {

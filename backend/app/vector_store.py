@@ -4,7 +4,9 @@ import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
+import base64
 
+import httpx
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 from supabase import create_client
@@ -71,27 +73,68 @@ def _dedupe_results(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return unique
 
 
+def _extract_pdf_text_with_gemini(file_path: str) -> str:
+    """Fallback PDF text extractor via Gemini multimodal inline_data for scanned/complex PDFs."""
+    api_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
+    if not api_key:
+        return ""
+    try:
+        file_size = os.path.getsize(file_path)
+        if file_size <= 0 or file_size > 15 * 1024 * 1024:
+            return ""
+        with open(file_path, "rb") as f:
+            pdf_b64 = base64.b64encode(f.read()).decode("ascii")
+
+        from .services.model_service import model_service
+        model_id = model_service.resolve_tier_model("fast_workhorse")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+        body = {
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"inline_data": {"mime_type": "application/pdf", "data": pdf_b64}},
+                    {"text": "Extract and transcribe all readable text, headings, and tables from this PDF verbatim. Return only the extracted text."},
+                ],
+            }],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
+        }
+        resp = httpx.post(url, json=body, timeout=30.0)
+        if resp.status_code == 200:
+            cands = resp.json().get("candidates") or []
+            if cands:
+                parts = (cands[0].get("content") or {}).get("parts") or []
+                return "\n".join(p.get("text", "") for p in parts if not p.get("thought") and p.get("text")).strip()
+    except Exception as exc:
+        print(f"Gemini PDF extraction fallback error: {exc}", flush=True)
+    return ""
+
+
 def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
     """Process PDF, chunk it, batch-generate embeddings locally, and batch-store in Supabase."""
     print(f"Processing PDF: {filename}", flush=True)
 
+    text = ""
     try:
         reader = PdfReader(file_path)
-        text = ""
         for page_num, page in enumerate(reader.pages):
             page_text = page.extract_text()
             if page_text:
-                text += page_text
+                text += ("\n" if text else "") + page_text
                 print(f"  Page {page_num + 1}: {len(page_text)} chars", flush=True)
-
-        if not text.strip():
-            print("No text extracted from PDF", flush=True)
-            return 0
-
-        print(f"Total text: {len(text)} chars", flush=True)
     except Exception as e:
         print(f"PDF read error: {e}", flush=True)
+
+    if len(text.strip()) < 40:
+        print("Minimal/no selectable text extracted by pypdf; trying Gemini PDF fallback...", flush=True)
+        fallback_text = _extract_pdf_text_with_gemini(file_path)
+        if len(fallback_text.strip()) > len(text.strip()):
+            text = fallback_text
+
+    if not text.strip():
+        print("No text extracted from PDF", flush=True)
         return 0
+
+    print(f"Total text: {len(text)} chars", flush=True)
 
     chunks = []
     chunk_size = 800
@@ -108,13 +151,12 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
         return 0
 
     successful = 0
-    batch_size = 5
+    batch_size = 20
 
     for i in range(0, len(chunks), batch_size):
         batch_chunks = chunks[i:i + batch_size]
         print(f"  Processing batch {i // batch_size + 1} (chunks {i + 1} to {min(i + batch_size, len(chunks))}/{len(chunks)})", flush=True)
 
-        # Batch-encode embeddings (with per-chunk SHA-256 embedding cache)
         processed_texts = [t.replace("\n", " ").strip() for t in batch_chunks]
 
         try:
@@ -126,25 +168,30 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
                 dim=_DOC_EMBED_DIM,
                 batch_compute_fn=lambda missing: _get_embedding_model().encode(missing).tolist(),
             )
+        except Exception as emb_err:
+            print(f"    Embedding model warning (storing text chunks for keyword/full-doc search): {emb_err}", flush=True)
+            embeddings = [[0.0] * _DOC_EMBED_DIM for _ in batch_chunks]
+
+        try:
             records = []
             for j, (chunk, emb) in enumerate(zip(batch_chunks, embeddings)):
-                if emb:
-                    records.append(
-                        {
-                            "user_id": user_id,
-                            "filename": filename,
-                            "chunk_text": chunk,
-                            "chunk_index": i + j,
-                            "embedding": [float(val) for val in emb],
-                        }
-                    )
+                vec = emb if emb else [0.0] * _DOC_EMBED_DIM
+                records.append(
+                    {
+                        "user_id": user_id,
+                        "filename": filename,
+                        "chunk_text": chunk,
+                        "chunk_index": i + j,
+                        "embedding": [float(val) for val in vec],
+                    }
+                )
 
             if records:
                 supabase.table("document_chunks").insert(records).execute()
                 successful += len(records)
                 print(f"    Stored {len(records)} chunks in Supabase", flush=True)
         except Exception as e:
-            print(f"    Batch processing/Supabase error: {e}", flush=True)
+            print(f"    Supabase document_chunks insert error: {e}", flush=True)
 
     if successful > 0:
         try:
