@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from .rag.hybrid import hybrid_search, hybrid_search_stream
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -64,8 +65,20 @@ os.makedirs(Config.UPLOAD_DIR, exist_ok=True)
 def _warmup_model_catalog():
     if os.getenv("DISABLE_MODEL_WARMUP", "false").lower() == "true":
         return
-    if Config.get_gemini_key():
-        threading.Thread(target=lambda: model_service.get_models(force_refresh=True), daemon=True).start()
+
+    def _warm():
+        try:
+            from .routing.stage1_semantic import get_stage1_router
+            get_stage1_router()._init_if_needed()
+        except Exception:
+            pass
+        if Config.get_gemini_key():
+            try:
+                model_service.get_models(force_refresh=True)
+            except Exception:
+                pass
+
+    threading.Thread(target=_warm, daemon=True).start()
 
 
 # ========== HEALTH CHECK & METADATA ==========
@@ -292,18 +305,31 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
         sessions = response.data or []
         
         cleaned_sessions = []
+        now_utc = datetime.now(timezone.utc)
         for s in sessions:
             title = (s.get("title") or "").strip()
-            if title in ("New Chat", "New conversation", "Untitled", ""):
-                msg_check = supabase.table("chat_messages").select("id").eq("session_id", s["id"]).limit(1).execute()
-                if not msg_check.data:
-                    try:
-                        supabase.table("chat_sessions").delete().eq("id", s["id"]).execute()
-                    except Exception:
-                        pass
-                    continue
-                else:
-                    try:
+            if title in ("New Chat", "New chat", "New conversation", "Untitled", ""):
+                try:
+                    msg_check = supabase.table("chat_messages").select("id").eq("session_id", s["id"]).limit(1).execute()
+                    if not msg_check.data:
+                        # Only prune abandoned empty sessions older than 10 minutes
+                        age_seconds = 9999.0
+                        ts_raw = s.get("updated_at") or s.get("created_at")
+                        if isinstance(ts_raw, str) and ts_raw:
+                            try:
+                                parsed_ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                                if parsed_ts.tzinfo is None:
+                                    parsed_ts = parsed_ts.replace(tzinfo=timezone.utc)
+                                age_seconds = (now_utc - parsed_ts).total_seconds()
+                            except Exception:
+                                pass
+                        if age_seconds > 600.0:
+                            try:
+                                supabase.table("chat_sessions").delete().eq("id", s["id"]).execute()
+                            except Exception:
+                                pass
+                            continue
+                    else:
                         first_msg = supabase.table("chat_messages")\
                             .select("content")\
                             .eq("session_id", s["id"])\
@@ -317,8 +343,8 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
                                 recovered_title = recovered_title[:35].rstrip() + "..."
                             s["title"] = recovered_title
                             supabase.table("chat_sessions").update({"title": recovered_title}).eq("id", s["id"]).execute()
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
             cleaned_sessions.append(s)
 
         return {"sessions": cleaned_sessions}
@@ -659,9 +685,16 @@ async def _prepare_turn_and_persist_user_msg(
         }
         if query_request.uploaded_document:
             user_message["metadata"] = {"filename": query_request.uploaded_document}
-        user_msg_save_task = asyncio.create_task(
-            asyncio.to_thread(lambda msg=user_message: supabase.table("chat_messages").insert(msg).execute())
-        )
+
+        def _persist_user_and_touch_session():
+            res = supabase.table("chat_messages").insert(user_message).execute()
+            try:
+                _update_session_title_if_default(session, session_id, query_request.question)
+            except Exception as exc:
+                print(f"Warning updating session timestamp/title: {exc}")
+            return res
+
+        user_msg_save_task = asyncio.create_task(asyncio.to_thread(_persist_user_and_touch_session))
 
     return tenant_id, session, conversation_context, available_docs, None, None, user_msg_save_task
 
@@ -769,31 +802,67 @@ async def send_message_stream(
         final_sources = []
         final_routing = None
         emitted_tool_dicts: List[Dict[str, Any]] = []
+        stream_completed = False
+        event_queue: asyncio.Queue = asyncio.Queue()
+        _SENTINEL = object()
+
+        async def _produce_events():
+            try:
+                async for ev in hybrid_search_stream(
+                    question=query_request.question,
+                    user_id=current_user["user_id"],
+                    search_type=query_request.search_type,
+                    conversation_context=conversation_context,
+                    filename=query_request.uploaded_document,
+                    model=query_request.model,
+                    model_pin=query_request.model_pin,
+                    web_search_force=query_request.web_search,
+                    deep_research=query_request.deep_research,
+                    incognito=query_request.incognito,
+                    attachments=_serialize_attachments(query_request),
+                    available_documents=available_docs,
+                    conversation_id=session_id,
+                    tenant_id=tenant_id,
+                    workspace_id=query_request.workspace_id,
+                    memory_store=mem_store,
+                ):
+                    await event_queue.put(("event", ev))
+                await event_queue.put(("end", _SENTINEL))
+            except Exception as prod_err:
+                await event_queue.put(("error", prod_err))
+
+        producer_task = asyncio.create_task(_produce_events())
         try:
-            async for event in hybrid_search_stream(
-                question=query_request.question,
-                user_id=current_user["user_id"],
-                search_type=query_request.search_type,
-                conversation_context=conversation_context,
-                filename=query_request.uploaded_document,
-                model=query_request.model,
-                model_pin=query_request.model_pin,
-                web_search_force=query_request.web_search,
-                deep_research=query_request.deep_research,
-                incognito=query_request.incognito,
-                attachments=_serialize_attachments(query_request),
-                available_documents=available_docs,
-                conversation_id=session_id,
-                tenant_id=tenant_id,
-                workspace_id=query_request.workspace_id,
-                memory_store=mem_store,
-            ):
+            while True:
+                try:
+                    kind, payload = await asyncio.wait_for(event_queue.get(), timeout=8.0)
+                except asyncio.TimeoutError:
+                    # Keep proxy/browser SSE connections alive during long retrieval or model TTFT
+                    yield ": keepalive\n\n"
+                    continue
+
+                if kind == "end":
+                    stream_completed = True
+                    break
+                if kind == "error":
+                    raise payload
+
+                event = payload
                 event_type = event.get("type")
                 if event_type == "metadata":
                     final_sources = event.get("sources", [])
                     final_routing = event.get("routing_metadata")
                 elif event_type == "token":
-                    final_answer += event.get("chunk", "")
+                    chunk_txt = event.get("chunk", "")
+                    final_answer += chunk_txt
+                    if len(chunk_txt) > 24:
+                        words = re.findall(r"\S+\s*|\s+", chunk_txt)
+                        if len(words) > 1:
+                            for wi in range(0, len(words), 2):
+                                part = "".join(words[wi : wi + 2])
+                                if part:
+                                    yield f"data: {json.dumps({'type': 'token', 'chunk': part})}\n\n"
+                            continue
                 elif event_type == "done":
                     if "full_answer" in event and event["full_answer"]:
                         final_answer = event["full_answer"]
@@ -805,49 +874,66 @@ async def send_message_stream(
 
                 yield f"data: {json.dumps(event)}\n\n"
 
-            if not query_request.incognito:
-                if user_msg_save_task is not None:
-                    try:
-                        await user_msg_save_task
-                    except Exception as e:
-                        print(f"Error saving user streamed message: {e}")
-                try:
-                    supabase.table("chat_messages").insert({
-                        "session_id": session_id,
-                        "role": "assistant",
-                        "content": final_answer,
-                        "sources": final_sources
-                    }).execute()
-                except Exception as e:
-                    print(f"Error saving assistant streamed message: {e}")
-
-                try:
-                    _update_session_title_if_default(session, session_id, query_request.question)
-                except Exception as e:
-                    print(f"Error updating session title in stream: {e}")
-
-                new_title = session.data[0].get("title") if (session and session.data) else None
-                _append_cached_session_turns(session_id, query_request.question, final_answer, new_title=new_title)
-
-                background_tasks.add_task(
-                    _finalize_memory_turn_background,
-                    tenant_id,
-                    current_user["user_id"],
-                    session_id,
-                    user_mem_msg,
-                    emitted_tool_dicts,
-                    final_answer,
-                    final_routing,
-                    question_text=query_request.question,
-                    is_incognito=query_request.incognito,
-                    workspace_id=query_request.workspace_id,
-                    parent_message_id=query_request.parent_message_id,
-                )
-
         except Exception as err:
             print(f"Error during streaming event generation: {err}")
             err_event = {"type": "error", "message": str(err)}
             yield f"data: {json.dumps(err_event)}\n\n"
+        finally:
+            if not producer_task.done():
+                producer_task.cancel()
+                try:
+                    await producer_task
+                except BaseException:
+                    pass
+
+            if not query_request.incognito:
+                if user_msg_save_task is not None:
+                    try:
+                        await asyncio.shield(user_msg_save_task)
+                    except Exception as e:
+                        print(f"Error saving user streamed message: {e}")
+
+                if final_answer and final_answer.strip():
+                    try:
+                        await asyncio.to_thread(
+                            lambda: supabase.table("chat_messages").insert({
+                                "session_id": session_id,
+                                "role": "assistant",
+                                "content": final_answer,
+                                "sources": final_sources,
+                            }).execute()
+                        )
+                    except Exception as e:
+                        print(f"Error saving assistant streamed message: {e}")
+
+                    try:
+                        await asyncio.to_thread(
+                            _update_session_title_if_default,
+                            session,
+                            session_id,
+                            query_request.question,
+                        )
+                    except Exception as e:
+                        print(f"Error updating session title in stream: {e}")
+
+                    new_title = session.data[0].get("title") if (session and session.data) else None
+                    _append_cached_session_turns(session_id, query_request.question, final_answer, new_title=new_title)
+
+                    if stream_completed:
+                        background_tasks.add_task(
+                            _finalize_memory_turn_background,
+                            tenant_id,
+                            current_user["user_id"],
+                            session_id,
+                            user_mem_msg,
+                            emitted_tool_dicts,
+                            final_answer,
+                            final_routing,
+                            question_text=query_request.question,
+                            is_incognito=query_request.incognito,
+                            workspace_id=query_request.workspace_id,
+                            parent_message_id=query_request.parent_message_id,
+                        )
 
     return StreamingResponse(
         event_generator(),

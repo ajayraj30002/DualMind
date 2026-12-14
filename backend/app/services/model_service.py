@@ -112,6 +112,13 @@ EXCLUDED_PATTERNS = [
     "exp",
     "latest",
     "gemini-1.",
+    "carbon",
+    "deep-research",
+    "think",
+    "learnlm",
+    "nano",
+    "gemma",
+    "customtools",
 ]
 
 FALLBACK_GEMINI_MODELS = [
@@ -173,6 +180,8 @@ class ModelService:
         self._default_model = Config.LLM_MODEL or "gemini-2.5-flash"
         self._unavailable_models: Set[str] = set()
         self._model_replacements: Dict[str, str] = {}
+        self._probe_cache: Dict[str, Tuple[float, Optional[bool]]] = {}
+        self._fetching: bool = False
 
     def _is_chat_model(self, model_id: str) -> bool:
         if model_id in self._unavailable_models:
@@ -250,6 +259,66 @@ class ModelService:
             "priority": priority,
         }
 
+    def _probe_model_working(self, model_id: str, api_key: str) -> Optional[bool]:
+        """
+        Verify via a 1-token :generateContent probe that `model_id` is actually runnable
+        on `api_key`. Returns True (working), False (model unusable/quota=0/404/timeout),
+        or None (inconclusive — key invalid / offline / transient 429).
+        """
+        now = time.time()
+        cached = self._probe_cache.get(model_id)
+        if cached and (now - cached[0] < 600.0):
+            return cached[1]
+
+        payload = json.dumps({
+            "contents": [{"role": "user", "parts": [{"text": "ok"}]}],
+            "generationConfig": {"maxOutputTokens": 1, "temperature": 0.0},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}",
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": "DualMind/1.0"},
+            method="POST",
+        )
+        result: Optional[bool]
+        try:
+            with urllib.request.urlopen(req, timeout=4.5) as res:
+                result = (res.status == 200)
+        except urllib.error.HTTPError as http_err:
+            try:
+                err_body = http_err.read().decode("utf-8", errors="ignore").lower()
+            except Exception:
+                err_body = ""
+            if http_err.code == 401 or "api key not valid" in err_body:
+                return None
+            if http_err.code in (403, 404) or any(
+                m in err_body
+                for m in (
+                    "not found",
+                    "no longer available",
+                    "deprecated",
+                    "not supported",
+                    "does not exist",
+                    "limit: 0",
+                    "not enabled",
+                    "permission denied",
+                )
+            ):
+                result = False
+            elif http_err.code == 400:
+                result = False
+            else:
+                # Transient 429/503 busy — do not permanently reject
+                result = None
+        except TimeoutError:
+            result = False
+        except Exception:
+            # Network offline / mocked transport error -> inconclusive
+            return None
+
+        self._probe_cache[model_id] = (now, result)
+        return result
+
     def fetch_models_from_gemini(self) -> List[Dict[str, Any]]:
         api_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
         if not api_key:
@@ -287,27 +356,64 @@ class ModelService:
                 continue
             available_by_id[m_id] = m
 
-        # Pick the highest active version per tier bucket (flash / pro / lite)
-        # Prefer stable non-preview GA models over preview when in the same version.
-        best_by_bucket: Dict[str, Tuple[Tuple[int, int, int], str]] = {}
+        # Rank all active candidates per tier bucket (flash / pro / lite)
+        # Prefer explicit tier-matching names over unnamed variants, and GA over preview.
+        bucket_candidates: Dict[str, List[Tuple[Tuple[int, int, int, int], str]]] = {
+            "flash": [],
+            "pro": [],
+            "lite": [],
+        }
         for mid in available_by_id:
             maj, min_v = parse_gemini_version(mid)
             if maj < 2:
                 continue
             bucket = _model_tier_bucket(mid)
-            is_ga = 0 if "preview" in mid.lower() else 1
-            rank = (maj, min_v, is_ga)
-            if bucket not in best_by_bucket or rank > best_by_bucket[bucket][0]:
-                best_by_bucket[bucket] = (rank, mid)
+            low_mid = mid.lower()
+            is_ga = 0 if "preview" in low_mid else 1
+            matches_bucket_name = 1 if (
+                (bucket == "flash" and "flash" in low_mid)
+                or (bucket == "pro" and "pro" in low_mid)
+                or (bucket == "lite" and "lite" in low_mid)
+            ) else 0
+            rank = (matches_bucket_name, maj, min_v, is_ga)
+            bucket_candidates[bucket].append((rank, mid))
+
+        for bucket in bucket_candidates:
+            bucket_candidates[bucket].sort(key=lambda item: item[0], reverse=True)
+
+        # Concurrently probe top candidates in each tier so FE & Auto router only expose working models
+        to_probe: List[str] = []
+        for bucket in ("flash", "pro", "lite"):
+            for _, mid in bucket_candidates[bucket][:3]:
+                if mid not in to_probe:
+                    to_probe.append(mid)
+
+        probe_results: Dict[str, Optional[bool]] = {}
+        if to_probe:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(6, len(to_probe))) as pool:
+                futs = {mid: pool.submit(self._probe_model_working, mid, api_key) for mid in to_probe}
+                for mid, fut in futs.items():
+                    try:
+                        probe_results[mid] = fut.result()
+                    except Exception:
+                        probe_results[mid] = None
 
         curated: List[Dict[str, Any]] = []
         for bucket in ("flash", "pro", "lite"):
-            if bucket in best_by_bucket:
-                mid = best_by_bucket[bucket][1]
+            chosen_mid: Optional[str] = None
+            for _, mid in bucket_candidates[bucket]:
+                status_ok = probe_results.get(mid)
+                if status_ok is False:
+                    self._unavailable_models.add(mid)
+                    continue
+                chosen_mid = mid
+                break
+            if chosen_mid:
                 curated.append(
                     self._format_model_meta({
-                        "id": mid,
-                        "context_window": available_by_id[mid].get("inputTokenLimit"),
+                        "id": chosen_mid,
+                        "context_window": available_by_id[chosen_mid].get("inputTokenLimit"),
                     })
                 )
 
@@ -317,15 +423,21 @@ class ModelService:
                 curated.append(self._format_model_meta({"id": repl}))
 
         curated.sort(key=lambda x: x["priority"], reverse=True)
+        # Prefer the explicit Flash model as Default rather than Pro/Lite when present
+        default_idx = next(
+            (i for i, item in enumerate(curated) if _model_tier_bucket(item["id"]) == "flash"),
+            0,
+        )
         for idx, item in enumerate(curated):
-            item["is_default"] = idx == 0
-            if idx == 0:
+            item["is_default"] = (idx == default_idx)
+            if idx == default_idx:
                 item["badge"] = "Default"
         return curated or list(FALLBACK_GEMINI_MODELS)
 
     def get_models(self, force_refresh: bool = False) -> Dict[str, Any]:
         now = time.time()
-        if force_refresh or not self._cached_models or (now - self._last_fetched > self.ttl_seconds):
+        if (force_refresh or not self._cached_models or (now - self._last_fetched > self.ttl_seconds)) and not self._fetching:
+            self._fetching = True
             try:
                 has_gemini = bool(Config.get_gemini_key() or Config.GEMINI_API_KEY)
                 models = self.fetch_models_from_gemini() if has_gemini else list(FALLBACK_GEMINI_MODELS)
@@ -335,6 +447,8 @@ class ModelService:
                 logger.error(f"Error refreshing models: {e}")
                 if not self._cached_models:
                     self._cached_models = list(FALLBACK_GEMINI_MODELS)
+            finally:
+                self._fetching = False
 
         default_id = next((m["id"] for m in self._cached_models if m.get("is_default")), self._default_model)
 
@@ -363,69 +477,83 @@ class ModelService:
         req = requested_model.strip().lower()
         if req in self._model_replacements:
             return self._model_replacements[req]
-        if "1.5-pro" in req or "2.5-pro" in req or "3.5-pro" in req:
+
+        # Exact match against active available models on the API key takes priority
+        available_models = [
+            m for m in self._cached_models
+            if m["id"] != "auto" and m["id"] not in self._unavailable_models
+        ]
+        for m in available_models:
+            if m["id"].lower() == req or m["name"].lower() == req:
+                return m["id"]
+
+        if "1.5-pro" in req or "2.5-pro" in req or "3.5-pro" in req or "pro" in req:
             return tiers["deep_reasoning"]
-        if "1.5-flash" in req or req in ("gemini-2.5-flash", "gemini-3.5-flash"):
-            return tiers["balanced_flagship"]
         if "flash-lite" in req or "lite" in req:
             return tiers["fast_workhorse"]
-
-        models = self.get_models()["models"]
-        for m in models:
-            if m["id"] != "auto" and (m["id"].lower() == req or m["name"].lower() == req):
-                return m["id"]
+        if "1.5-flash" in req or "flash" in req:
+            return tiers["balanced_flagship"]
 
         return tiers["balanced_flagship"]
 
     def get_tier_mapping(self) -> Dict[str, str]:
-        """Return active Google Gemini model IDs for each routing tier."""
+        """Return active, verified Google Gemini model IDs for each routing tier."""
+        if not self._cached_models and not self._fetching and (Config.get_gemini_key() or Config.GEMINI_API_KEY):
+            self.get_models()
+
         available = [m["id"] for m in self._cached_models if m["id"] not in self._unavailable_models]
 
-        def _pick(env_key: str, preferences: List[str]) -> str:
+        def _pick_by_bucket(env_key: str, target_bucket: str, fallback_prefs: List[str]) -> str:
             override = os.getenv(env_key)
             if override and override not in self._unavailable_models:
-                return override
+                if not available or override in available:
+                    return override
             if available:
-                # Prefer highest available candidate matching tier preferences
-                for cand in preferences:
-                    if cand in available:
-                        return cand
+                # 1. Match highest-priority verified available model in target bucket
+                for mid in available:
+                    if _model_tier_bucket(mid) == target_bucket:
+                        return mid
+                # 2. Match explicit flash before falling back to first available verified model
+                for mid in available:
+                    if _model_tier_bucket(mid) == "flash":
+                        return mid
                 return available[0]
-            # Cold-start baseline before /models populates, honoring runtime replacements
-            for cand in preferences:
+            # Cold-start offline fallback honoring runtime replacements
+            for cand in fallback_prefs:
                 if cand in self._model_replacements:
                     repl = self._model_replacements[cand]
                     if repl not in self._unavailable_models:
                         return repl
                 if cand not in self._unavailable_models:
                     return cand
-            return preferences[0]
+            return fallback_prefs[0]
+
+        balanced = _pick_by_bucket(
+            "TIER_BALANCED_MODEL",
+            "flash",
+            ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"],
+        )
+        fast = _pick_by_bucket(
+            "TIER_FAST_MODEL",
+            "lite",
+            ["gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash-lite"],
+        )
+        reasoning = _pick_by_bucket(
+            "TIER_REASONING_MODEL",
+            "pro",
+            ["gemini-2.5-pro", "gemini-3.5-pro", "gemini-2.5-flash"],
+        )
+        vision = _pick_by_bucket(
+            "TIER_VISION_MODEL",
+            "flash",
+            [balanced, "gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.5-pro"],
+        )
 
         return {
-            "fast_workhorse": _pick(
-                "TIER_FAST_MODEL",
-                ["gemini-3.5-flash-lite", "gemini-3-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash-lite"]
-                if available
-                else ["gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash-lite"],
-            ),
-            "balanced_flagship": _pick(
-                "TIER_BALANCED_MODEL",
-                ["gemini-3.5-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-pro", "gemini-2.5-pro"]
-                if available
-                else ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"],
-            ),
-            "deep_reasoning": _pick(
-                "TIER_REASONING_MODEL",
-                ["gemini-3.5-pro", "gemini-3-pro", "gemini-2.5-pro", "gemini-3.5-flash", "gemini-2.5-flash"]
-                if available
-                else ["gemini-2.5-pro", "gemini-3.5-pro", "gemini-2.5-flash"],
-            ),
-            "vision_capable": _pick(
-                "TIER_VISION_MODEL",
-                ["gemini-3.5-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"]
-                if available
-                else ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"],
-            ),
+            "fast_workhorse": fast,
+            "balanced_flagship": balanced,
+            "deep_reasoning": reasoning,
+            "vision_capable": vision,
         }
 
     def resolve_tier_model(

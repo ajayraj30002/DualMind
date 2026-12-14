@@ -58,6 +58,7 @@ _REJECTED_GEMINI_MODELS: set[str] = set()
 _EXCLUDED_DYNAMIC_PATTERNS = (
     "embedding", "aqa", "imagen", "image", "tts", "audio", "whisper",
     "robotics", "computer-use", "live", "exp", "latest", "gemini-1.",
+    "carbon", "deep-research", "think", "learnlm", "nano", "gemma", "customtools",
 )
 _PREFERRED_GEMINI_ORDER = [
     "gemini-3.5-flash",
@@ -217,7 +218,7 @@ _CANONICAL_GEMINI_GA = (
 )
 
 def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 4) -> List[str]:
-    """Build an ordered list of active Gemini models starting with the requested/routed model."""
+    """Build an ordered list of active, verified Gemini models starting with the routed model."""
     clean_model = _normalize_gemini_model(requested_model)
     try:
         from ..services.model_service import model_service
@@ -226,7 +227,34 @@ def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_c
     except Exception:
         pass
 
-    # Fast-path active canonical GA models on cold start unless already marked rejected
+    verified_ids: List[str] = []
+    if not _cached_gemini_models:
+        try:
+            from ..services.model_service import model_service
+            if model_service._cached_models:
+                verified_ids = [
+                    m["id"]
+                    for m in model_service._cached_models
+                    if m.get("id")
+                    and m["id"] != "auto"
+                    and m["id"] not in _REJECTED_GEMINI_MODELS
+                    and m["id"] not in model_service._unavailable_models
+                ]
+        except Exception:
+            verified_ids = []
+
+    if verified_ids:
+        candidates: List[str] = []
+        if clean_model in verified_ids:
+            candidates.append(clean_model)
+        for m in verified_ids:
+            if m not in candidates:
+                candidates.append(m)
+            if len(candidates) >= max_candidates:
+                break
+        return candidates
+
+    # Standalone fast-path when model_service catalog has not been loaded yet
     if not _cached_gemini_models and clean_model in _CANONICAL_GEMINI_GA and clean_model not in _REJECTED_GEMINI_MODELS:
         candidates = [clean_model]
         for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"):
@@ -278,7 +306,7 @@ def _get_httpx_client() -> httpx.Client:
     global _shared_httpx_client
     if _shared_httpx_client is None or _shared_httpx_client.is_closed:
         _shared_httpx_client = httpx.Client(
-            timeout=35.0,
+            timeout=httpx.Timeout(connect=6.0, read=20.0, write=10.0, pool=6.0),
             limits=httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=60.0),
         )
     return _shared_httpx_client
@@ -291,7 +319,7 @@ def _get_async_httpx_client() -> httpx.AsyncClient:
     client = _loop_async_clients.get(key)
     if client is None or client.is_closed:
         client = httpx.AsyncClient(
-            timeout=45.0,
+            timeout=httpx.Timeout(connect=6.0, read=15.0, write=10.0, pool=6.0),
             limits=httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=60.0),
         )
         _loop_async_clients[key] = client
@@ -310,12 +338,12 @@ def _generation_config(
     }
     if not allow_thinking_cfg:
         return cfg
-    # Minimize/disable hidden thinking tokens across Gemini 2.5+ & 3.x models so every response streams fast
+    # Minimize/disable hidden thinking tokens across Gemini 2.5+ / 3.x / 4.x models so every response streams fast
     low_model = (target_model or "").lower()
-    if any(v in low_model for v in ("2.5-", "3.", "3-")):
+    if any(v in low_model for v in ("2.5-", "3.", "3-", "4.", "4-")):
         if "pro" in low_model:
             cfg["thinkingConfig"] = {"thinkingBudget": 128}
-        elif "flash" in low_model:
+        else:
             cfg["thinkingConfig"] = {"thinkingBudget": 0}
     return cfg
 
@@ -815,6 +843,7 @@ async def _stream_gemini_api(
         streamed_any = False
         auth_failed = False
         model_unavailable = False
+        rate_or_timeout = False
         finish_reason: Optional[str] = None
         stream_errored = False
 
@@ -849,6 +878,8 @@ async def _stream_gemini_api(
                                             finish_reason = cand["finishReason"]
                                         parts = cand.get("content", {}).get("parts", [])
                                         for p in parts:
+                                            if p.get("thought"):
+                                                continue
                                             txt = p.get("text", "")
                                             if txt:
                                                 streamed_any = True
@@ -864,7 +895,9 @@ async def _stream_gemini_api(
                             err_msg = (err_json.get("error") or {}).get("message") or body_bytes[:200].decode("utf-8", errors="ignore")
                         except Exception:
                             err_msg = body_bytes[:200].decode("utf-8", errors="ignore")
-                        if allow_tc and resp.status_code == 400 and "thinking" in err_msg.lower():
+                        if allow_tc and resp.status_code == 400 and (
+                            "thinking" in err_msg.lower() or "budget" in err_msg.lower()
+                        ):
                             continue
                         if not _last_llm_error:
                             _last_llm_error = f"Google Gemini API error: [{target_model}] {err_msg}"
@@ -876,9 +909,14 @@ async def _stream_gemini_api(
                                 target_model, err_msg, key, candidate_models, idx, refreshed_dynamic
                             )
                             model_unavailable = True
+                        elif resp.status_code in (429, 500, 502, 503, 504):
+                            rate_or_timeout = True
                         break
             except Exception as err:
                 stream_errored = True
+                rate_or_timeout = True
+                if not _last_llm_error:
+                    _last_llm_error = f"Google Gemini stream error: [{target_model}] {err}"
                 print(f"Gemini native stream error ({target_model}): {err}")
                 break
 
@@ -908,7 +946,7 @@ async def _stream_gemini_api(
             return
         if auth_failed:
             break
-        if model_unavailable:
+        if model_unavailable or rate_or_timeout:
             continue
 
         # ── Secondary: OpenAI-compatible streaming fallback ──
@@ -956,9 +994,13 @@ async def _stream_gemini_api(
         if streamed_any:
             return
 
+    fallback_model = next(
+        (m for m in candidate_models if "pro" not in (m or "").lower()),
+        candidate_models[0] if candidate_models else model,
+    )
     fallback = await asyncio.to_thread(
         _call_gemini_api,
-        candidate_models[-1] if candidate_models else model,
+        fallback_model,
         system_prompt,
         user_prompt,
         temperature,
@@ -2289,18 +2331,25 @@ async def hybrid_search_stream(
         print("Full document fetch failed — falling back to DAG RAG")
 
     # ── Step 2e: Parallel DAG Retrieval (local_rag / graph_rag / web_search / deep_research) ──
-    dag_exec = await execute_dag_retrieval(
-        dag=decision.dag,
-        user_id=user_id,
-        filename=filename,
-        search_type=search_type,
-        local_search_fn=cached_closed_search,
-        graph_search_fn=cached_graph_search,
-        web_search_fn=cached_open_search,
-    )
-
-    closed_results = dag_exec.closed_results
-    open_results = dag_exec.open_results
+    try:
+        dag_exec = await asyncio.wait_for(
+            execute_dag_retrieval(
+                dag=decision.dag,
+                user_id=user_id,
+                filename=filename,
+                search_type=search_type,
+                local_search_fn=cached_closed_search,
+                graph_search_fn=cached_graph_search,
+                web_search_fn=cached_open_search,
+            ),
+            timeout=15.0,
+        )
+        closed_results = dag_exec.closed_results
+        open_results = dag_exec.open_results
+    except asyncio.TimeoutError:
+        print("DAG retrieval timed out after 15s; continuing with partial/no sources.")
+        closed_results = []
+        open_results = []
 
     if closed_results:
         for r in closed_results:
@@ -2322,7 +2371,10 @@ async def hybrid_search_stream(
     ):
         print("📄 No useful PDF results — falling back to web search")
         try:
-            open_results = await asyncio.to_thread(cached_open_search, rewritten_query, top_k=3)
+            open_results = await asyncio.wait_for(
+                asyncio.to_thread(cached_open_search, rewritten_query, top_k=3),
+                timeout=12.0,
+            )
         except Exception as e:
             print(f"Web fallback error: {e}")
         if open_results:

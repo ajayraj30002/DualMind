@@ -396,3 +396,135 @@ def test_all_prompt_builders_enforce_conversational_closing_note():
         assert "CONVERSATIONAL CLOSING:" in text
     assert "follow-up" in prompt_rag.lower()
 
+
+def test_stream_gemini_api_fails_fast_on_timeout_and_skips_thought_parts(monkeypatch):
+    import json
+    import httpx
+
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", ["gemini-3.5-flash", "gemini-2.5-flash"])
+    monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 9e12)
+
+    assert hybrid._generation_config("gemini-4-flash", 0.2, 1024)["thinkingConfig"] == {"thinkingBudget": 0}
+
+    called_urls = []
+
+    class TimeoutStreamResponse:
+        async def __aenter__(self):
+            raise httpx.ReadTimeout("timed out waiting for first byte")
+
+        async def __aexit__(self, *args):
+            return False
+
+    class HealthyStreamResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_lines(self):
+            yield "data: " + json.dumps({
+                "candidates": [{
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "internal chain of thought"},
+                            {"text": "Ilya Sutskever co-founded OpenAI and SSI."},
+                        ]
+                    }
+                }]
+            })
+
+    class FakeAsyncClient:
+        def stream(self, method, url, headers=None, json=None):
+            called_urls.append(url)
+            if "gemini-3.5-flash" in url:
+                return TimeoutStreamResponse()
+            return HealthyStreamResponse()
+
+    monkeypatch.setattr(hybrid, "_get_async_httpx_client", lambda: FakeAsyncClient())
+
+    async def collect():
+        chunks = []
+        async for ch in hybrid._stream_gemini_api("gemini-3.5-flash", "sys", "tell me about ilya", api_key="AIzaFake"):
+            chunks.append(ch)
+        return "".join(chunks)
+
+    out = asyncio.run(collect())
+    assert out == "Ilya Sutskever co-founded OpenAI and SSI."
+    assert "internal chain of thought" not in out
+    assert not any("openai/chat/completions" in u for u in called_urls)
+    assert any("gemini-2.5-flash" in u for u in called_urls)
+
+
+def test_sse_latency_and_progressive_word_streaming_for_greeting_and_web(monkeypatch):
+    import json
+    import re
+    import time
+
+    # Measure routing + stream orchestration overhead for greeting and web search
+    async def burst_stream(system_prompt, user_prompt, temperature=0.2, max_tokens=1500, model=None):
+        yield "Ilya Sutskever is a computer scientist working on artificial intelligence research and Safe Superintelligence."
+
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", burst_stream)
+    monkeypatch.setattr(
+        hybrid,
+        "search_open_domain",
+        lambda q, top_k=4: [
+            {"title": "Ilya Sutskever Bio", "content": "AI researcher and SSI co-founder.", "url": "https://example.com", "score": 0.9}
+        ],
+    )
+    hybrid._query_cache.clear()
+    hybrid.get_cache_manager().clear_all()
+
+    async def measure(question: str):
+        t0 = time.perf_counter()
+        events = []
+        async for ev in hybrid.hybrid_search_stream(question=question, user_id="u_lat", search_type="hybrid"):
+            events.append((time.perf_counter() - t0, ev))
+        return events
+
+    greet_events = asyncio.run(measure("hi"))
+    assert greet_events[0][1]["type"] == "metadata"
+    assert greet_events[0][0] * 1000.0 < 50.0
+    assert greet_events[0][1]["routing_metadata"]["exit_stage"] == 0
+    assert greet_events[0][1]["routing_metadata"]["model_tier"] == "fast_workhorse"
+    assert greet_events[-1][1]["type"] == "done"
+
+    web_events = asyncio.run(measure("tell me about ilya sutskever"))
+    assert web_events[0][1]["type"] == "metadata"
+    assert web_events[0][0] * 1000.0 < 150.0
+    assert web_events[0][1]["search_type_used"] == "Web Search"
+    assert web_events[0][1]["routing_metadata"]["exit_stage"] < 3
+    assert web_events[-1][1]["type"] == "done"
+
+    # Verify large chunk splitting logic matches main.py SSE word-group emitter
+    big_chunk = web_events[1][1]["chunk"]
+    words = re.findall(r"\S+\s*|\s+", big_chunk)
+    emitted = ["".join(words[i : i + 2]) for i in range(0, len(words), 2)]
+    assert len(emitted) >= 5
+    assert "".join(emitted) == big_chunk
+
+
+def test_hybrid_candidates_respect_verified_model_service_catalog(monkeypatch):
+    from app.services.model_service import model_service
+
+    monkeypatch.setattr(
+        model_service,
+        "_cached_models",
+        [
+            {"id": "gemini-2.5-flash"},
+            {"id": "gemini-3.5-flash-lite"},
+            {"id": "gemini-3.1-pro-preview"},
+        ],
+    )
+    monkeypatch.setattr(model_service, "_unavailable_models", {"gemini-3.5-flash", "gemini-2.5-pro"})
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", [])
+    monkeypatch.setattr(hybrid, "_REJECTED_GEMINI_MODELS", set())
+
+    cands = hybrid._build_gemini_candidates("gemini-2.5-flash", "AIzaFakeLiveTest")
+    assert cands == ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]
+    assert "gemini-2.5-pro" not in cands
+    assert "gemini-3.5-flash" not in cands
+

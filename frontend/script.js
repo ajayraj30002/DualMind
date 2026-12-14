@@ -22,6 +22,7 @@ let pendingSignupEmail = null;
 let allSessions = [];
 let currentSelectedModel = localStorage.getItem('dualmind_model_preference') || 'auto';
 let availableModels = [];
+let modelsLoadedFromServer = false;
 let isIncognito = false;
 let cachedDiaryBlocks = {};
 
@@ -642,7 +643,39 @@ function createStreamingAssistantMessage(initialMode = null) {
     updateScrollBottomBtn();
 
     let accumulatedText = '';
+    let pendingQueue = '';
+    let rafTimer = null;
     let renderedAts = false;
+
+    const flushVisualText = () => {
+        textSpan.innerHTML = escapeHtml(accumulatedText).replace(/\n/g, '<br>');
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        updateScrollBottomBtn();
+    };
+
+    const scheduleDrain = () => {
+        if (rafTimer !== null) return;
+        const step = () => {
+            rafTimer = null;
+            if (renderedAts || !pendingQueue) return;
+            // Adaptive smooth pacing: letter/word cadence when queue is small, catches up fast on bursts
+            const qLen = pendingQueue.length;
+            let take = qLen > 180 ? Math.ceil(qLen / 5) : (qLen > 48 ? 6 : 3);
+            if (take < qLen) {
+                const spaceIdx = pendingQueue.indexOf(' ', take);
+                if (spaceIdx !== -1 && spaceIdx - take <= 5) {
+                    take = spaceIdx + 1;
+                }
+            }
+            accumulatedText += pendingQueue.slice(0, take);
+            pendingQueue = pendingQueue.slice(take);
+            flushVisualText();
+            if (pendingQueue) {
+                rafTimer = requestAnimationFrame(step);
+            }
+        };
+        rafTimer = requestAnimationFrame(step);
+    };
 
     return {
         messageEl: messageDiv,
@@ -650,14 +683,14 @@ function createStreamingAssistantMessage(initialMode = null) {
             badgeContainer.innerHTML = buildSourceBadge(searchType, routingMeta);
         },
         appendToken(token) {
-            if (renderedAts) return;
-            accumulatedText += token;
-            textSpan.innerHTML = escapeHtml(accumulatedText).replace(/\n/g, '<br>');
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-            updateScrollBottomBtn();
+            if (renderedAts || !token) return;
+            pendingQueue += token;
+            scheduleDrain();
         },
         renderAtsCard(atsData) {
             renderedAts = true;
+            pendingQueue = '';
+            if (rafTimer !== null) { cancelAnimationFrame(rafTimer); rafTimer = null; }
             if (cursorSpan.parentNode) cursorSpan.remove();
             bodyDiv.innerHTML = renderResumeScoreCard(atsData);
             badgeContainer.innerHTML = `<span class="src doc">Documents</span>`;
@@ -665,6 +698,11 @@ function createStreamingAssistantMessage(initialMode = null) {
             updateScrollBottomBtn();
         },
         async finalize(finalText, searchTypeUsed, resumeData, routingMeta = null) {
+            if (rafTimer !== null) { cancelAnimationFrame(rafTimer); rafTimer = null; }
+            if (pendingQueue) {
+                accumulatedText += pendingQueue;
+                pendingQueue = '';
+            }
             if (cursorSpan.parentNode) cursorSpan.remove();
             const textToUse = finalText || accumulatedText;
             const atsData = resumeData || tryParseResumeAnalysis(textToUse);
@@ -741,6 +779,9 @@ async function sendMessage() {
             const sessData = await sessRes.json();
             if (sessRes.ok && sessData.session) {
                 currentSessionId = sessData.session.id;
+                if (!isIncognito) {
+                    localStorage.setItem('dm_active_session_id', String(currentSessionId));
+                }
                 currentSessionDocuments = [];
                 // Prepend to allSessions smoothly without full reload/flicker
                 const newSessObj = {
@@ -778,8 +819,15 @@ async function sendMessage() {
         }
     }
 
-    // 5. Send message query to LLM via direct SSE HTTP stream
+    // 5. Send message query to LLM via direct SSE HTTP stream (with idle watchdog)
     let streamingMsg = null;
+    const sseAbort = new AbortController();
+    let sseIdleTimer = null;
+    const resetSseWatchdog = () => {
+        if (sseIdleTimer) clearTimeout(sseIdleTimer);
+        sseIdleTimer = setTimeout(() => sseAbort.abort(), 45000);
+    };
+    resetSseWatchdog();
     try {
         const streamUrl = `${API_URL}/chat/sessions/${currentSessionId}/messages/stream`;
         const res = await fetch(streamUrl, {
@@ -788,6 +836,7 @@ async function sendMessage() {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}`
             },
+            signal: sseAbort.signal,
             body: JSON.stringify({
                 question: text,
                 search_type: currentMode,
@@ -817,10 +866,12 @@ async function sendMessage() {
         let atsResult = null;
         let fullAnswer = '';
         let streamErrorMsg = '';
+        let receivedDone = false;
         const targetSessionId = currentSessionId;
 
         while (true) {
             const { value, done } = await reader.read();
+            resetSseWatchdog();
             if (value) {
                 buffer += decoder.decode(value, { stream: !done });
             } else if (done) {
@@ -832,7 +883,7 @@ async function sendMessage() {
 
             for (const line of lines) {
                 const trimmed = line.trim();
-                if (!trimmed.startsWith('data:')) continue;
+                if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) continue;
                 const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
                 if (!jsonStr) continue;
 
@@ -864,6 +915,7 @@ async function sendMessage() {
                             streamingMsg.renderAtsCard(atsResult);
                         }
                     } else if (event.type === 'done') {
+                        receivedDone = true;
                         if (event.full_answer) fullAnswer = event.full_answer;
                         if (event.resume_analysis) atsResult = event.resume_analysis;
                         if (event.routing_metadata) {
@@ -886,6 +938,10 @@ async function sendMessage() {
                 }
             }
             if (done) break;
+        }
+
+        if (!receivedDone && !fullAnswer.trim() && !atsResult && !streamErrorMsg) {
+            streamErrorMsg = 'Response stream ended unexpectedly. Please try again.';
         }
 
         hideTyping();
@@ -915,12 +971,16 @@ async function sendMessage() {
     } catch (err) {
         hideTyping();
         console.error('sendMessage stream error:', err);
+        const timeoutMsg = err?.name === 'AbortError'
+            ? '\u26a0\ufe0f Response timed out after 45s. Please try again.'
+            : '\u26a0\ufe0f Connection error. Please check if the server is running.';
         if (streamingMsg) {
-            await streamingMsg.finalize(null, currentMode, null);
+            await streamingMsg.finalize(timeoutMsg, currentMode, null);
         } else {
-            await addMessageToChat('assistant', 'Connection error. Please check if the server is running.');
+            await addMessageToChat('assistant', timeoutMsg);
         }
     } finally {
+        if (sseIdleTimer) clearTimeout(sseIdleTimer);
         if (sendBtn) sendBtn.disabled = false;
         updateSendButtonState();
         messageInput?.focus();
@@ -933,6 +993,9 @@ async function sendMessage() {
 async function loadSession(sessionId) {
     if (sessionId === currentSessionId) return;
     currentSessionId = sessionId;
+    if (!isIncognito && token !== 'demo_token') {
+        localStorage.setItem('dm_active_session_id', String(sessionId));
+    }
 
     try {
         if (token === 'demo_token') {
@@ -1068,15 +1131,31 @@ async function loadSessions(shouldSelectFirst = false) {
     try {
         const res = await fetch(`${API_URL}/chat/sessions`, { headers: { 'Authorization': `Bearer ${token}` } });
         if (res.status === 401) { doLogout(); return; }
+        if (!res.ok) {
+            if (!allSessions || allSessions.length === 0) {
+                sessionListDiv.innerHTML = '<div class="session-empty-state">Unable to load chats</div>';
+            }
+            return;
+        }
         const data = await res.json();
-        if (res.ok && data.sessions && data.sessions.length > 0) {
+        if (data && Array.isArray(data.sessions) && data.sessions.length > 0) {
             allSessions = data.sessions;
             renderSessionList(allSessions);
+            const savedActiveId = localStorage.getItem('dm_active_session_id');
+            if (!currentSessionId && savedActiveId) {
+                const matched = allSessions.find(s => String(s.id) === String(savedActiveId));
+                if (matched) {
+                    await loadSession(matched.id);
+                    return;
+                }
+                localStorage.removeItem('dm_active_session_id');
+            }
             if (shouldSelectFirst && !currentSessionId && allSessions[0]) {
                 await loadSession(allSessions[0].id);
             }
         } else {
             allSessions = [];
+            localStorage.removeItem('dm_active_session_id');
             sessionListDiv.innerHTML = '<div class="session-empty-state">No chats yet</div>';
         }
     } catch (err) {
@@ -1258,6 +1337,7 @@ async function deleteSessionFromSidebar(sessionId) {
 
 function startNewChat() {
     currentSessionId = null;
+    localStorage.removeItem('dm_active_session_id');
     currentSessionDocuments = [];
     if (chatTitleSpan) chatTitleSpan.innerText = 'New chat';
     if (fileBadge) fileBadge.classList.add('hidden');
@@ -1799,6 +1879,9 @@ function showChatUI() {
     currentSessionDocuments = [];
     if (chatTitleSpan) chatTitleSpan.innerText = 'New chat';
     clearMessages();
+    if (!modelsLoadedFromServer) {
+        loadAvailableModels(false);
+    }
 }
 
 function toggleForms(showRegister) {
@@ -2014,11 +2097,12 @@ async function loadAvailableModels(forceRefresh = false) {
         if (res.ok) {
             const data = await res.json();
             if (data.models && Array.isArray(data.models) && data.models.length > 0) {
+                modelsLoadedFromServer = true;
                 availableModels = data.models;
                 renderModelOptions(data.models, data.default);
                 if (noteEl) {
                     const readyCount = Math.max(data.models.length - 1, 1);
-                    noteEl.textContent = `${readyCount} models available`;
+                    noteEl.textContent = `${readyCount} verified models available`;
                 }
                 return;
             }

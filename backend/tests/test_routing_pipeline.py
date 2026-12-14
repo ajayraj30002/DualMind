@@ -294,3 +294,103 @@ def test_single_clause_queries_exit_before_stage3():
     fast_dec = fast_pipe.classify_and_plan(PipelineRequest(question="tell me about virat kohli"))
     assert fast_dec.exit_stage < 3
 
+
+def test_model_service_excludes_nonstandard_codename_models_from_flash_default(monkeypatch):
+    import io
+    import json
+    import urllib.request
+    from app.config import Config
+
+    svc = ModelService(ttl_seconds=300)
+    monkeypatch.setattr(Config, "get_gemini_key", lambda: "AIzaFakeKey")
+
+    fake_payload = json.dumps({
+        "models": [
+            {"name": "models/gemini-4-carbon", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.1-pro-preview", "supportedGenerationMethods": ["generateContent"]},
+        ]
+    }).encode("utf-8")
+
+    class FakeResp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: FakeResp(fake_payload))
+    catalog = svc.get_models(force_refresh=True)
+    ids = [m["id"] for m in catalog["models"]]
+    assert "gemini-4-carbon" not in ids
+    assert catalog["default"] == "gemini-3.5-flash"
+    assert svc.get_tier_mapping()["balanced_flagship"] == "gemini-3.5-flash"
+
+
+def test_auto_mode_routes_between_verified_api_key_models_only(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    from app.config import Config
+    from app.services.model_service import model_service
+
+    monkeypatch.setattr(Config, "get_gemini_key", lambda: "AIzaFakeLiveTest")
+    monkeypatch.setattr(model_service, "_cached_models", [])
+    monkeypatch.setattr(model_service, "_last_fetched", 0.0)
+    monkeypatch.setattr(model_service, "_unavailable_models", set())
+    monkeypatch.setattr(model_service, "_model_replacements", {})
+    monkeypatch.setattr(model_service, "_probe_cache", {})
+
+    catalog_payload = json.dumps({
+        "models": [
+            {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.1-pro-preview", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+        ]
+    }).encode("utf-8")
+
+    class FakeResp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    def fake_urlopen(req, timeout=8):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "/v1beta/models?" in url:
+            return FakeResp(catalog_payload)
+        # Simulate gemini-3.5-flash having quota limit: 0 and gemini-2.5-pro deprecated on this key
+        if "gemini-3.5-flash:" in url:
+            raise urllib.error.HTTPError(
+                url, 429, "Quota exceeded", {},
+                io.BytesIO(b'{"error":{"message":"Quota exceeded for metric, limit: 0"}}')
+            )
+        if "gemini-2.5-pro:" in url:
+            raise urllib.error.HTTPError(
+                url, 404, "Not found", {},
+                io.BytesIO(b'{"error":{"message":"models/gemini-2.5-pro is not found"}}')
+            )
+        return FakeResp(b'{"candidates":[]}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    cat = model_service.get_models(force_refresh=True)
+    fe_ids = [m["id"] for m in cat["models"]]
+
+    # FE dropdown ONLY exposes working verified models on the API key
+    assert "gemini-3.5-flash" not in fe_ids
+    assert "gemini-2.5-pro" not in fe_ids
+    assert set(fe_ids) == {"auto", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"}
+    assert cat["default"] == "gemini-2.5-flash"
+
+    # Auto mode actually routes between all 3 verified tiers of the API key
+    pipeline = IntentPipeline()
+    dec_fast = pipeline.classify_and_plan(PipelineRequest(question="hi", requested_model="auto"))
+    dec_web = pipeline.classify_and_plan(PipelineRequest(question="What is the current Nvidia stock price today?", requested_model="auto"))
+    dec_deep = pipeline.classify_and_plan(PipelineRequest(question="/graph compare vendor pricing", filename="report.pdf", requested_model="auto"))
+
+    assert dec_fast.resolved_model == "gemini-3.5-flash-lite"
+    assert dec_web.resolved_model == "gemini-2.5-flash"
+    assert dec_deep.resolved_model == "gemini-3.1-pro-preview"
+    assert len({dec_fast.resolved_model, dec_web.resolved_model, dec_deep.resolved_model}) == 3
+
