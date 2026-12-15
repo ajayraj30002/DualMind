@@ -17,24 +17,30 @@ os.environ.setdefault("DISABLE_SEMANTIC_ROUTER", "true")
 os.environ.setdefault("DISABLE_NEURAL_MEMORY_EMBED", "true")
 os.environ.setdefault("DISABLE_MODEL_WARMUP", "true")
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_ANON_KEY", "dummy-anon-key")
+os.environ.setdefault("SUPABASE_ANON_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.ZHVtbXktc2lnbmF0dXJl")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-sessions")
 
-# Stub optional runtime deps (supabase / bcrypt) if not installed in minimal unit environment
-if "supabase" not in sys.modules:
+# Stub optional runtime deps (supabase / bcrypt / jwt) only when absent in minimal environments
+try:
+    import supabase  # noqa: F401
+except ImportError:
     _sb = types.ModuleType("supabase")
     _sb.Client = object
     _sb.create_client = lambda *a, **kw: None
     sys.modules["supabase"] = _sb
 
-if "bcrypt" not in sys.modules:
+try:
+    import bcrypt  # noqa: F401
+except ImportError:
     _bc = types.ModuleType("bcrypt")
     _bc.checkpw = lambda *a, **kw: True
     _bc.hashpw = lambda *a, **kw: b"hashed"
     _bc.gensalt = lambda: b"salt"
     sys.modules["bcrypt"] = _bc
 
-if "jwt" not in sys.modules:
+try:
+    import jwt  # noqa: F401
+except ImportError:
     _jwt = types.ModuleType("jwt")
     _jwt.ExpiredSignatureError = type("ExpiredSignatureError", (Exception,), {})
     _jwt.InvalidTokenError = type("InvalidTokenError", (Exception,), {})

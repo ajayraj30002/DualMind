@@ -14,7 +14,7 @@ if str(BACKEND_DIR) not in sys.path:
 os.environ.setdefault("DISABLE_SEMANTIC_ROUTER", "true")
 os.environ.setdefault("DISABLE_NEURAL_MEMORY_EMBED", "true")
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_ANON_KEY", "dummy-anon-key")
+os.environ.setdefault("SUPABASE_ANON_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.ZHVtbXktc2lnbmF0dXJl")
 
 if "app.rag.closed_domain" not in sys.modules:
     _cd = types.ModuleType("app.rag.closed_domain")
