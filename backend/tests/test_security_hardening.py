@@ -173,6 +173,7 @@ def test_generate_otp_format_and_missing_jwt_secret(monkeypatch):
     assert len(otp) == 6 and otp.isdigit() and 100000 <= int(otp) <= 999999
 
     monkeypatch.setattr(auth.Config, "JWT_SECRET_KEY", None)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
     with pytest.raises(HTTPException) as exc_info:
         auth.create_access_token({"sub": "u1", "email": "u1@example.com"})
     assert exc_info.value.status_code == 500

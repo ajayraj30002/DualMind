@@ -36,7 +36,8 @@ _OTP_MAX_FAILURES = 5
 
 
 def _require_jwt_secret() -> str:
-    secret = Config.JWT_SECRET_KEY
+    env_secret = (os.getenv("JWT_SECRET_KEY") or "").strip().strip('"').strip("'") or None
+    secret = Config.JWT_SECRET_KEY or env_secret
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
