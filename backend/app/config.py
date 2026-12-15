@@ -1,4 +1,6 @@
 import os
+import re
+from typing import Any
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -37,6 +39,22 @@ def _resolve_gemini_key() -> str | None:
                     return cleaned
 
     return None
+
+_SECRET_PATTERNS = (
+    (re.compile(r"AIza[A-Za-z0-9_\-]{16,}"), "[REDACTED_KEY]"),
+    (re.compile(r"([?&]key=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+", re.IGNORECASE), r"\1[REDACTED]"),
+)
+
+
+def sanitize_error_message(message: Any) -> str:
+    """Redact API keys, URL key parameters, and Bearer tokens from error strings."""
+    text = str(message) if message is not None else ""
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
 
 class Config:
     @classmethod

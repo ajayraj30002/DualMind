@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Optional, List, Dict, Any
-from fastapi import BackgroundTasks, FastAPI, UploadFile, File, HTTPException, Depends, status
+from fastapi import BackgroundTasks, FastAPI, Request, UploadFile, File, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from .rag.hybrid import hybrid_search, hybrid_search_stream
@@ -15,7 +15,7 @@ import time
 from .vector_store import process_and_store_pdf
 from supabase import create_client, Client
 import bcrypt
-from .config import Config
+from .config import Config, sanitize_error_message
 from .models.schemas import (
     SignUpRequest, SignUpResponse, 
     SignInRequest, SignInResponse,
@@ -29,6 +29,7 @@ from .models.schemas import (
 from .auth import (
     create_access_token, create_refresh_token, get_current_user, supabase,
     generate_otp, send_otp_email, store_otp, verify_otp, verify_refresh_token,
+    check_signin_rate_limit, record_signin_failure, clear_signin_failures, revoke_refresh_token,
 )
 from .services.model_service import model_service
 
@@ -262,13 +263,18 @@ async def resend_otp(request: ResendOTPRequest):
     }
 
 @app.post("/auth/signin")
-async def signin(request: SignInRequest):
+@app.post("/auth/signin")
+async def signin(request: SignInRequest, http_request: Request):
     """
     Sign in existing user.
     Returns error if user doesn't exist or password is wrong.
     """
+    client_host = http_request.client.host if http_request.client else "unknown"
+    rate_key = f"{request.email.strip().lower()}:{client_host}"
+    check_signin_rate_limit(rate_key)
     response = supabase.table("users").select("*").eq("email", request.email).execute()
     if not response.data:
+        record_signin_failure(rate_key)
         raise HTTPException(
             status_code=401, 
             detail="Account not found. Please sign up first."
@@ -277,11 +283,13 @@ async def signin(request: SignInRequest):
     user = response.data[0]
     
     if not bcrypt.checkpw(request.password.encode('utf-8'), user["hashed_password"].encode('utf-8')):
+        record_signin_failure(rate_key)
         raise HTTPException(
             status_code=401, 
             detail="Invalid password. Please try again."
         )
     
+    clear_signin_failures(rate_key)
     access_token = create_access_token(data={"sub": user["id"], "email": user["email"]})
     refresh_token = create_refresh_token(data={"sub": user["id"], "email": user["email"]})
     
@@ -296,7 +304,7 @@ async def signin(request: SignInRequest):
 @app.post("/auth/refresh", response_model=RefreshTokenResponse)
 async def refresh_session_token(request: RefreshTokenRequest):
     """Exchange a valid refresh token for a fresh short-lived access token and rotated refresh token."""
-    user_info = verify_refresh_token(request.refresh_token)
+    user_info = verify_refresh_token(request.refresh_token, consume=True)
     payload = {"sub": user_info["user_id"], "email": user_info["email"]}
     return RefreshTokenResponse(
         access_token=create_access_token(data=payload),
@@ -304,6 +312,14 @@ async def refresh_session_token(request: RefreshTokenRequest):
         user_id=user_info["user_id"],
         email=user_info["email"],
     )
+
+
+@app.post("/auth/logout")
+async def logout_session(request: Optional[RefreshTokenRequest] = None):
+    """Revoke refresh token on sign-out."""
+    if request and request.refresh_token:
+        revoke_refresh_token(request.refresh_token)
+    return {"message": "Logged out"}
 
 @app.get("/auth/me")
 async def get_me(current_user: dict = Depends(get_current_user)):
@@ -470,16 +486,32 @@ async def rename_session(session_id: str, title: str, current_user: dict = Depen
     except Exception as e:
         raise HTTPException(500, f"Failed to rename session: {str(e)}")
 
+def _assert_session_owner(session_id: str, user_id: str) -> None:
+    session = (
+        supabase.table("chat_sessions")
+        .select("id")
+        .eq("id", session_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not session.data:
+        raise HTTPException(404, "Session not found")
+
+
 @app.delete("/chat/sessions/{session_id}")
 async def delete_session(session_id: str, current_user: dict = Depends(get_current_user)):
     try:
+        _assert_session_owner(session_id, current_user["user_id"])
         supabase.table("chat_messages").delete().eq("session_id", session_id).execute()
         supabase.table("chat_sessions").delete().eq("id", session_id).eq("user_id", current_user["user_id"]).execute()
         with _SESSION_CACHE_LOCK:
             _SESSION_CONTEXT_CACHE.pop(session_id, None)
         return {"message": "Session deleted"}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(500, f"Failed to delete session: {str(e)}")
+        raise HTTPException(500, f"Failed to delete session: {sanitize_error_message(e)}")
 
 @app.get("/chat/sessions/{session_id}/messages")
 async def get_messages(session_id: str, current_user: dict = Depends(get_current_user)):
@@ -951,8 +983,8 @@ async def send_message_stream(
                 yield f"data: {json.dumps(event)}\n\n"
 
         except Exception as err:
-            print(f"Error during streaming event generation: {err}")
-            err_event = {"type": "error", "message": str(err)}
+            print(f"Error during streaming event generation: {sanitize_error_message(err)}")
+            err_event = {"type": "error", "message": sanitize_error_message(err)}
             yield f"data: {json.dumps(err_event)}\n\n"
         finally:
             if not producer_task.done():
@@ -1002,6 +1034,7 @@ async def send_message_stream(
 @app.post("/chat/sessions/{session_id}/attach")
 async def attach_document(session_id: str, filename: str, current_user: dict = Depends(get_current_user)):
     try:
+        _assert_session_owner(session_id, current_user["user_id"])
         doc = supabase.table("user_documents")\
             .select("id")\
             .eq("user_id", current_user["user_id"])\
@@ -1116,6 +1149,16 @@ async def upload_pdf(
     if session_id:
         def _link_session_doc():
             try:
+                sess = (
+                    supabase.table("chat_sessions")
+                    .select("id")
+                    .eq("id", session_id)
+                    .eq("user_id", current_user["user_id"])
+                    .limit(1)
+                    .execute()
+                )
+                if not sess.data:
+                    return
                 doc = (
                     supabase.table("user_documents")
                     .select("id")
@@ -1145,7 +1188,7 @@ async def upload_pdf(
         await asyncio.to_thread(_link_session_doc)
         with _SESSION_CACHE_LOCK:
             entry = _SESSION_CONTEXT_CACHE.get(session_id)
-            if entry and safe_filename not in entry.get("docs", []):
+            if entry and entry.get("user_id") == str(current_user["user_id"]) and safe_filename not in entry.get("docs", []):
                 entry.setdefault("docs", []).append(safe_filename)
 
     background_tasks.add_task(_background_enrich_ontology, current_user["user_id"], safe_filename)
@@ -1210,7 +1253,11 @@ async def get_ontology_state(current_user: dict = Depends(get_current_user)):
     from .rag.ontology import get_ontology_registry
 
     state = get_ontology_registry().get_state_snapshot()
-    return state.model_dump()
+    data = state.model_dump()
+    for cand in (data.get("candidates") or {}).values():
+        if isinstance(cand, dict):
+            cand["source_documents"] = []
+    return data
 
 
 # ========== MEMORY & CONTEXT ENGINE ENDPOINTS ==========

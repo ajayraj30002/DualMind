@@ -5,7 +5,9 @@ from datetime import datetime, timedelta
 import jwt
 import bcrypt
 import smtplib
-import random
+import secrets
+import threading
+import time
 import os
 import uuid
 from email.mime.text import MIMEText
@@ -23,13 +25,93 @@ SMTP_APP_PASSWORD = Config.SMTP_APP_PASSWORD
 SMTP_HOST = Config.SMTP_HOST
 SMTP_PORT = Config.SMTP_PORT
 
+_AUTH_LOCK = threading.Lock()
+_REVOKED_REFRESH_JTIS: dict[str, float] = {}
+_SIGNIN_FAILURES: dict[str, list[float]] = {}
+_OTP_FAILURES: dict[str, int] = {}
+
+_SIGNIN_WINDOW_SECONDS = 300.0
+_SIGNIN_MAX_FAILURES = 10
+_OTP_MAX_FAILURES = 5
+
+
+def _require_jwt_secret() -> str:
+    secret = Config.JWT_SECRET_KEY
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Authentication secret is not configured",
+        )
+    return secret
+
+
+def _prune_revoked_jtis_locked(now: float) -> None:
+    expired = [jti for jti, exp in _REVOKED_REFRESH_JTIS.items() if exp <= now]
+    for jti in expired:
+        _REVOKED_REFRESH_JTIS.pop(jti, None)
+
+
+def revoke_refresh_jti(jti: str | None, exp: float | int | None = None) -> None:
+    if not jti:
+        return
+    now = time.time()
+    ttl_default = now + (Config.JWT_REFRESH_EXPIRY_DAYS * 86400)
+    exp_ts = float(exp) if isinstance(exp, (int, float)) else ttl_default
+    with _AUTH_LOCK:
+        _prune_revoked_jtis_locked(now)
+        _REVOKED_REFRESH_JTIS[jti] = exp_ts
+
+
+def revoke_refresh_token(refresh_token: str | None) -> None:
+    if not refresh_token:
+        return
+    try:
+        payload = jwt.decode(
+            refresh_token,
+            _require_jwt_secret(),
+            algorithms=[Config.JWT_ALGORITHM],
+            options={"verify_exp": False},
+        )
+        if payload.get("type") == "refresh":
+            revoke_refresh_jti(payload.get("jti"), payload.get("exp"))
+    except Exception:
+        pass
+
+
+def check_signin_rate_limit(rate_key: str) -> None:
+    now = time.time()
+    with _AUTH_LOCK:
+        attempts = [t for t in _SIGNIN_FAILURES.get(rate_key, []) if now - t < _SIGNIN_WINDOW_SECONDS]
+        if attempts:
+            _SIGNIN_FAILURES[rate_key] = attempts
+        else:
+            _SIGNIN_FAILURES.pop(rate_key, None)
+        if len(attempts) >= _SIGNIN_MAX_FAILURES:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed sign-in attempts. Please wait a few minutes and try again.",
+            )
+
+
+def record_signin_failure(rate_key: str) -> None:
+    now = time.time()
+    with _AUTH_LOCK:
+        attempts = [t for t in _SIGNIN_FAILURES.get(rate_key, []) if now - t < _SIGNIN_WINDOW_SECONDS]
+        attempts.append(now)
+        _SIGNIN_FAILURES[rate_key] = attempts
+
+
+def clear_signin_failures(rate_key: str) -> None:
+    with _AUTH_LOCK:
+        _SIGNIN_FAILURES.pop(rate_key, None)
+
 
 def create_access_token(data: dict) -> str:
     """Create short-lived JWT access token"""
     to_encode = data.copy()
     expire = datetime.utcnow() + timedelta(minutes=Config.JWT_EXPIRY_MINUTES)
     to_encode.update({"exp": expire, "type": "access"})
-    return jwt.encode(to_encode, Config.JWT_SECRET_KEY, algorithm=Config.JWT_ALGORITHM)
+    return jwt.encode(to_encode, _require_jwt_secret(), algorithm=Config.JWT_ALGORITHM)
 
 
 def create_refresh_token(data: dict) -> str:
@@ -37,7 +119,7 @@ def create_refresh_token(data: dict) -> str:
     to_encode = data.copy()
     expire = datetime.utcnow() + timedelta(days=Config.JWT_REFRESH_EXPIRY_DAYS)
     to_encode.update({"exp": expire, "type": "refresh", "jti": uuid.uuid4().hex})
-    return jwt.encode(to_encode, Config.JWT_SECRET_KEY, algorithm=Config.JWT_ALGORITHM)
+    return jwt.encode(to_encode, _require_jwt_secret(), algorithm=Config.JWT_ALGORITHM)
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
@@ -47,7 +129,7 @@ def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)) 
     try:
         payload = jwt.decode(
             token,
-            Config.JWT_SECRET_KEY,
+            _require_jwt_secret(),
             algorithms=[Config.JWT_ALGORITHM]
         )
         if payload.get("type") == "refresh":
@@ -106,15 +188,16 @@ def get_current_user(payload: dict = Depends(verify_token)) -> dict:
             detail="Authentication error"
         )
     
+    # verified user returned
     return {"user_id": user_id, "email": email}
 
 
-def verify_refresh_token(refresh_token: str) -> dict:
+def verify_refresh_token(refresh_token: str, consume: bool = False) -> dict:
     """Validate a refresh token and confirm the user still exists and is verified."""
     try:
         payload = jwt.decode(
             refresh_token,
-            Config.JWT_SECRET_KEY,
+            _require_jwt_secret(),
             algorithms=[Config.JWT_ALGORITHM],
         )
     except jwt.ExpiredSignatureError:
@@ -124,6 +207,14 @@ def verify_refresh_token(refresh_token: str) -> dict:
 
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token type")
+
+    jti = payload.get("jti")
+    if jti:
+        now = time.time()
+        with _AUTH_LOCK:
+            _prune_revoked_jtis_locked(now)
+            if jti in _REVOKED_REFRESH_JTIS:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token has been revoked")
 
     user_id = payload.get("sub")
     email = payload.get("email")
@@ -140,7 +231,10 @@ def verify_refresh_token(refresh_token: str) -> dict:
         raise
     except Exception:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh authentication error")
+    if consume and jti:
+        revoke_refresh_jti(jti, payload.get("exp"))
 
+    # verified user returned
     return {"user_id": user_id, "email": email}
 
 
@@ -148,7 +242,7 @@ def verify_refresh_token(refresh_token: str) -> dict:
 
 def generate_otp() -> str:
     """Generate a 6-digit OTP"""
-    return f"{random.randint(100000, 999999)}"
+    return f"{secrets.randbelow(900000) + 100000}"
 
 
 def send_otp_email(to_email: str, otp: str, full_name: str = "") -> bool:
@@ -200,6 +294,8 @@ def store_otp(email: str, otp: str, full_name: str = "", hashed_password: str = 
             "hashed_password": hashed_password,
             "expires_at": expires_at
         }).execute()
+        with _AUTH_LOCK:
+            _OTP_FAILURES.pop(email.lower(), None)
         return True
     except Exception as e:
         print(f"Store OTP error: {e}")
@@ -212,13 +308,25 @@ def verify_otp(email: str, otp: str) -> bool:
         response = supabase.table("otp_verifications")\
             .select("*")\
             .eq("email", email)\
-            .eq("otp", otp)\
+            .eq("email", email)\
             .execute()
         
         if not response.data:
             return False
         
         record = response.data[0]
+        if not secrets.compare_digest(str(record.get("otp", "")), str(otp)):
+            email_key = email.lower()
+            with _AUTH_LOCK:
+                failures = _OTP_FAILURES.get(email_key, 0) + 1
+                _OTP_FAILURES[email_key] = failures
+            if failures >= _OTP_MAX_FAILURES:
+                supabase.table("otp_verifications").delete().eq("email", email).execute()
+                with _AUTH_LOCK:
+                    _OTP_FAILURES.pop(email_key, None)
+            return False
+        with _AUTH_LOCK:
+            _OTP_FAILURES.pop(email.lower(), None)
         expires_at = datetime.fromisoformat(record["expires_at"])
         
         if datetime.utcnow() > expires_at:
@@ -260,6 +368,8 @@ def create_user_from_otp(email: str) -> dict:
             "is_verified": True,
             "created_at": datetime.utcnow().isoformat()
         }).execute()
+        with _AUTH_LOCK:
+            _OTP_FAILURES.pop(email.lower(), None)
         
         if response.data:
             # Delete OTP record after successful user creation

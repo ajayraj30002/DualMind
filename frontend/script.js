@@ -1619,22 +1619,27 @@ function renderResumeScoreCard(data) {
         return `<div class="ats-error">Unable to analyze resume. Please try again.</div>`;
     }
 
-    const overall = data.overall_score || 0;
+    const clampScore = (val) => {
+        const n = Number(val);
+        return Number.isFinite(n) ? Math.max(0, Math.min(10, Math.round(n * 10) / 10)) : 0;
+    };
+    const overall = clampScore(data.overall_score);
     const overallColor = getScoreColor(overall);
-    const overallLabel = getScoreLabel(overall);
+    const overallLabel = escapeHtml(getScoreLabel(overall));
     const circumference = 2 * Math.PI * 45;
     const offset = circumference - (overall / 10) * circumference;
 
     let sectionsHtml = '';
     if (data.sections && data.sections.length > 0) {
         for (const section of data.sections) {
-            const sColor = getScoreColor(section.score);
-            const barWidth = (section.score / 10) * 100;
+            const secScore = clampScore(section.score);
+            const sColor = getScoreColor(secScore);
+            const barWidth = (secScore / 10) * 100;
             sectionsHtml += `
                 <div class="ats-section-card">
                     <div class="ats-section-header">
                         <div class="ats-section-title"><span>${escapeHtml(section.name)}</span></div>
-                        <div class="ats-section-score" style="color: ${sColor}">${section.score}/10</div>
+                        <div class="ats-section-score" style="color: ${sColor}">${secScore}/10</div>
                     </div>
                     <div class="ats-bar-track"><div class="ats-bar-fill" style="width: ${barWidth}%; background: ${sColor}"></div></div>
                     <p class="ats-section-feedback">${escapeHtml(section.feedback)}</p>

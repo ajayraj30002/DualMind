@@ -132,7 +132,7 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
 
         from .services.model_service import model_service
         model_id = model_service.resolve_tier_model("fast_workhorse")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
         body = {
             "contents": [{
                 "role": "user",
@@ -143,14 +143,20 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
             }],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
         }
-        resp = httpx.post(url, json=body, timeout=30.0)
+        resp = httpx.post(
+            url,
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+            json=body,
+            timeout=30.0,
+        )
         if resp.status_code == 200:
             cands = resp.json().get("candidates") or []
             if cands:
                 parts = (cands[0].get("content") or {}).get("parts") or []
                 return "\n".join(p.get("text", "") for p in parts if not p.get("thought") and p.get("text")).strip()
     except Exception as exc:
-        print(f"Gemini PDF extraction fallback error: {exc}", flush=True)
+        from .config import sanitize_error_message
+        print(f"Gemini PDF extraction fallback error: {sanitize_error_message(exc)}", flush=True)
     return ""
 
 

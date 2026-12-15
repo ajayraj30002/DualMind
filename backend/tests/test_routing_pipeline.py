@@ -358,7 +358,7 @@ def test_auto_mode_routes_between_verified_api_key_models_only(monkeypatch):
 
     def fake_urlopen(req, timeout=8):
         url = req.full_url if hasattr(req, "full_url") else str(req)
-        if "/v1beta/models?" in url:
+        if url.rstrip("/").endswith("/v1beta/models") or "/v1beta/models?" in url:
             return FakeResp(catalog_payload)
         # Simulate gemini-3.5-flash having quota limit: 0 and gemini-2.5-pro deprecated on this key
         if "gemini-3.5-flash:" in url:

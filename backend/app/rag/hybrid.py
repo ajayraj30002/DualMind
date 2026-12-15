@@ -28,7 +28,7 @@ except ImportError:
 
 from .dag_executor import execute_dag_retrieval
 from .graph_rag import search_graph_rag
-from ..config import Config
+from ..config import Config, sanitize_error_message
 
 def _normalize_gemini_model(model: Optional[str]) -> str:
     """Map user/internal model string to an active Gemini model ID (auto-upgrading retired 1.5 aliases)."""
@@ -167,9 +167,9 @@ def _get_dynamic_gemini_models(api_key: str, force_refresh: bool = False) -> Lis
 
     discovered: List[str] = []
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
         with httpx.Client(timeout=8.0) as client:
-            resp = client.get(url)
+            resp = client.get(url, headers={"x-goog-api-key": api_key})
             if resp.status_code == 200:
                 data = resp.json()
                 for m in data.get("models", []):
@@ -186,7 +186,7 @@ def _get_dynamic_gemini_models(api_key: str, force_refresh: bool = False) -> Lis
                         ):
                             discovered.append(m_id)
     except Exception as e:
-        print(f"Warning: Dynamic Gemini models discovery error: {e}")
+        print(f"Warning: Dynamic Gemini models discovery error: {sanitize_error_message(e)}")
 
     discovered_sorted = sorted(set(discovered), key=_dynamic_model_sort_key, reverse=True)
     ordered: List[str] = list(discovered_sorted)
@@ -381,7 +381,7 @@ def _call_gemini_api(
 ) -> Optional[str]:
     """
     Call Google Gemini API using httpx with persistent connection pooling and multi-endpoint resilience:
-      Tier 1: Native Gemini REST endpoint (/v1beta/models/<model>:generateContent?key=<key>)
+      Tier 1: Native Gemini REST endpoint (/v1beta/models/<model>:generateContent)
               with structured system_instruction and x-goog-api-key header
       Tier 2: OpenAI-compatible endpoint (/v1beta/openai/chat/completions)
       Tier 3: Native Gemini REST endpoint with combined prompt fallback
@@ -400,9 +400,10 @@ def _call_gemini_api(
 
     def _record_err(target_m: str, msg: str) -> None:
         nonlocal primary_err, last_err
-        last_err = msg
+        clean_msg = sanitize_error_message(msg)
+        last_err = clean_msg
         if not primary_err:
-            primary_err = f"[{target_m}] {msg}"
+            primary_err = f"[{target_m}] {clean_msg}"
 
     idx = 0
     while idx < len(candidate_models):
@@ -413,7 +414,7 @@ def _call_gemini_api(
         # ── Tier 1: Native Gemini REST endpoint (v1beta generateContent) ──
         for allow_tc in (True, False):
             try:
-                url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={key}"
+                url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
                 headers = {
                     "Content-Type": "application/json",
                     "x-goog-api-key": key,
@@ -462,7 +463,7 @@ def _call_gemini_api(
                     break
             except Exception as err:
                 _record_err(target_model, str(err))
-                print(f"Gemini native REST ({target_model}) error: {err}")
+                print(f"Gemini native REST ({target_model}) error: {sanitize_error_message(err)}")
                 break
 
         if model_unavailable:
@@ -503,11 +504,11 @@ def _call_gemini_api(
                     break
         except Exception as err:
             _record_err(target_model, str(err))
-            print(f"Gemini OpenAI endpoint ({target_model}) error: {err}")
+            print(f"Gemini OpenAI endpoint ({target_model}) error: {sanitize_error_message(err)}")
 
         # ── Tier 3: Native Gemini REST endpoint (v1beta combined prompt fallback) ──
         try:
-            url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={key}"
+            url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
             headers = {
                 "Content-Type": "application/json",
                 "x-goog-api-key": key,
@@ -540,7 +541,7 @@ def _call_gemini_api(
                     break
         except Exception as err:
             _record_err(target_model, str(err))
-            print(f"Gemini native combined ({target_model}) error: {err}")
+            print(f"Gemini native combined ({target_model}) error: {sanitize_error_message(err)}")
 
     reported_err = primary_err or last_err
     _last_llm_error = f"Google Gemini API error: {reported_err}" if reported_err else "Failed to get response from Gemini endpoints."
@@ -645,7 +646,7 @@ def _call_structured_tool_turn(
     if gemini_key:
         clean_model = _build_gemini_candidates(model or Config.LLM_MODEL, gemini_key)[0]
         client = _get_httpx_client()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={gemini_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
         body: Dict[str, Any] = {
             "contents": contents,
             "generationConfig": _generation_config(clean_model, temperature, max_tokens),
@@ -677,7 +678,7 @@ def _call_structured_tool_turn(
                             })
                     return {"text": "".join(texts).strip(), "tool_calls": calls}
         except Exception as exc:
-            print(f"Structured Gemini turn error: {exc}")
+            print(f"Structured Gemini turn error: {sanitize_error_message(exc)}")
 
     # Last-resort plain text fallback
     flat_user = "\n\n".join(
@@ -850,8 +851,8 @@ async def _stream_gemini_api(
         # ── Primary: Native Gemini SSE (lowest latency + native thinkingConfig support) ──
         for allow_tc in (True, False):
             try:
-                url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse&key={key}"
-                headers = {"Content-Type": "application/json"}
+                url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse"
+                headers = {"Content-Type": "application/json", "x-goog-api-key": key}
                 native_body: Dict[str, Any] = {
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                     "generationConfig": _generation_config(
@@ -916,8 +917,8 @@ async def _stream_gemini_api(
                 stream_errored = True
                 rate_or_timeout = True
                 if not _last_llm_error:
-                    _last_llm_error = f"Google Gemini stream error: [{target_model}] {err}"
-                print(f"Gemini native stream error ({target_model}): {err}")
+                    _last_llm_error = f"Google Gemini stream error: [{target_model}] {sanitize_error_message(err)}"
+                print(f"Gemini native stream error ({target_model}): {sanitize_error_message(err)}")
                 break
 
         # Handle mid-stream recitation/interruption instead of returning half a sentence

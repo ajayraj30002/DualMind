@@ -275,9 +275,13 @@ class ModelService:
             "generationConfig": {"maxOutputTokens": 1, "temperature": 0.0},
         }).encode("utf-8")
         req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent",
             data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": "DualMind/1.0"},
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "DualMind/1.0",
+                "x-goog-api-key": api_key,
+            },
             method="POST",
         )
         result: Optional[bool]
@@ -327,15 +331,16 @@ class ModelService:
         raw_models = []
         try:
             req = urllib.request.Request(
-                f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
-                headers={"User-Agent": "DualMind/1.0"},
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                headers={"User-Agent": "DualMind/1.0", "x-goog-api-key": api_key},
             )
             with urllib.request.urlopen(req, timeout=8) as res:
                 if res.status == 200:
                     body = json.loads(res.read().decode("utf-8"))
                     raw_models = body.get("models", [])
         except Exception as err:
-            logger.info(f"Gemini API models list failed ({err}); using curated Gemini models.")
+            from ..config import sanitize_error_message
+            logger.info(f"Gemini API models list failed ({sanitize_error_message(err)}); using curated Gemini models.")
             return [m for m in FALLBACK_GEMINI_MODELS if m["id"] not in self._unavailable_models] or list(FALLBACK_GEMINI_MODELS)
 
         if not raw_models:
