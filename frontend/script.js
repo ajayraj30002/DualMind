@@ -130,6 +130,13 @@ function getUserDisplayName() {
     return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
 }
 
+function getTimeGreeting(name = null) {
+    const hour = new Date().getHours();
+    const prefix = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 17 ? 'Good afternoon' : 'Good evening';
+    const first = (name !== null ? name : getUserDisplayName()).trim();
+    return first ? `${prefix}, ${first}` : prefix;
+}
+
 function syncEmptyState(isEmpty) {
     const stage = document.getElementById('chatStageScroll');
     if (stage) stage.classList.toggle('is-empty', Boolean(isEmpty));
