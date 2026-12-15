@@ -74,6 +74,11 @@ def _warmup_model_catalog():
             get_stage1_router()._init_if_needed()
         except Exception:
             pass
+        try:
+            from .vector_store import _get_embedding_model
+            _get_embedding_model()
+        except Exception:
+            pass
         if Config.get_gemini_key():
             try:
                 model_service.get_models(force_refresh=True)

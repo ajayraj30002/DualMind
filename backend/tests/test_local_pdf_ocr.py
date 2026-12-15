@@ -158,3 +158,31 @@ def test_document_text_ram_cache_and_deferred_graph_on_upload(monkeypatch, tmp_p
         assert seen_calls["bg_args"] == ("u_up_1", "sample.pdf")
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_startup_warmup_preloads_embedding_model(monkeypatch):
+    from app import main
+
+    called = {"emb": False}
+
+    def fake_get_emb():
+        called["emb"] = True
+        return object()
+
+    monkeypatch.setenv("DISABLE_MODEL_WARMUP", "false")
+    monkeypatch.setattr(vector_store, "_get_embedding_model", fake_get_emb)
+    monkeypatch.setattr(main.Config, "get_gemini_key", classmethod(lambda cls: None))
+
+    threads = []
+    orig_thread = main.threading.Thread
+
+    def capture_thread(*a, **kw):
+        t = orig_thread(*a, **kw)
+        threads.append(t)
+        return t
+
+    monkeypatch.setattr(main.threading, "Thread", capture_thread)
+    main._warmup_model_catalog()
+    for t in threads:
+        t.join(timeout=5.0)
+    assert called["emb"] is True
