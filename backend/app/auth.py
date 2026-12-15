@@ -7,6 +7,7 @@ import bcrypt
 import smtplib
 import random
 import os
+import uuid
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from .config import Config
@@ -24,16 +25,23 @@ SMTP_PORT = Config.SMTP_PORT
 
 
 def create_access_token(data: dict) -> str:
-    """Create JWT access token"""
+    """Create short-lived JWT access token"""
     to_encode = data.copy()
     expire = datetime.utcnow() + timedelta(minutes=Config.JWT_EXPIRY_MINUTES)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, Config.JWT_SECRET_KEY, algorithm=Config.JWT_ALGORITHM)
-    return encoded_jwt
+    to_encode.update({"exp": expire, "type": "access"})
+    return jwt.encode(to_encode, Config.JWT_SECRET_KEY, algorithm=Config.JWT_ALGORITHM)
+
+
+def create_refresh_token(data: dict) -> str:
+    """Create rotating JWT refresh token for silent session renewal"""
+    to_encode = data.copy()
+    expire = datetime.utcnow() + timedelta(days=Config.JWT_REFRESH_EXPIRY_DAYS)
+    to_encode.update({"exp": expire, "type": "refresh", "jti": uuid.uuid4().hex})
+    return jwt.encode(to_encode, Config.JWT_SECRET_KEY, algorithm=Config.JWT_ALGORITHM)
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
-    """Verify JWT token and return user data"""
+    """Verify short-lived JWT access token and return user payload"""
     token = credentials.credentials
     
     try:
@@ -42,6 +50,12 @@ def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)) 
             Config.JWT_SECRET_KEY,
             algorithms=[Config.JWT_ALGORITHM]
         )
+        if payload.get("type") == "refresh":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token type",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         return payload
     except jwt.ExpiredSignatureError:
         raise HTTPException(
@@ -92,6 +106,41 @@ def get_current_user(payload: dict = Depends(verify_token)) -> dict:
             detail="Authentication error"
         )
     
+    return {"user_id": user_id, "email": email}
+
+
+def verify_refresh_token(refresh_token: str) -> dict:
+    """Validate a refresh token and confirm the user still exists and is verified."""
+    try:
+        payload = jwt.decode(
+            refresh_token,
+            Config.JWT_SECRET_KEY,
+            algorithms=[Config.JWT_ALGORITHM],
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+
+    if payload.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token type")
+
+    user_id = payload.get("sub")
+    email = payload.get("email")
+    if not user_id or not email:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token payload")
+
+    try:
+        response = supabase.table("users").select("*").eq("id", user_id).execute()
+        if not response.data:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+        if response.data[0].get("is_verified") is False:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is not verified")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh authentication error")
+
     return {"user_id": user_id, "email": email}
 
 

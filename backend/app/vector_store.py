@@ -2,28 +2,73 @@ import math
 import os
 import re
 from collections import Counter
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 import base64
 
 import httpx
-from pypdf import PdfReader
-from sentence_transformers import SentenceTransformer
-from supabase import create_client
+import numpy as np
+
+try:
+    import pymupdf as fitz
+except ImportError:
+    fitz = None
+
+try:
+    from pypdf import PdfReader
+except ImportError:
+    PdfReader = None
+
+try:
+    from sentence_transformers import SentenceTransformer
+except ImportError:
+    SentenceTransformer = None
+
+try:
+    from supabase import create_client
+except ImportError:
+    create_client = None
 
 from .config import Config
 
 _embedding_model = None
+_embedding_lock = threading.Lock()
+_ocr_engine = None
+_ocr_lock = threading.Lock()
+
 
 def _get_embedding_model():
     global _embedding_model
     if _embedding_model is None:
-        print("Loading embedding model (paraphrase-MiniLM-L3-v2)...", flush=True)
-        _embedding_model = SentenceTransformer("paraphrase-MiniLM-L3-v2")
-        print("Small model loaded successfully", flush=True)
+        with _embedding_lock:
+            if _embedding_model is None:
+                if SentenceTransformer is None:
+                    raise RuntimeError("sentence-transformers is not installed")
+                print("Loading embedding model (paraphrase-MiniLM-L3-v2)...", flush=True)
+                _embedding_model = SentenceTransformer("paraphrase-MiniLM-L3-v2")
+                print("Small model loaded successfully", flush=True)
     return _embedding_model
 
-supabase = create_client(Config.SUPABASE_URL, Config.SUPABASE_ANON_KEY)
+
+def _get_ocr_engine():
+    global _ocr_engine
+    if _ocr_engine is None:
+        with _ocr_lock:
+            if _ocr_engine is None:
+                from rapidocr_onnxruntime import RapidOCR
+
+                print("Loading local RapidOCR (ONNX Runtime) engine...", flush=True)
+                _ocr_engine = RapidOCR()
+                print("RapidOCR engine loaded successfully", flush=True)
+    return _ocr_engine
+
+
+supabase = (
+    create_client(Config.SUPABASE_URL, Config.SUPABASE_ANON_KEY)
+    if (create_client and Config.SUPABASE_URL and Config.SUPABASE_ANON_KEY)
+    else None
+)
 
 KEYWORD_CANDIDATE_LIMIT = int(os.getenv("KEYWORD_CANDIDATE_LIMIT", "100"))
 KEYWORD_TOP_K_MULTIPLIER = int(os.getenv("KEYWORD_TOP_K_MULTIPLIER", "2"))
@@ -109,26 +154,126 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
     return ""
 
 
+def _ocr_page_with_rapidocr(page: Any, dpi: Optional[int] = None) -> str:
+    """Render a single PDF page in-memory via PyMuPDF and run local RapidOCR (ONNX)."""
+    if not getattr(Config, "LOCAL_OCR_ENABLED", True):
+        return ""
+    try:
+        render_dpi = int(dpi or getattr(Config, "LOCAL_OCR_DPI", 175))
+        pix = page.get_pixmap(dpi=render_dpi, alpha=False)
+        img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        engine = _get_ocr_engine()
+        result, _ = engine(img)
+        if not result:
+            return ""
+        # Sort top-to-bottom then left-to-right using bounding box top-left corner
+        def _sort_key(item: Any) -> tuple:
+            box = item[0] if isinstance(item, (list, tuple)) and len(item) >= 2 else None
+            if box and len(box) >= 1 and len(box[0]) >= 2:
+                return (round(float(box[0][1]) / 12.0), float(box[0][0]))
+            return (0, 0.0)
+
+        lines: List[str] = []
+        for item in sorted(result, key=_sort_key):
+            if isinstance(item, (list, tuple)) and len(item) >= 2 and item[1]:
+                txt = str(item[1]).strip()
+                if txt:
+                    lines.append(txt)
+        return "\n".join(lines).strip()
+    except Exception as ocr_err:
+        print(f"Local RapidOCR page error: {ocr_err}", flush=True)
+        return ""
+
+
+def extract_pdf_text(file_path: str) -> Dict[str, Any]:
+    """
+    Hybrid local PDF extractor:
+      Tier 1: PyMuPDF (`fitz`) reading-order extraction per page + empty-password unlock.
+      Tier 2: Selective per-page local RapidOCR (`rapidocr-onnxruntime`) for scanned,
+              skewed, watermarked, or image-only pages.
+      Tier 3: `pypdf` fallback if PyMuPDF is unavailable or fails.
+      Tier 4: Optional Gemini PDF API fallback (only if ENABLE_GEMINI_PDF_FALLBACK=true).
+    """
+    page_texts: List[str] = []
+    ocr_pages = 0
+    page_count = 0
+    engine_used = "pymupdf"
+
+    if fitz is not None:
+        try:
+            with fitz.open(file_path) as doc:
+                if getattr(doc, "needs_pass", False):
+                    doc.authenticate("")
+                page_count = len(doc)
+                for page_num, page in enumerate(doc):
+                    native = (page.get_text("text", sort=True) or "").strip()
+                    has_images = bool(page.get_images(full=False))
+                    needs_ocr = len(native) < 40 or (len(native) < 120 and has_images)
+                    page_text = native
+                    if needs_ocr and getattr(Config, "LOCAL_OCR_ENABLED", True):
+                        ocr_text = _ocr_page_with_rapidocr(page)
+                        if len(ocr_text) > len(native):
+                            ocr_pages += 1
+                            page_text = f"{native}\n{ocr_text}".strip() if (native and native not in ocr_text) else ocr_text
+                    if page_text:
+                        page_texts.append(page_text)
+                        print(f"  Page {page_num + 1}: {len(page_text)} chars", flush=True)
+            if ocr_pages > 0:
+                engine_used = "pymupdf+rapidocr"
+        except Exception as fitz_err:
+            print(f"PyMuPDF read error ({fitz_err}); falling back to pypdf", flush=True)
+            page_texts = []
+
+    text = "\n".join(page_texts).strip()
+
+    if len(text) < 40 and PdfReader is not None:
+        try:
+            reader = PdfReader(file_path)
+            if getattr(reader, "is_encrypted", False):
+                try:
+                    reader.decrypt("")
+                except Exception:
+                    pass
+            page_count = max(page_count, len(reader.pages))
+            pypdf_parts: List[str] = []
+            for page_num, page in enumerate(reader.pages):
+                pt = (page.extract_text() or "").strip()
+                if pt:
+                    pypdf_parts.append(pt)
+                    print(f"  pypdf Page {page_num + 1}: {len(pt)} chars", flush=True)
+            pypdf_text = "\n".join(pypdf_parts).strip()
+            if len(pypdf_text) > len(text):
+                text = pypdf_text
+                engine_used = "pypdf"
+        except Exception as e:
+            print(f"PDF read error (pypdf): {e}", flush=True)
+
+    if len(text) < 40 and getattr(Config, "ENABLE_GEMINI_PDF_FALLBACK", False):
+        print("Minimal local text extracted; trying optional Gemini PDF fallback...", flush=True)
+        fallback_text = _extract_pdf_text_with_gemini(file_path)
+        if len(fallback_text.strip()) > len(text):
+            text = fallback_text.strip()
+            engine_used = "gemini_fallback"
+
+    return {
+        "text": text,
+        "page_count": page_count,
+        "ocr_pages": ocr_pages,
+        "engine": engine_used,
+    }
+
+
 def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
     """Process PDF, chunk it, batch-generate embeddings locally, and batch-store in Supabase."""
     print(f"Processing PDF: {filename}", flush=True)
 
-    text = ""
-    try:
-        reader = PdfReader(file_path)
-        for page_num, page in enumerate(reader.pages):
-            page_text = page.extract_text()
-            if page_text:
-                text += ("\n" if text else "") + page_text
-                print(f"  Page {page_num + 1}: {len(page_text)} chars", flush=True)
-    except Exception as e:
-        print(f"PDF read error: {e}", flush=True)
-
-    if len(text.strip()) < 40:
-        print("Minimal/no selectable text extracted by pypdf; trying Gemini PDF fallback...", flush=True)
-        fallback_text = _extract_pdf_text_with_gemini(file_path)
-        if len(fallback_text.strip()) > len(text.strip()):
-            text = fallback_text
+    extraction = extract_pdf_text(file_path)
+    text = extraction["text"]
+    print(
+        f"PDF extraction complete via {extraction['engine']} "
+        f"(pages={extraction['page_count']}, ocr_pages={extraction['ocr_pages']}, chars={len(text)})",
+        flush=True,
+    )
 
     if not text.strip():
         print("No text extracted from PDF", flush=True)

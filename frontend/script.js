@@ -13,7 +13,58 @@ if (!API_URL || API_URL === '${BACKEND_URL}') {
 
 // Global Application State
 let token = null;
+let refreshToken = null;
+let refreshInFlight = null;
 let user = null;
+
+async function refreshAccessToken() {
+    if (!refreshToken || token === 'demo_token') return false;
+    if (refreshInFlight) return await refreshInFlight;
+
+    refreshInFlight = (async () => {
+        try {
+            const res = await fetch(`${API_URL}/auth/refresh`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ refresh_token: refreshToken })
+            });
+            if (!res.ok) return false;
+            const data = await res.json();
+            if (!data.access_token) return false;
+            token = data.access_token;
+            localStorage.setItem('dm_token', token);
+            if (data.refresh_token) {
+                refreshToken = data.refresh_token;
+                localStorage.setItem('dm_refresh_token', refreshToken);
+            }
+            return true;
+        } catch (err) {
+            console.warn('Silent token refresh failed:', err);
+            return false;
+        } finally {
+            refreshInFlight = null;
+        }
+    })();
+
+    return await refreshInFlight;
+}
+
+async function authFetch(url, options = {}) {
+    const buildHeaders = () => {
+        const hdrs = { ...(options.headers || {}) };
+        if (token) hdrs['Authorization'] = `Bearer ${token}`;
+        return hdrs;
+    };
+
+    let res = await fetch(url, { ...options, headers: buildHeaders() });
+    if (res.status === 401 && refreshToken && token !== 'demo_token') {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+            res = await fetch(url, { ...options, headers: buildHeaders() });
+        }
+    }
+    return res;
+}
 let currentSessionId = null;
 let currentMode = 'hybrid';
 let pendingFile = null;
@@ -772,9 +823,9 @@ async function sendMessage() {
     // 3. Auto-create session on the fly if starting a new chat
     if (isNewChat) {
         try {
-            const sessRes = await fetch(`${API_URL}/chat/sessions`, {
+            const sessRes = await authFetch(`${API_URL}/chat/sessions`, {
                 method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ title: shortTitle })
             });
             if (sessRes.status === 401) { doLogout(); return; }
@@ -832,11 +883,10 @@ async function sendMessage() {
     resetSseWatchdog();
     try {
         const streamUrl = `${API_URL}/chat/sessions/${currentSessionId}/messages/stream`;
-        const res = await fetch(streamUrl, {
+        const res = await authFetch(streamUrl, {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
+                'Content-Type': 'application/json'
             },
             signal: sseAbort.signal,
             body: JSON.stringify({
@@ -1019,10 +1069,16 @@ async function loadSession(sessionId) {
         }
 
         await loadSessionDocuments(sessionId);
-        const res = await fetch(`${API_URL}/chat/sessions/${sessionId}/messages`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const res = await authFetch(`${API_URL}/chat/sessions/${sessionId}/messages`);
         if (res.status === 401) { doLogout(); return; }
+        if (!res.ok) {
+            if (res.status === 404) {
+                localStorage.removeItem('dm_active_session_id');
+                currentSessionId = null;
+            }
+            showToast('Unable to load chat messages right now', 'error');
+            return;
+        }
         const data = await res.json();
 
         const sessionInfo = allSessions.find(s => s.id === sessionId);
@@ -1131,7 +1187,11 @@ async function loadSessions(shouldSelectFirst = false) {
         sessionListDiv.innerHTML = renderSessionSkeletons(6);
     }
     try {
-        const res = await fetch(`${API_URL}/chat/sessions`, { headers: { 'Authorization': `Bearer ${token}` } });
+        let res = await authFetch(`${API_URL}/chat/sessions`);
+        if (!res.ok && res.status !== 401) {
+            await new Promise(r => setTimeout(r, 600));
+            res = await authFetch(`${API_URL}/chat/sessions`);
+        }
         if (res.status === 401) { doLogout(); return; }
         if (!res.ok) {
             if (!allSessions || allSessions.length === 0) {
@@ -1297,8 +1357,8 @@ async function renameSessionFromSidebar(sessionId, currentTitle) {
     if (!newName || newName === currentTitle) return;
 
     try {
-        await fetch(`${API_URL}/chat/sessions/${sessionId}?title=${encodeURIComponent(newName)}`, {
-            method: 'PUT', headers: { 'Authorization': `Bearer ${token}` }
+        await authFetch(`${API_URL}/chat/sessions/${sessionId}?title=${encodeURIComponent(newName)}`, {
+            method: 'PUT'
         });
         if (currentSessionId === sessionId && chatTitleSpan) {
             chatTitleSpan.innerText = newName;
@@ -1321,8 +1381,8 @@ async function deleteSessionFromSidebar(sessionId) {
     if (!confirmed) return;
 
     try {
-        await fetch(`${API_URL}/chat/sessions/${sessionId}`, {
-            method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` }
+        await authFetch(`${API_URL}/chat/sessions/${sessionId}`, {
+            method: 'DELETE'
         });
         const pinned = getPinnedSessionIds();
         pinned.delete(String(sessionId));
@@ -1356,9 +1416,7 @@ async function createNewSession() {
 
 async function loadSessionDocuments(sessionId) {
     try {
-        const res = await fetch(`${API_URL}/chat/sessions/${sessionId}/documents`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const res = await authFetch(`${API_URL}/chat/sessions/${sessionId}/documents`);
         if (res.ok) {
             const data = await res.json();
             currentSessionDocuments = data.documents || [];
@@ -1453,8 +1511,8 @@ function copyConversationTranscript() {
 async function uploadFile(file, sessionId) {
     const fd = new FormData();
     fd.append('file', file);
-    const res = await fetch(`${API_URL}/upload?session_id=${sessionId}`, {
-        method: 'POST', headers: { 'Authorization': `Bearer ${token}` }, body: fd
+    const res = await authFetch(`${API_URL}/upload?session_id=${sessionId}`, {
+        method: 'POST', body: fd
     });
     if (res.status === 401) { doLogout(); throw new Error('Unauthorized'); }
     const data = await res.json().catch(() => ({}));
@@ -1480,8 +1538,8 @@ async function autoTitle(sessionId, firstMsg) {
         renderSessionList(allSessions);
     }
     try {
-        await fetch(`${API_URL}/chat/sessions/${sessionId}?title=${encodeURIComponent(short)}`, {
-            method: 'PUT', headers: { 'Authorization': `Bearer ${token}` }
+        await authFetch(`${API_URL}/chat/sessions/${sessionId}?title=${encodeURIComponent(short)}`, {
+            method: 'PUT'
         });
     } catch (err) {
         console.error('Error auto-titling:', err);
@@ -1494,8 +1552,8 @@ async function renameSession() {
     if (!newName || newName === current || !currentSessionId) return;
 
     try {
-        await fetch(`${API_URL}/chat/sessions/${currentSessionId}?title=${encodeURIComponent(newName)}`, {
-            method: 'PUT', headers: { 'Authorization': `Bearer ${token}` }
+        await authFetch(`${API_URL}/chat/sessions/${currentSessionId}?title=${encodeURIComponent(newName)}`, {
+            method: 'PUT'
         });
         if (chatTitleSpan) chatTitleSpan.innerText = newName;
         showToast('Chat renamed', 'success');
@@ -1724,8 +1782,10 @@ async function doLogin() {
 
         if (res.ok) {
             token = data.access_token;
+            refreshToken = data.refresh_token || null;
             user = { id: data.user_id, email: data.email };
             localStorage.setItem('dm_token', token);
+            if (refreshToken) localStorage.setItem('dm_refresh_token', refreshToken);
             localStorage.setItem('dm_user', JSON.stringify(user));
             showToast('Workspace unlocked', 'success');
             showChatUI();
@@ -1810,6 +1870,8 @@ async function doRegister() {
 
 function doLogout() {
     token = null;
+    refreshToken = null;
+    refreshInFlight = null;
     user = null;
     currentSessionId = null;
     currentSessionDocuments = [];
@@ -1838,9 +1900,11 @@ function checkAuth() {
     }
 
     const savedToken = localStorage.getItem('dm_token');
+    const savedRefresh = localStorage.getItem('dm_refresh_token');
     const savedUser = localStorage.getItem('dm_user');
     if (savedToken && savedUser) {
         token = savedToken;
+        refreshToken = savedRefresh || null;
         user = JSON.parse(savedUser);
         showChatUI();
         loadSessions();
@@ -1963,8 +2027,10 @@ async function verifyOtp() {
 
         if (res.ok) {
             token = data.access_token;
+            refreshToken = data.refresh_token || null;
             user = { id: data.user_id, email: data.email };
             localStorage.setItem('dm_token', token);
+            if (refreshToken) localStorage.setItem('dm_refresh_token', refreshToken);
             localStorage.setItem('dm_user', JSON.stringify(user));
 
             showToast('Email verified! Launching workspace...', 'success');
@@ -2519,9 +2585,7 @@ async function loadMemoryDiaryBlocks() {
     const contentEl = document.getElementById('diaryBlockContent');
     if (!token) return;
     try {
-        const res = await fetch(`${API_URL}/memory/diary`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const res = await authFetch(`${API_URL}/memory/diary`);
         if (!res.ok) return;
         const data = await res.json();
         cachedDiaryBlocks = {};
@@ -2543,10 +2607,9 @@ async function saveActiveDiaryBlock() {
     if (!selectEl || !contentEl || !token) return;
     if (btn) btn.disabled = true;
     try {
-        const res = await fetch(`${API_URL}/memory/diary`, {
+        const res = await authFetch(`${API_URL}/memory/diary`, {
             method: 'PUT',
             headers: {
-                'Authorization': `Bearer ${token}`,
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
@@ -2573,9 +2636,7 @@ async function loadCacheTelemetryStats() {
     if (!token) return;
     const fmt = (s) => s ? `${s.hits || 0} hits · ${s.size || 0}/${s.max_size || 0}` : '—';
     try {
-        const res = await fetch(`${API_URL}/cache/stats`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const res = await authFetch(`${API_URL}/cache/stats`);
         if (!res.ok) return;
         const data = await res.json();
         const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
@@ -2647,9 +2708,8 @@ function initEnterpriseConsole() {
         );
         if (!confirmed || !token) return;
         try {
-            const res = await fetch(`${API_URL}/memory/gdpr-erase`, {
-                method: 'DELETE',
-                headers: { 'Authorization': `Bearer ${token}` }
+            const res = await authFetch(`${API_URL}/memory/gdpr-erase`, {
+                method: 'DELETE'
             });
             if (res.ok) {
                 cachedDiaryBlocks = {};

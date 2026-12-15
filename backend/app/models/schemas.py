@@ -23,6 +23,7 @@ class VerifyOTPResponse(BaseModel):
     user_id: str
     email: str
     access_token: str
+    refresh_token: Optional[str] = None
     token_type: str = "bearer"
 
 class ResendOTPRequest(BaseModel):
@@ -35,6 +36,17 @@ class SignInRequest(BaseModel):
 class SignInResponse(BaseModel):
     message: str
     access_token: str
+    refresh_token: Optional[str] = None
+    token_type: str = "bearer"
+    user_id: str
+    email: str
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+class RefreshTokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     user_id: str
     email: str

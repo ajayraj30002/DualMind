@@ -21,13 +21,14 @@ from .models.schemas import (
     SignInRequest, SignInResponse,
     VerifyOTPRequest, VerifyOTPResponse,
     ResendOTPRequest,
+    RefreshTokenRequest, RefreshTokenResponse,
     QueryRequest, QueryResponse,  
     UploadResponse, CreateSessionRequest,
     DiaryUpdateRequest, MemorySearchRequest, BranchSwitchRequest,
 )
 from .auth import (
-    create_access_token, get_current_user, supabase,
-    generate_otp, send_otp_email, store_otp, verify_otp
+    create_access_token, create_refresh_token, get_current_user, supabase,
+    generate_otp, send_otp_email, store_otp, verify_otp, verify_refresh_token,
 )
 from .services.model_service import model_service
 
@@ -213,10 +214,12 @@ async def verify_otp_endpoint(request: VerifyOTPRequest):
         user = response.data[0]
         supabase.table("pending_users").delete().eq("email", request.email).execute()
         access_token = create_access_token(data={"sub": user["id"], "email": user["email"]})
+        refresh_token = create_refresh_token(data={"sub": user["id"], "email": user["email"]})
         
         return VerifyOTPResponse(
             message="Account verified and created successfully",
             access_token=access_token,
+            refresh_token=refresh_token,
             user_id=user["id"],
             email=user["email"],
             verified=True,
@@ -280,12 +283,26 @@ async def signin(request: SignInRequest):
         )
     
     access_token = create_access_token(data={"sub": user["id"], "email": user["email"]})
+    refresh_token = create_refresh_token(data={"sub": user["id"], "email": user["email"]})
     
     return SignInResponse(
         message="Login successful",
         access_token=access_token,
+        refresh_token=refresh_token,
         user_id=user["id"],
         email=user["email"]
+    )
+
+@app.post("/auth/refresh", response_model=RefreshTokenResponse)
+async def refresh_session_token(request: RefreshTokenRequest):
+    """Exchange a valid refresh token for a fresh short-lived access token and rotated refresh token."""
+    user_info = verify_refresh_token(request.refresh_token)
+    payload = {"sub": user_info["user_id"], "email": user_info["email"]}
+    return RefreshTokenResponse(
+        access_token=create_access_token(data=payload),
+        refresh_token=create_refresh_token(data=payload),
+        user_id=user_info["user_id"],
+        email=user_info["email"],
     )
 
 @app.get("/auth/me")
@@ -304,14 +321,35 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
             .execute()
         sessions = response.data or []
         
+        # Batch-inspect any untitled sessions in one query instead of N+1 roundtrips
+        untitled_ids = [
+            s["id"]
+            for s in sessions
+            if (s.get("title") or "").strip() in ("New Chat", "New chat", "New conversation", "Untitled", "")
+        ]
+        msg_by_session: Dict[str, List[Dict[str, Any]]] = {}
+        if untitled_ids:
+            try:
+                msg_rows = (
+                    supabase.table("chat_messages")
+                    .select("session_id,role,content,created_at")
+                    .in_("session_id", untitled_ids)
+                    .order("created_at", desc=False)
+                    .execute()
+                )
+                for row in msg_rows.data or []:
+                    msg_by_session.setdefault(row["session_id"], []).append(row)
+            except Exception:
+                pass
+
         cleaned_sessions = []
         now_utc = datetime.now(timezone.utc)
         for s in sessions:
             title = (s.get("title") or "").strip()
             if title in ("New Chat", "New chat", "New conversation", "Untitled", ""):
                 try:
-                    msg_check = supabase.table("chat_messages").select("id").eq("session_id", s["id"]).limit(1).execute()
-                    if not msg_check.data:
+                    sess_msgs = msg_by_session.get(s["id"], [])
+                    if not sess_msgs:
                         # Only prune abandoned empty sessions older than 10 minutes
                         age_seconds = 9999.0
                         ts_raw = s.get("updated_at") or s.get("created_at")
@@ -330,15 +368,9 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
                                 pass
                             continue
                     else:
-                        first_msg = supabase.table("chat_messages")\
-                            .select("content")\
-                            .eq("session_id", s["id"])\
-                            .eq("role", "user")\
-                            .order("created_at", desc=False)\
-                            .limit(1)\
-                            .execute()
-                        if first_msg.data and first_msg.data[0].get("content"):
-                            recovered_title = first_msg.data[0]["content"].strip()
+                        first_user = next((m for m in sess_msgs if m.get("role") == "user" and m.get("content")), None)
+                        if first_user:
+                            recovered_title = first_user["content"].strip()
                             if len(recovered_title) > 35:
                                 recovered_title = recovered_title[:35].rstrip() + "..."
                             s["title"] = recovered_title
@@ -430,6 +462,10 @@ async def rename_session(session_id: str, title: str, current_user: dict = Depen
             .eq("id", session_id)\
             .eq("user_id", current_user["user_id"])\
             .execute()
+        with _SESSION_CACHE_LOCK:
+            entry = _SESSION_CONTEXT_CACHE.get(session_id)
+            if entry and entry.get("user_id") == str(current_user["user_id"]) and entry["session"].data:
+                entry["session"].data[0]["title"] = title
         return {"message": "Session renamed"}
     except Exception as e:
         raise HTTPException(500, f"Failed to rename session: {str(e)}")
@@ -468,7 +504,7 @@ async def get_messages(session_id: str, current_user: dict = Depends(get_current
         raise
     except Exception as e:
         print(f"Error in get_messages: {str(e)}")
-        return {"messages": []}
+        raise HTTPException(500, f"Failed to load messages: {str(e)}")
 
 
 def _prepare_session_context(session_id: str, user_id: str) -> tuple:
@@ -831,6 +867,36 @@ async def send_message_stream(
             except Exception as prod_err:
                 await event_queue.put(("error", prod_err))
 
+        persisted_turn = False
+
+        def _persist_turn_sync() -> None:
+            nonlocal persisted_turn
+            if persisted_turn or query_request.incognito:
+                return
+            persisted_turn = True
+            if final_answer and final_answer.strip():
+                try:
+                    supabase.table("chat_messages").insert({
+                        "session_id": session_id,
+                        "role": "assistant",
+                        "content": final_answer,
+                        "sources": final_sources,
+                    }).execute()
+                except Exception as e:
+                    print(f"Error saving assistant streamed message: {e}")
+
+                try:
+                    _update_session_title_if_default(
+                        session,
+                        session_id,
+                        query_request.question,
+                    )
+                except Exception as e:
+                    print(f"Error updating session title in stream: {e}")
+
+                new_title = session.data[0].get("title") if (session and session.data) else None
+                _append_cached_session_turns(session_id, query_request.question, final_answer, new_title=new_title)
+
         producer_task = asyncio.create_task(_produce_events())
         try:
             while True:
@@ -872,6 +938,16 @@ async def send_message_stream(
                         final_routing = event["routing_metadata"]
                     emitted_tool_dicts = event.pop("emitted_tool_messages", []) or []
 
+                    # Persist BOTH user and assistant messages BEFORE emitting `done`
+                    # so an immediate browser refresh always loads the full saved chat.
+                    if not query_request.incognito:
+                        if user_msg_save_task is not None:
+                            try:
+                                await user_msg_save_task
+                            except Exception as e:
+                                print(f"Error saving user streamed message: {e}")
+                        await asyncio.to_thread(_persist_turn_sync)
+
                 yield f"data: {json.dumps(event)}\n\n"
 
         except Exception as err:
@@ -887,53 +963,31 @@ async def send_message_stream(
                     pass
 
             if not query_request.incognito:
-                if user_msg_save_task is not None:
+                if user_msg_save_task is not None and not user_msg_save_task.done():
+                    # Detach persistence if request task is being cancelled on client refresh
                     try:
                         await asyncio.shield(user_msg_save_task)
-                    except Exception as e:
-                        print(f"Error saving user streamed message: {e}")
+                    except BaseException as e:
+                        print(f"Warning finishing user streamed message: {e}")
 
-                if final_answer and final_answer.strip():
-                    try:
-                        await asyncio.to_thread(
-                            lambda: supabase.table("chat_messages").insert({
-                                "session_id": session_id,
-                                "role": "assistant",
-                                "content": final_answer,
-                                "sources": final_sources,
-                            }).execute()
-                        )
-                    except Exception as e:
-                        print(f"Error saving assistant streamed message: {e}")
+                if not persisted_turn and final_answer and final_answer.strip():
+                    threading.Thread(target=_persist_turn_sync, daemon=True).start()
 
-                    try:
-                        await asyncio.to_thread(
-                            _update_session_title_if_default,
-                            session,
-                            session_id,
-                            query_request.question,
-                        )
-                    except Exception as e:
-                        print(f"Error updating session title in stream: {e}")
-
-                    new_title = session.data[0].get("title") if (session and session.data) else None
-                    _append_cached_session_turns(session_id, query_request.question, final_answer, new_title=new_title)
-
-                    if stream_completed:
-                        background_tasks.add_task(
-                            _finalize_memory_turn_background,
-                            tenant_id,
-                            current_user["user_id"],
-                            session_id,
-                            user_mem_msg,
-                            emitted_tool_dicts,
-                            final_answer,
-                            final_routing,
-                            question_text=query_request.question,
-                            is_incognito=query_request.incognito,
-                            workspace_id=query_request.workspace_id,
-                            parent_message_id=query_request.parent_message_id,
-                        )
+                if stream_completed and final_answer and final_answer.strip():
+                    background_tasks.add_task(
+                        _finalize_memory_turn_background,
+                        tenant_id,
+                        current_user["user_id"],
+                        session_id,
+                        user_mem_msg,
+                        emitted_tool_dicts,
+                        final_answer,
+                        final_routing,
+                        question_text=query_request.question,
+                        is_incognito=query_request.incognito,
+                        workspace_id=query_request.workspace_id,
+                        parent_message_id=query_request.parent_message_id,
+                    )
 
     return StreamingResponse(
         event_generator(),

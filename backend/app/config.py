@@ -62,10 +62,14 @@ class Config:
     JWT_SECRET_KEY = _clean_env(os.getenv("JWT_SECRET_KEY"))
     JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
     JWT_EXPIRY_MINUTES = int(os.getenv("JWT_EXPIRY_MINUTES", "60"))
+    JWT_REFRESH_EXPIRY_DAYS = int(os.getenv("JWT_REFRESH_EXPIRY_DAYS", "14"))
     ALLOW_SELF_SIGNUP = os.getenv("ALLOW_SELF_SIGNUP", "false").lower() == "true"
     
-    # File paths
+    # File paths & Local PDF / OCR Pipeline
     UPLOAD_DIR = "uploads"
+    LOCAL_OCR_ENABLED = os.getenv("LOCAL_OCR_ENABLED", "true").lower() == "true"
+    LOCAL_OCR_DPI = int(os.getenv("LOCAL_OCR_DPI", "175"))
+    ENABLE_GEMINI_PDF_FALLBACK = os.getenv("ENABLE_GEMINI_PDF_FALLBACK", "false").lower() == "true"
     
     # Model settings
     EMBEDDING_MODEL = "embed-english-v3.0"
