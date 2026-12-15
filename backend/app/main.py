@@ -12,7 +12,7 @@ import re
 import shutil
 import threading
 import time
-from .vector_store import process_and_store_pdf
+from .vector_store import process_and_store_pdf, invalidate_cached_document_text
 from supabase import create_client, Client
 import bcrypt
 from .config import Config, sanitize_error_message
@@ -1089,6 +1089,39 @@ async def get_session_documents(session_id: str, current_user: dict = Depends(ge
 
 # ========== DOCUMENT ENDPOINTS ==========
 
+def _background_ingest_and_enrich_graph(user_id: str, filename: str) -> None:
+    """Run Neo4j GraphRAG ingestion + ontology-guided triple extraction asynchronously after /upload."""
+    try:
+        from .rag.neo4j_graph import ingest_document_graph, is_neo4j_available
+        from .rag.ontology_extractor import enrich_document_ontology_graph
+
+        if not is_neo4j_available():
+            return
+
+        resp = (
+            supabase.table("document_chunks")
+            .select("chunk_text,chunk_index")
+            .eq("user_id", user_id)
+            .eq("filename", filename)
+            .order("chunk_index")
+            .limit(100)
+            .execute()
+        )
+        rows = resp.data or []
+        if not rows:
+            return
+
+        ingest_document_graph(
+            user_id=user_id,
+            filename=filename,
+            chunks=[r["chunk_text"] for r in rows if r.get("chunk_text")],
+        )
+        if Config.ONTOLOGY_LLM_EXTRACTION:
+            enrich_document_ontology_graph(user_id=user_id, filename=filename, chunks=rows[:30])
+    except Exception as exc:
+        print(f"Background graph ingestion warning: {exc}")
+
+
 def _background_enrich_ontology(user_id: str, filename: str) -> None:
     """Run ontology-guided LLM triple extraction asynchronously after /upload."""
     try:
@@ -1133,7 +1166,7 @@ async def upload_pdf(
         shutil.copyfileobj(file.file, buffer)
 
     chunk_count = await asyncio.to_thread(
-        process_and_store_pdf, file_path, current_user["user_id"], safe_filename
+        process_and_store_pdf, file_path, current_user["user_id"], safe_filename, False
     )
     try:
         os.remove(file_path)
@@ -1191,7 +1224,7 @@ async def upload_pdf(
             if entry and entry.get("user_id") == str(current_user["user_id"]) and safe_filename not in entry.get("docs", []):
                 entry.setdefault("docs", []).append(safe_filename)
 
-    background_tasks.add_task(_background_enrich_ontology, current_user["user_id"], safe_filename)
+    background_tasks.add_task(_background_ingest_and_enrich_graph, current_user["user_id"], safe_filename)
     return UploadResponse(
         message="File uploaded and processed successfully",
         filename=safe_filename,
@@ -1241,6 +1274,7 @@ async def delete_document(filename: str, current_user: dict = Depends(get_curren
             print(f"Neo4j graph delete warning: {neo_err}")
         from .cache import get_cache_manager
 
+        invalidate_cached_document_text(current_user["user_id"], filename)
         get_cache_manager().invalidate_user(current_user["user_id"])
         return {"message": f"Document {filename} deleted"}
     except Exception as e:

@@ -105,3 +105,56 @@ def test_extract_pdf_text_digital_scanned_mixed_and_encrypted(tmp_path: Path):
 
     res_enc = vector_store.extract_pdf_text(str(enc_pdf))
     assert "circular-no-148" in res_enc["text"]
+
+
+def test_document_text_ram_cache_and_deferred_graph_on_upload(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from tests.test_session_persistence import _FakeSupabase
+    from app import main
+    from app.auth import get_current_user
+    from app.rag import hybrid
+
+    # 1. RAM text cache avoids Supabase round-trip in fetch_full_document
+    vector_store.invalidate_cached_document_text("u_cache_1", "fast.pdf")
+    vector_store.cache_document_text("u_cache_1", "fast.pdf", "Full extracted document text in RAM.")
+
+    class _NoQuerySupabase:
+        def table(self, *_a):
+            raise AssertionError("fetch_full_document should hit RAM cache without querying Supabase")
+
+    monkeypatch.setattr(vector_store, "supabase", _NoQuerySupabase())
+    monkeypatch.setattr(hybrid, "closed_supabase", _NoQuerySupabase())
+    assert hybrid.fetch_full_document("u_cache_1", "fast.pdf") == "Full extracted document text in RAM."
+
+    vector_store.invalidate_cached_document_text("u_cache_1", "fast.pdf")
+    assert vector_store.get_cached_document_text("u_cache_1", "fast.pdf") is None
+
+    # 2. /upload passes run_graph=False and schedules _background_ingest_and_enrich_graph asynchronously
+    fake_db = _FakeSupabase()
+    monkeypatch.setattr(main, "supabase", fake_db)
+    monkeypatch.setattr(vector_store, "supabase", fake_db)
+
+    seen_calls = {"run_graph": None, "bg_args": None}
+
+    def fake_process(file_path, user_id, filename, run_graph=True):
+        seen_calls["run_graph"] = run_graph
+        return 3
+
+    def fake_bg(user_id, filename):
+        seen_calls["bg_args"] = (user_id, filename)
+
+    monkeypatch.setattr(main, "process_and_store_pdf", fake_process)
+    monkeypatch.setattr(main, "_background_ingest_and_enrich_graph", fake_bg)
+    main.app.dependency_overrides[get_current_user] = lambda: {"user_id": "u_up_1", "email": "up@example.com"}
+    try:
+        client = TestClient(main.app)
+        res = client.post(
+            "/upload",
+            files={"file": ("sample.pdf", b"%PDF-1.4\n%fake\n", "application/pdf")},
+        )
+        assert res.status_code == 200
+        assert res.json()["chunk_count"] == 3
+        assert seen_calls["run_graph"] is False
+        assert seen_calls["bg_args"] == ("u_up_1", "sample.pdf")
+    finally:
+        main.app.dependency_overrides.clear()

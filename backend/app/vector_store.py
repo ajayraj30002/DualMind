@@ -3,6 +3,7 @@ import os
 import re
 from collections import Counter
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 import base64
@@ -36,6 +37,50 @@ _embedding_model = None
 _embedding_lock = threading.Lock()
 _ocr_engine = None
 _ocr_lock = threading.Lock()
+_DOC_TEXT_CACHE: Dict[tuple, tuple] = {}
+_DOC_TEXT_LOCK = threading.Lock()
+_DOC_TEXT_CACHE_TTL = 3600.0
+_DOC_TEXT_CACHE_MAX = 64
+
+
+def cache_document_text(user_id: str, filename: str, text: str) -> None:
+    if not user_id or not filename or not text:
+        return
+    now = time.time()
+    key = (str(user_id), str(filename))
+    with _DOC_TEXT_LOCK:
+        if len(_DOC_TEXT_CACHE) >= _DOC_TEXT_CACHE_MAX and key not in _DOC_TEXT_CACHE:
+            oldest_key = min(_DOC_TEXT_CACHE.items(), key=lambda item: item[1][0])[0]
+            _DOC_TEXT_CACHE.pop(oldest_key, None)
+        _DOC_TEXT_CACHE[key] = (now, text)
+
+
+def get_cached_document_text(user_id: str, filename: str) -> Optional[str]:
+    if not user_id or not filename:
+        return None
+    key = (str(user_id), str(filename))
+    now = time.time()
+    with _DOC_TEXT_LOCK:
+        entry = _DOC_TEXT_CACHE.get(key)
+        if not entry:
+            return None
+        ts, text = entry
+        if (now - ts) > _DOC_TEXT_CACHE_TTL:
+            _DOC_TEXT_CACHE.pop(key, None)
+            return None
+        return text
+
+
+def invalidate_cached_document_text(user_id: str, filename: Optional[str] = None) -> None:
+    if not user_id:
+        return
+    uid = str(user_id)
+    with _DOC_TEXT_LOCK:
+        if filename:
+            _DOC_TEXT_CACHE.pop((uid, str(filename)), None)
+        else:
+            for k in [k for k in _DOC_TEXT_CACHE if k[0] == uid]:
+                _DOC_TEXT_CACHE.pop(k, None)
 
 
 def _get_embedding_model():
@@ -269,7 +314,7 @@ def extract_pdf_text(file_path: str) -> Dict[str, Any]:
     }
 
 
-def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
+def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph: bool = True) -> int:
     """Process PDF, chunk it, batch-generate embeddings locally, and batch-store in Supabase."""
     print(f"Processing PDF: {filename}", flush=True)
 
@@ -358,13 +403,16 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str) -> int:
                         "chunk_count": successful,
                     }
                 ).execute()
+            cache_document_text(user_id, filename, text)
             print(f"Successfully stored {successful}/{len(chunks)} chunks", flush=True)
-            try:
-                from .rag.neo4j_graph import ingest_document_graph
+            if run_graph:
+                try:
+                    from .rag.neo4j_graph import ingest_document_graph
 
-                ingest_document_graph(user_id=user_id, filename=filename, chunks=chunks)
-            except Exception as neo_err:
-                print(f"Neo4j graph ingestion skipped: {neo_err}", flush=True)
+                    ingest_document_graph(user_id=user_id, filename=filename, chunks=chunks)
+                except Exception as neo_err:
+                    print(f"Neo4j graph ingestion skipped: {neo_err}", flush=True)
+            from .cache import get_cache_manager
             from .cache import get_cache_manager
             get_cache_manager().invalidate_user(user_id)
         except Exception as e:
@@ -616,6 +664,7 @@ def delete_user_documents(user_id: str, filename: str = None):
         except Exception as neo_err:
             print(f"Neo4j graph delete skipped: {neo_err}", flush=True)
         from .cache import get_cache_manager
+        invalidate_cached_document_text(user_id, filename)
         get_cache_manager().invalidate_user(user_id)
         return True
     except Exception as e:

@@ -69,6 +69,7 @@ let currentSessionId = null;
 let currentMode = 'hybrid';
 let pendingFile = null;
 let currentSessionDocuments = [];
+let pendingUpload = null;
 let pendingSignupEmail = null;
 let allSessions = [];
 let currentSelectedModel = localStorage.getItem('dualmind_model_preference') || 'auto';
@@ -807,7 +808,8 @@ async function sendMessage() {
     if (!text) return;
     const hasFile = !!pendingFile;
     const uploadedFileObj = pendingFile;
-    const uploadedFilename = hasFile ? pendingFile.name : null;
+    let activePendingUpload = (pendingUpload && pendingUpload.file === uploadedFileObj) ? pendingUpload : null;
+    let uploadedFilename = hasFile ? (activePendingUpload?.safeFilename || pendingFile.name) : null;
 
     // 1. INSTANT 0ms OPTIMISTIC UI:
     // Immediately clear input, append user message, and show typing indicator
@@ -827,7 +829,12 @@ async function sendMessage() {
         chatTitleSpan.innerText = shortTitle;
     }
 
-    // 3. Auto-create session on the fly if starting a new chat
+    let uploadSettledErr = null;
+    const eagerUploadPromise = (hasFile && activePendingUpload && activePendingUpload.promise && activePendingUpload.status !== 'error')
+        ? activePendingUpload.promise.catch(err => { uploadSettledErr = err; return null; })
+        : (hasFile && currentSessionId ? uploadFile(uploadedFileObj, currentSessionId, { silent: true }).catch(err => { uploadSettledErr = err; return null; }) : null);
+
+    // 3. Auto-create session on the fly if starting a new chat (runs concurrently with eager upload)
     if (isNewChat) {
         try {
             const sessRes = await authFetch(`${API_URL}/chat/sessions`, {
@@ -867,8 +874,24 @@ async function sendMessage() {
     // 4. Handle file upload if present
     if (hasFile) {
         try {
-            await uploadFile(uploadedFileObj, currentSessionId);
-            pendingFile = null;
+            let uploadResult = eagerUploadPromise ? await eagerUploadPromise : null;
+            if (uploadSettledErr) throw uploadSettledErr;
+            if (!uploadResult) {
+                uploadResult = await uploadFile(uploadedFileObj, currentSessionId, { silent: true });
+            }
+            if (uploadResult && uploadResult.filename) {
+                uploadedFilename = uploadResult.filename;
+            }
+            const uploadedSession = activePendingUpload?.sessionIdAtStart;
+            if (uploadedFilename && uploadedSession !== currentSessionId && token !== 'demo_token') {
+                authFetch(`${API_URL}/chat/sessions/${currentSessionId}/attach?filename=${encodeURIComponent(uploadedFilename)}`, {
+                    method: 'POST'
+                }).catch(() => {});
+            }
+            if (fileInput) fileInput.value = '';
+            if (pendingUpload) pendingUpload.aborted = true;
+        pendingFile = null;
+        pendingUpload = null;
             if (fileBadge) fileBadge.classList.add('hidden');
             updateSendButtonState();
         } catch (err) {
@@ -1412,6 +1435,7 @@ function startNewChat() {
     if (fileBadge) fileBadge.classList.add('hidden');
     if (fileInput) fileInput.value = '';
     pendingFile = null;
+    pendingUpload = null;
     clearMessages();
     renderSessionList(allSessions);
     closeMobileSidebar();
@@ -1467,6 +1491,52 @@ function hideTyping() {
 }
 
 // File Attachment
+function setFileBadgeStatus(filename, suffix = '') {
+    const nameEl = document.getElementById('fileBadgeName');
+    if (nameEl) {
+        nameEl.textContent = suffix ? `${filename} · ${suffix}` : filename;
+    }
+}
+
+function startEagerUpload(file) {
+    if (!file || token === 'demo_token' || !token) return null;
+    if (pendingUpload) {
+        pendingUpload.aborted = true;
+    }
+    const uploadState = {
+        file,
+        filename: file.name,
+        safeFilename: file.name,
+        sessionIdAtStart: currentSessionId,
+        status: 'uploading',
+        aborted: false,
+        error: null,
+        promise: null
+    };
+    setFileBadgeStatus(file.name, 'Indexing...');
+    uploadState.promise = uploadFile(file, currentSessionId, { silent: true })
+        .then(data => {
+            if (uploadState.aborted) return null;
+            uploadState.status = 'ready';
+            if (data && data.filename) uploadState.safeFilename = data.filename;
+            if (pendingFile === file) {
+                setFileBadgeStatus(uploadState.safeFilename, 'Ready');
+            }
+            return data;
+        })
+        .catch(err => {
+            if (uploadState.aborted) return null;
+            uploadState.status = 'error';
+            uploadState.error = err;
+            if (pendingFile === file) {
+                setFileBadgeStatus(file.name, 'Retry on send');
+            }
+            throw err;
+        });
+    pendingUpload = uploadState;
+    return uploadState;
+}
+
 function onFileSelect(e) {
     const file = e.target.files[0];
     if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
@@ -1480,7 +1550,7 @@ function onFileSelect(e) {
         fileBadge.classList.remove('hidden');
     }
     updateSendButtonState();
-    showToast(`Attached ${file.name}`, 'info', 2000);
+    startEagerUpload(file);
 }
 
 function updateSendButtonState() {
@@ -1515,10 +1585,11 @@ function copyConversationTranscript() {
     });
 }
 
-async function uploadFile(file, sessionId) {
+async function uploadFile(file, sessionId = null, opts = {}) {
     const fd = new FormData();
     fd.append('file', file);
-    const res = await authFetch(`${API_URL}/upload?session_id=${sessionId}`, {
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    const res = await authFetch(`${API_URL}/upload${query}`, {
         method: 'POST', body: fd
     });
     if (res.status === 401) { doLogout(); throw new Error('Unauthorized'); }
@@ -1529,7 +1600,7 @@ async function uploadFile(file, sessionId) {
     if (!data.chunk_count || data.chunk_count <= 0) {
         throw new Error(data.detail || 'No readable text could be extracted from this PDF.');
     }
-    showToast('Document ready in chat', 'success', 2500);
+    if (!opts.silent) showToast('Document ready in chat', 'success', 2500);
     return data;
 }
 
@@ -2361,7 +2432,9 @@ function setupEventListeners() {
     attachBtn?.addEventListener('click', () => fileInput?.click());
     fileInput?.addEventListener('change', onFileSelect);
     document.getElementById('removeFileBtn')?.addEventListener('click', () => {
+        if (pendingUpload) pendingUpload.aborted = true;
         pendingFile = null;
+        pendingUpload = null;
         if (fileBadge) fileBadge.classList.add('hidden');
         if (fileInput) fileInput.value = '';
         updateSendButtonState();

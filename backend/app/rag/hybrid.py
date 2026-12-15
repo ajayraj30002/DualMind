@@ -1227,8 +1227,18 @@ def route_query(
 # ─────────────────────────────────────────────
 
 def fetch_full_document(user_id: str, filename: str) -> str:
-    """Fetch all chunks in order and reconstruct full document text."""
+    """Fetch all chunks in order and reconstruct full document text (with RAM fast-path)."""
     try:
+        try:
+            from ..vector_store import get_cached_document_text, cache_document_text
+            cached_txt = get_cached_document_text(user_id, filename)
+            if cached_txt:
+                if len(cached_txt) > 14000:
+                    return cached_txt[:14000] + "\n...[document truncated]"
+                return cached_txt
+        except ImportError:
+            cache_document_text = None
+
         sb = None
         try:
             from ..vector_store import supabase as vs_supabase
@@ -1253,6 +1263,8 @@ def fetch_full_document(user_id: str, filename: str) -> str:
 
         full_text = "\n".join([c["chunk_text"] for c in response.data])
         print(f"📄 Full doc: {len(response.data)} chunks, {len(full_text)} chars")
+        if cache_document_text is not None:
+            cache_document_text(user_id, filename, full_text)
 
         if len(full_text) > 14000:
             full_text = full_text[:14000] + "\n...[document truncated]"
