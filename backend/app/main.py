@@ -68,15 +68,10 @@ def _warmup_model_catalog():
     if os.getenv("DISABLE_MODEL_WARMUP", "false").lower() == "true":
         return
 
-    def _warm():
+    def _warm_router_and_models():
         try:
             from .routing.stage1_semantic import get_stage1_router
             get_stage1_router()._init_if_needed()
-        except Exception:
-            pass
-        try:
-            from .vector_store import _get_embedding_model
-            _get_embedding_model()
         except Exception:
             pass
         if Config.get_gemini_key():
@@ -85,7 +80,15 @@ def _warmup_model_catalog():
             except Exception:
                 pass
 
-    threading.Thread(target=_warm, daemon=True).start()
+    def _warm_embeddings():
+        try:
+            from .vector_store import _get_embedding_model
+            _get_embedding_model()
+        except Exception:
+            pass
+
+    threading.Thread(target=_warm_router_and_models, daemon=True).start()
+    threading.Thread(target=_warm_embeddings, daemon=True).start()
 
 
 # ========== HEALTH CHECK & METADATA ==========

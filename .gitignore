@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 venv/
 env/
+.venv/
+.venv*/
+backend/.venv*/
 
 # Environment files
 .env

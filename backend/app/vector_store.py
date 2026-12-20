@@ -143,8 +143,105 @@ def get_embedding(text: str) -> Optional[list]:
         return None
 
 
-def _tokenize(text: str) -> List[str]:
-    return TOKEN_RE.findall((text or "").lower())
+_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do",
+    "does", "for", "from", "had", "has", "have", "he", "her", "here", "hers",
+    "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "just",
+    "me", "more", "my", "no", "nor", "not", "of", "on", "or", "our", "out",
+    "she", "so", "some", "than", "that", "the", "their", "them", "then",
+    "there", "these", "they", "this", "those", "to", "too", "up", "us",
+    "was", "we", "were", "what", "when", "where", "which", "who", "whom",
+    "why", "will", "with", "would", "you", "your",
+})
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n(?=[-*?#\d])")
+
+
+def _tokenize(text: str, remove_stopwords: bool = True) -> List[str]:
+    tokens = TOKEN_RE.findall((text or "").lower())
+    if not remove_stopwords:
+        return tokens
+    return [tok for tok in tokens if tok not in _STOPWORDS]
+
+
+def chunk_text_smart(text: str, chunk_size: int = 800, overlap: int = 150) -> List[str]:
+    """Split text along paragraph and sentence boundaries with word-safe overlap."""
+    normalized = (text or "").replace("\r\n", "\n").strip()
+    if not normalized:
+        return []
+    if len(normalized) <= chunk_size:
+        return [normalized]
+
+    units: List[str] = []
+    for para in re.split(r"\n\s*\n+", normalized):
+        para = para.strip()
+        if not para:
+            continue
+        if len(para) <= chunk_size:
+            units.append(para)
+            continue
+        for sent in _SENTENCE_SPLIT_RE.split(para):
+            sent = sent.strip()
+            if not sent:
+                continue
+            if len(sent) <= chunk_size:
+                units.append(sent)
+                continue
+            words = sent.split()
+            cur = ""
+            for word in words:
+                candidate = f"{cur} {word}".strip() if cur else word
+                if len(candidate) <= chunk_size:
+                    cur = candidate
+                else:
+                    if cur:
+                        units.append(cur)
+                    cur = word
+            if cur:
+                units.append(cur)
+
+    chunks: List[str] = []
+    current_units: List[str] = []
+    current_len = 0
+
+    for unit in units:
+        sep = "\n\n" if ("\n" in unit or (current_units and "\n" in current_units[-1])) else " "
+        added_len = len(unit) + (len(sep) if current_units else 0)
+        if current_units and current_len + added_len > chunk_size:
+            chunk_str = (
+                "\n\n".join(current_units).strip()
+                if any("\n" in u for u in current_units)
+                else " ".join(current_units).strip()
+            )
+            if chunk_str:
+                chunks.append(chunk_str)
+
+            overlap_units: List[str] = []
+            overlap_len = 0
+            for prev in reversed(current_units):
+                if overlap_len + len(prev) + (1 if overlap_units else 0) <= overlap:
+                    overlap_units.insert(0, prev)
+                    overlap_len += len(prev) + (1 if len(overlap_units) > 1 else 0)
+                else:
+                    break
+            if overlap_units and sum(len(u) for u in overlap_units) + len(unit) + len(overlap_units) + 2 > chunk_size:
+                overlap_units = []
+            current_units = overlap_units
+            current_len = sum(len(u) for u in current_units) + max(0, len(current_units) - 1) * 2
+
+        current_units.append(unit)
+        current_len += len(unit) + (2 if len(current_units) > 1 else 0)
+
+    if current_units:
+        chunk_str = (
+            "\n\n".join(current_units).strip()
+            if any("\n" in u for u in current_units)
+            else " ".join(current_units).strip()
+        )
+        if chunk_str:
+            chunks.append(chunk_str)
+
+    return chunks
 
 
 def _dedupe_results(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -332,14 +429,7 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph
 
     print(f"Total text: {len(text)} chars", flush=True)
 
-    chunks = []
-    chunk_size = 800
-    overlap = 150
-
-    for i in range(0, len(text), chunk_size - overlap):
-        chunk = text[i:i + chunk_size]
-        if chunk.strip():
-            chunks.append(chunk)
+    chunks = chunk_text_smart(text, chunk_size=800, overlap=150)
 
     print(f"Created {len(chunks)} chunks", flush=True)
 
@@ -347,7 +437,7 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph
         return 0
 
     successful = 0
-    batch_size = 20
+    batch_size = 100
 
     for i in range(0, len(chunks), batch_size):
         batch_chunks = chunks[i:i + batch_size]
@@ -450,7 +540,7 @@ def search_semantic_chunks(
     try:
         # When filtering by filename, fetch many more results since the RPC
         # searches ALL documents globally — we filter to the target file in Python
-        fetch_count = top_k * 10 if filename else top_k
+        fetch_count = min(max(top_k * 15, 75), 250) if filename else top_k
 
         response = supabase.rpc(
             "match_documents",
@@ -498,7 +588,8 @@ def search_keyword_chunks(
 ) -> List[Dict[str, Any]]:
     """Lightweight BM25-style keyword search over a capped chunk set."""
     query_terms = _tokenize(question)
-    if not query_terms:
+    unique_query_terms = list(dict.fromkeys(query_terms))
+    if not unique_query_terms:
         return []
 
     try:
@@ -533,26 +624,31 @@ def search_keyword_chunks(
     b = 0.75
     scores = []
 
+    num_q_terms = max(len(unique_query_terms), 1)
     for row, tokens, token_counts in docs:
         dl = len(tokens) or 1
         score = 0.0
-        for term in query_terms:
+        matched_terms = 0
+        for term in unique_query_terms:
             tf = token_counts.get(term, 0)
             if tf == 0:
                 continue
+            matched_terms += 1
             idf = math.log(1 + (total_docs - doc_freq[term] + 0.5) / (doc_freq[term] + 0.5))
             denom = tf + k1 * (1 - b + b * dl / max(avgdl, 1))
             score += idf * (tf * (k1 + 1) / denom)
         if score > 0:
-            scores.append((score, row))
+            coverage = matched_terms / num_q_terms
+            scores.append((score, coverage, row))
 
     scores.sort(key=lambda item: item[0], reverse=True)
     results = []
     
-    # Normalize keyword scores to 0-1 range for consistency
-    max_score = max([s for s, _ in scores]) if scores else 1
-    for score, row in scores[:top_k]:
-        normalized_score = min(score / max_score, 1.0) if max_score > 0 else 0.5
+    # Normalize keyword scores to 0-1 range weighted by query-term coverage
+    max_score = max([s for s, _, _ in scores]) if scores else 1
+    for score, coverage, row in scores[:top_k]:
+        rel = (score / max_score) if max_score > 0 else 0.0
+        normalized_score = min(rel * (0.35 + 0.65 * coverage), 1.0)
         results.append(
             {
                 "content": row.get("chunk_text", ""),
@@ -581,7 +677,7 @@ def search_similar_chunks(
     When a specific filename is provided, uses semantic-only search (faster).
     Otherwise runs semantic and keyword searches in parallel.
     """
-    print(f"\n🔍 Hybrid search for: '{question[:50]}'", flush=True)
+    print(f"\nHybrid search for: '{question[:50]}'", flush=True)
     
     semantic_results = []
     keyword_results = []
@@ -612,6 +708,8 @@ def search_similar_chunks(
     # Reciprocal Rank Fusion (RRF)
     k = 60
     rrf_scores = {}
+    sem_scores = {}
+    kw_scores = {}
     chunk_data = {}
 
     def get_chunk_key(res):
@@ -625,26 +723,38 @@ def search_similar_chunks(
         key = get_chunk_key(res)
         if key not in chunk_data:
             chunk_data[key] = res
+        sem_val = float(res.get("similarity", res.get("score", 0.0)) or 0.0)
+        sem_scores[key] = max(sem_scores.get(key, float("-inf")), sem_val)
         rrf_scores[key] = rrf_scores.get(key, 0.0) + 1.0 / (k + rank + 1)
 
     for rank, res in enumerate(keyword_results):
         key = get_chunk_key(res)
         if key not in chunk_data:
             chunk_data[key] = res
+        kw_val = float(res.get("keyword_score", res.get("score", 0.0)) or 0.0)
+        kw_scores[key] = max(kw_scores.get(key, 0.0), kw_val)
         rrf_scores[key] = rrf_scores.get(key, 0.0) + 1.0 / (k + rank + 1)
 
     combined = []
     for key, score in rrf_scores.items():
         res = chunk_data[key].copy()
-        res["score"] = score
-        if "similarity" not in res:
-            res["similarity"] = score
+        sem_val = sem_scores.get(key)
+        kw_val = kw_scores.get(key, 0.0)
+        if sem_val is not None:
+            cal_sim = sem_val if kw_val <= 0 else min(1.0, max(sem_val, 0.7 * sem_val + 0.35 * kw_val))
+        else:
+            cal_sim = max(kw_val * 0.85, score)
+        res["rrf_score"] = score
+        res["semantic_score"] = sem_val
+        res["keyword_score"] = kw_val
+        res["similarity"] = cal_sim
+        res["score"] = score + 0.005 * cal_sim
         combined.append(res)
 
-    # Sort by RRF score (higher is better)
-    combined.sort(key=lambda x: x.get("score", 0), reverse=True)
+    # Sort by calibrated RRF score (breaks ties cleanly by semantic+keyword agreement)
+    combined.sort(key=lambda x: (x.get("score", 0), x.get("similarity", 0)), reverse=True)
     
-    print(f"📄 Combined PDF results: {len(combined[:top_k])}", flush=True)
+    print(f"Combined PDF results: {len(combined[:top_k])}", flush=True)
     return combined[:top_k]
 
 

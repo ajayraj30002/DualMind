@@ -29,6 +29,13 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "convert 100 kilometers to miles",
         "explain what HTTP 404 means briefly",
         "how many days are in a leap year",
+        "hii",
+        "whats up",
+        "hi dualmind",
+        "how is it going",
+        "hello can you help me",
+        "what can you help me with",
+        "tell me what you can do",
     ],
     "creative_chat": [
         "let us brainstorm ten startup name ideas for an eco friendly coffee brand",

@@ -394,3 +394,48 @@ def test_auto_mode_routes_between_verified_api_key_models_only(monkeypatch):
     assert dec_deep.resolved_model == "gemini-3.1-pro-preview"
     assert len({dec_fast.resolved_model, dec_web.resolved_model, dec_deep.resolved_model}) == 3
 
+
+def test_conversational_greetings_never_misroute_to_web_search_or_stage3():
+    from app.routing.stage1_semantic import Stage1SemanticRouter
+    from app.routing.stage2_modernbert import Stage2ModernBERTClassifier
+    from app.routing.taxonomy import Stage0Result
+
+    def forbidden_stage3(**kwargs):
+        raise AssertionError("Stage 3 LLM must not be called on greetings/pleasantries")
+
+    pipeline = IntentPipeline(llm_caller=forbidden_stage3)
+    greeting_variants = [
+        "hi",
+        "hii",
+        "whats up",
+        "hi dualmind",
+        "hey there how are you",
+        "how are you doing today",
+        "hello can you help me",
+        "good evening, how's it going?",
+    ]
+    for g in greeting_variants:
+        dec = pipeline.classify_and_plan(PipelineRequest(question=g, requested_model="auto"))
+        assert dec.exit_stage == 0, f"'{g}' exited at stage {dec.exit_stage}"
+        assert dec.intent == IntentClass.DIRECT, f"'{g}' misrouted to {dec.intent}"
+        assert dec.sub_intent == "greeting"
+        assert dec.retrieval_scope == RetrievalScope.NONE
+        assert dec.model_tier == ModelTier.FAST_WORKHORSE
+        assert dec.total_latency_ms < 50.0
+
+    # Verify Stage 1 & Stage 2 directly (bypassing Stage 0) don't misroute "how are you doing today" to web_search
+    s1 = Stage1SemanticRouter()
+    s2 = Stage2ModernBERTClassifier()
+    req = PipelineRequest(question="how are you doing today", requested_model="auto")
+    blank_s0 = Stage0Result(cleaned_query="how are you doing today")
+    r1 = s1.evaluate(req, blank_s0)
+    r2 = s2.evaluate(req, blank_s0, r1)
+    assert r2.top_intent == IntentClass.DIRECT
+    assert r2.retrieval_scope == RetrievalScope.NONE
+    assert r2.needs_stage3_escalation is False
+
+    # Non-greeting substantive queries must NOT match greeting fast-path
+    non_greeting = pipeline.classify_and_plan(PipelineRequest(question="hello can you explain Python decorators"))
+    assert non_greeting.sub_intent != "greeting"
+
+

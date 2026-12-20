@@ -316,9 +316,22 @@ class Stage1SemanticRouter:
         has_doc = bool(request.filename or request.attachments)
         doc_mismatch = (top_route in ("local_rag", "graph_rag")) and not has_doc
 
+        # Calibrated TF-IDF + L2 logistic fallback distributes mass over 8 classes and typically
+        # peaks around 0.50-0.80 on clear queries vs Aurelio's sharp 0.92 softmax. Only allow
+        # fallback early-exit on unambiguous non-RAG capability routes to protect graph_rag vs local_rag.
+        if backend == "calibrated_tfidf_fallback":
+            eff_threshold = min(Config.ROUTER_STAGE1_THRESHOLD, 0.70) if top_route in (
+                "direct",
+                "creative_chat",
+                "code_agent",
+                "web_search",
+            ) else Config.ROUTER_STAGE1_THRESHOLD
+        else:
+            eff_threshold = Config.ROUTER_STAGE1_THRESHOLD
+
         early_exit = (
             top_route is not None
-            and top_prob >= Config.ROUTER_STAGE1_THRESHOLD
+            and top_prob >= eff_threshold
             and margin >= Config.ROUTER_STAGE1_MARGIN
             and single_clause
             and not pronouns

@@ -129,8 +129,25 @@ _ATS_TRIGGERS = [
     ]
 ]
 
+_GREETING_SALUTATION = (
+    r"(?:hi+|hello+|hey+(?:\s+there)?|greetings|good\s+(?:morning|afternoon|evening|night|day)"
+    r"|howdy|sup+|wassup|yo+|hola|namaste)"
+)
+_GREETING_TARGET = r"(?:\s+(?:dualmind|dual\s*mind|assistant|ai|there|all|everyone|team|friend|buddy|mate))?"
+_GREETING_PLEASANTRY = (
+    r"(?:how(?:'?s\s+(?:it\s+going|everything)|s\s+(?:it\s+going|everything)|\s+(?:are\s+(?:you(?:\s+doing)?|things)|is\s+(?:it\s+going|everything)|do\s+you\s+do|have\s+you\s+been))(?:\s+(?:today|now|tonight|lately))?"
+    r"|what(?:'?s|\s+is)\s+(?:up|new|good|going\s+on)|(?:can\s+you\s+)?help\s+me(?:\s+out|\s+today)?"
+    r"|nice\s+to\s+meet\s+you|pleased\s+to\s+meet\s+you)"
+)
+_GREETING_CLOSING = (
+    r"(?:thanks?(?:\s+a\s+lot|\s+so\s+much|\s+very\s+much)?|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|thx|ty"
+    r"|bye(?:\s+for\s+now)?|goodbye|see\s+(?:ya|you(?:\s+later|\s+soon)?)|take\s+care"
+    r"|have\s+a\s+(?:great|good|nice)\s+(?:day|evening|night|one)|ok|okay|cool|sounds\s+good|got\s+it)"
+)
 _GREETING_RE = re.compile(
-    r"^(hi|hello|hey|hey there|greetings|good morning|good afternoon|good evening|howdy|sup|yo|thanks|thank you|thx|bye|goodbye|see ya|ok|okay|cool)[\s!.,?]*$",
+    rf"^(?:{_GREETING_SALUTATION}{_GREETING_TARGET}(?:[\s,!.-]+{_GREETING_PLEASANTRY})?"
+    rf"|{_GREETING_PLEASANTRY}"
+    rf"|{_GREETING_CLOSING})[\s!.,?]*$",
     re.IGNORECASE,
 )
 

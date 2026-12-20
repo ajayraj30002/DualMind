@@ -47,6 +47,15 @@ from .taxonomy import (
 
 logger = logging.getLogger(__name__)
 
+_CONVERSATIONAL_CHITCHAT_RE = re.compile(
+    r"^(?:(?:hi+|hello+|hey+(?:\s+there)?|greetings|good\s+(?:morning|afternoon|evening|night|day)|howdy|sup+|yo+)[\s,!.-]*)?"
+    r"(?:how(?:'?s\s+(?:it\s+going|everything)|s\s+(?:it\s+going|everything)|\s+(?:are\s+(?:you(?:\s+doing)?|things)|is\s+(?:it\s+going|everything)|do\s+you\s+do|have\s+you\s+been))"
+    r"|what(?:'?s|\s+is)\s+(?:up|new|good|going\s+on)|(?:can\s+you\s+)?help\s+me(?:\s+out)?|are\s+you\s+(?:there|ready|available|an\s+ai)"
+    r"|who\s+are\s+you|nice\s+to\s+meet\s+you|thank\s+you|thanks|hii+|whats\s+up|hi\s+dualmind)"
+    r"(?:\s+(?:today|tonight|right\s+now|now|dualmind|assistant|please))?[\s!.,?]*$",
+    re.IGNORECASE,
+)
+
 # Lexical & structural signals for Head 2 / Head 3 / Head 4 / Head 5 surrogate & fusion
 _TEMPORAL_FRESHNESS_RE = re.compile(
     r"\b(today|tonight|right now|currently|latest|newest|recent|breaking|live|this week|this month|this year|2025|2026|stock price|weather|exchange rate|score|standings|release notes|cve-)\b",
@@ -347,6 +356,14 @@ class Stage2ModernBERTClassifier:
         has_code = bool(_CODE_SIGNAL_RE.search(q))
         has_creative = bool(_CREATIVE_SIGNAL_RE.search(q))
         has_local_rag = bool(_LOCAL_RAG_SIGNAL_RE.search(q))
+        is_chitchat = bool(_CONVERSATIONAL_CHITCHAT_RE.match(q)) and not (
+            has_doc or has_code or has_graph or has_deep or has_local_rag
+        )
+
+        # Social pleasantries containing "today" (e.g., "how are you doing today") aren't web queries
+        if is_chitchat:
+            has_temporal = False
+            probs["direct"] = max(probs["direct"], 0.88)
 
         # Head 3: Temporal freshness
         freshness_prob = 0.88 if has_temporal else 0.15
@@ -373,7 +390,15 @@ class Stage2ModernBERTClassifier:
             # Without any document, suppress local_rag & graph_rag unless explicitly referencing docs
             probs["local_rag"] = min(probs["local_rag"], 0.35 if not has_local_rag else 0.62)
             probs["graph_rag"] = min(probs["graph_rag"], 0.40 if not has_graph else 0.65)
-            if not has_code and not has_creative and not has_deep and not has_temporal and len(words) >= 5:
+            if (
+                not is_chitchat
+                and probs.get("direct", 0.0) < 0.45
+                and not has_code
+                and not has_creative
+                and not has_deep
+                and not has_temporal
+                and len(words) >= 5
+            ):
                 # General knowledge / real-world query without file -> web_search candidate
                 probs["web_search"] = max(probs["web_search"], 0.72)
 

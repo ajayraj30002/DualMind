@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -502,9 +503,20 @@ class ModelService:
         return tiers["balanced_flagship"]
 
     def get_tier_mapping(self) -> Dict[str, str]:
-        """Return active, verified Google Gemini model IDs for each routing tier."""
-        if not self._cached_models and not self._fetching and (Config.get_gemini_key() or Config.GEMINI_API_KEY):
-            self.get_models()
+        """Return active, verified Google Gemini model IDs for each routing tier (non-blocking)."""
+        if (
+            not self._cached_models
+            and not self._fetching
+            and os.getenv("DISABLE_MODEL_WARMUP", "false").lower() != "true"
+            and (Config.get_gemini_key() or Config.GEMINI_API_KEY)
+        ):
+            def _bg_refresh() -> None:
+                try:
+                    self.get_models()
+                except Exception:
+                    pass
+
+            threading.Thread(target=_bg_refresh, daemon=True).start()
 
         available = [m["id"] for m in self._cached_models if m["id"] not in self._unavailable_models]
 

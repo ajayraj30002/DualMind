@@ -356,7 +356,7 @@ class SemanticCache:
         sub_intent: Optional[str] = None,
         conversation_context: Optional[str] = None,
     ) -> bool:
-        if incognito or sub_intent in ("meta_identity", "ats_resume", "clarify"):
+        if incognito or sub_intent in ("greeting", "meta_identity", "ats_resume", "clarify"):
             return False
         norm_q = normalize_query_text(question)
         if len(norm_q) < 12:
