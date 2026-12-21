@@ -86,8 +86,10 @@ class Config:
     # File paths & Local PDF / OCR Pipeline
     UPLOAD_DIR = "uploads"
     LOCAL_OCR_ENABLED = os.getenv("LOCAL_OCR_ENABLED", "true").lower() == "true"
-    LOCAL_OCR_DPI = int(os.getenv("LOCAL_OCR_DPI", "175"))
-    ENABLE_GEMINI_PDF_FALLBACK = os.getenv("ENABLE_GEMINI_PDF_FALLBACK", "false").lower() == "true"
+    LOCAL_OCR_DPI = int(os.getenv("LOCAL_OCR_DPI", "150"))
+    LOCAL_OCR_MAX_PAGES = int(os.getenv("LOCAL_OCR_MAX_PAGES", "8"))
+    LOCAL_OCR_TIMEOUT_SECONDS = float(os.getenv("LOCAL_OCR_TIMEOUT_SECONDS", "20.0"))
+    ENABLE_GEMINI_PDF_FALLBACK = os.getenv("ENABLE_GEMINI_PDF_FALLBACK", "auto").lower() in ("true", "1", "yes", "auto")
     
     # Model settings
     EMBEDDING_MODEL = "embed-english-v3.0"

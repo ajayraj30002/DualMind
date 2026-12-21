@@ -812,9 +812,12 @@ async function sendMessage() {
     let uploadedFilename = hasFile ? (activePendingUpload?.safeFilename || pendingFile.name) : null;
 
     // 1. INSTANT 0ms OPTIMISTIC UI:
-    // Immediately clear input, append user message, and show typing indicator
+    // Immediately clear input & composer badge, append user message, and show typing indicator
     messageInput.value = '';
     messageInput.style.height = 'auto';
+    if (fileInput) fileInput.value = '';
+    pendingFile = null;
+    if (fileBadge) fileBadge.classList.add('hidden');
     updateSendButtonState();
     if (sendBtn) sendBtn.disabled = true;
 
@@ -890,14 +893,14 @@ async function sendMessage() {
             }
             if (fileInput) fileInput.value = '';
             if (pendingUpload) pendingUpload.aborted = true;
-        pendingFile = null;
-        pendingUpload = null;
-            if (fileBadge) fileBadge.classList.add('hidden');
-            updateSendButtonState();
+            pendingUpload = null;
         } catch (err) {
+            if (pendingUpload) pendingUpload.aborted = true;
+            pendingUpload = null;
             hideTyping();
             await addMessageToChat('assistant', `❌ Document upload failed: ${err.message}`);
             if (sendBtn) sendBtn.disabled = false;
+            updateSendButtonState();
             return;
         }
     }
@@ -1589,9 +1592,24 @@ async function uploadFile(file, sessionId = null, opts = {}) {
     const fd = new FormData();
     fd.append('file', file);
     const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-    const res = await authFetch(`${API_URL}/upload${query}`, {
-        method: 'POST', body: fd
-    });
+    const timeoutMs = Number(opts.timeoutMs || 65000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res;
+    try {
+        res = await authFetch(`${API_URL}/upload${query}`, {
+            method: 'POST',
+            body: fd,
+            signal: controller.signal
+        });
+    } catch (err) {
+        if (err && err.name === 'AbortError') {
+            throw new Error('Document indexing timed out. Please retry or use a smaller/text PDF.');
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
     if (res.status === 401) { doLogout(); throw new Error('Unauthorized'); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {

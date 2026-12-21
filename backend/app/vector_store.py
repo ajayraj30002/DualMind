@@ -273,29 +273,39 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
             pdf_b64 = base64.b64encode(f.read()).decode("ascii")
 
         from .services.model_service import model_service
-        model_id = model_service.resolve_tier_model("fast_workhorse")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
-        body = {
-            "contents": [{
-                "role": "user",
-                "parts": [
-                    {"inline_data": {"mime_type": "application/pdf", "data": pdf_b64}},
-                    {"text": "Extract and transcribe all readable text, headings, and tables from this PDF verbatim. Return only the extracted text."},
-                ],
-            }],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
-        }
-        resp = httpx.post(
-            url,
-            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-            json=body,
-            timeout=30.0,
-        )
-        if resp.status_code == 200:
-            cands = resp.json().get("candidates") or []
-            if cands:
-                parts = (cands[0].get("content") or {}).get("parts") or []
-                return "\n".join(p.get("text", "") for p in parts if not p.get("thought") and p.get("text")).strip()
+        primary_model = model_service.resolve_tier_model("fast_workhorse")
+        candidates = [primary_model]
+        for fb in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+            if fb not in candidates:
+                candidates.append(fb)
+
+        for model_id in candidates:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+            body = {
+                "contents": [{
+                    "role": "user",
+                    "parts": [
+                        {"inline_data": {"mime_type": "application/pdf", "data": pdf_b64}},
+                        {"text": "Extract and transcribe all readable text, headings, code blocks, and tables from this PDF verbatim. Preserve order and return only the extracted text."},
+                    ],
+                }],
+                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+            }
+            resp = httpx.post(
+                url,
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                json=body,
+                timeout=25.0,
+            )
+            if resp.status_code == 200:
+                cands = resp.json().get("candidates") or []
+                if cands:
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    out = "\n".join(p.get("text", "") for p in parts if not p.get("thought") and p.get("text")).strip()
+                    if out:
+                        return out
+            elif resp.status_code not in (400, 404, 429):
+                break
     except Exception as exc:
         from .config import sanitize_error_message
         print(f"Gemini PDF extraction fallback error: {sanitize_error_message(exc)}", flush=True)
@@ -344,11 +354,18 @@ def extract_pdf_text(file_path: str) -> Dict[str, Any]:
     """
     page_texts: List[str] = []
     ocr_pages = 0
+    ocr_needed_pages = 0
+    skipped_ocr_pages = 0
     page_count = 0
     engine_used = "pymupdf"
 
     if fitz is not None:
         try:
+            ocr_enabled = bool(getattr(Config, "LOCAL_OCR_ENABLED", True))
+            max_ocr_pages = int(getattr(Config, "LOCAL_OCR_MAX_PAGES", 8))
+            ocr_budget_s = float(getattr(Config, "LOCAL_OCR_TIMEOUT_SECONDS", 20.0))
+            ocr_started = time.monotonic()
+
             with fitz.open(file_path) as doc:
                 if getattr(doc, "needs_pass", False):
                     doc.authenticate("")
@@ -356,13 +373,22 @@ def extract_pdf_text(file_path: str) -> Dict[str, Any]:
                 for page_num, page in enumerate(doc):
                     native = (page.get_text("text", sort=True) or "").strip()
                     has_images = bool(page.get_images(full=False))
-                    needs_ocr = len(native) < 40 or (len(native) < 120 and has_images)
+                    needs_ocr = len(native) < 40 or (len(native) < 80 and has_images)
                     page_text = native
-                    if needs_ocr and getattr(Config, "LOCAL_OCR_ENABLED", True):
-                        ocr_text = _ocr_page_with_rapidocr(page)
-                        if len(ocr_text) > len(native):
-                            ocr_pages += 1
-                            page_text = f"{native}\n{ocr_text}".strip() if (native and native not in ocr_text) else ocr_text
+                    if needs_ocr:
+                        ocr_needed_pages += 1
+                        within_ocr_budget = (
+                            ocr_enabled
+                            and ocr_pages < max_ocr_pages
+                            and (time.monotonic() - ocr_started) < ocr_budget_s
+                        )
+                        if within_ocr_budget:
+                            ocr_text = _ocr_page_with_rapidocr(page)
+                            if len(ocr_text) > len(native):
+                                ocr_pages += 1
+                                page_text = f"{native}\n{ocr_text}".strip() if (native and native not in ocr_text) else ocr_text
+                        else:
+                            skipped_ocr_pages += 1
                     if page_text:
                         page_texts.append(page_text)
                         print(f"  Page {page_num + 1}: {len(page_text)} chars", flush=True)
@@ -396,12 +422,21 @@ def extract_pdf_text(file_path: str) -> Dict[str, Any]:
         except Exception as e:
             print(f"PDF read error (pypdf): {e}", flush=True)
 
-    if len(text) < 40 and getattr(Config, "ENABLE_GEMINI_PDF_FALLBACK", False):
-        print("Minimal local text extracted; trying optional Gemini PDF fallback...", flush=True)
+    sparse_scanned_pdf = (
+        len(text) < 40
+        or skipped_ocr_pages > 0
+        or (ocr_needed_pages > 0 and len(text) < max(80, page_count * 60))
+    )
+    if sparse_scanned_pdf and getattr(Config, "ENABLE_GEMINI_PDF_FALLBACK", False):
+        print(
+            f"Local extraction insufficient (chars={len(text)}, ocr_pages={ocr_pages}, skipped_ocr={skipped_ocr_pages}); "
+            "trying Gemini PDF vision fallback...",
+            flush=True,
+        )
         fallback_text = _extract_pdf_text_with_gemini(file_path)
         if len(fallback_text.strip()) > len(text):
             text = fallback_text.strip()
-            engine_used = "gemini_fallback"
+            engine_used = "pymupdf+rapidocr+gemini_fallback" if ocr_pages > 0 else "gemini_fallback"
 
     return {
         "text": text,
@@ -437,7 +472,7 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph
         return 0
 
     successful = 0
-    batch_size = 100
+    batch_size = 50
 
     for i in range(0, len(chunks), batch_size):
         batch_chunks = chunks[i:i + batch_size]

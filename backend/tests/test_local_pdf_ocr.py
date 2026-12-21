@@ -186,3 +186,57 @@ def test_startup_warmup_preloads_embedding_model(monkeypatch):
     for t in threads:
         t.join(timeout=5.0)
     assert called["emb"] is True
+
+
+def test_extract_pdf_text_caps_ocr_budget_on_slide_deck(monkeypatch, tmp_path: Path):
+    slide_pdf = tmp_path / "slides.pdf"
+    img_bytes = _make_text_image_bytes(["SLIDE CODE SAMPLE"], width=600, height=200)
+    with pymupdf.open() as doc:
+        for idx in range(5):
+            page = doc.new_page(width=900, height=400)
+            page.insert_text((40, 30), f"Slide {idx + 1} summary notes.", fontsize=12)
+            page.insert_image(pymupdf.Rect(0, 60, 600, 260), stream=img_bytes)
+        doc.save(str(slide_pdf))
+
+    ocr_calls = {"count": 0}
+
+    def fake_ocr(page, dpi=None):
+        ocr_calls["count"] += 1
+        return f"OCR SLIDE CONTENT PAGE {ocr_calls['count']} WITH EXTRA TEXT"
+
+    monkeypatch.setattr(vector_store, "_ocr_page_with_rapidocr", fake_ocr)
+    monkeypatch.setattr(vector_store.Config, "LOCAL_OCR_MAX_PAGES", 2)
+    monkeypatch.setattr(vector_store.Config, "LOCAL_OCR_TIMEOUT_SECONDS", 20.0)
+    monkeypatch.setattr(vector_store.Config, "ENABLE_GEMINI_PDF_FALLBACK", False)
+
+    res = vector_store.extract_pdf_text(str(slide_pdf))
+    assert res["page_count"] == 5
+    assert res["ocr_pages"] == 2
+    assert ocr_calls["count"] == 2
+    for idx in range(1, 6):
+        assert f"Slide {idx} summary notes." in res["text"]
+
+
+def test_extract_pdf_text_auto_falls_back_to_gemini_when_ocr_budget_hit_or_sparse(monkeypatch, tmp_path: Path):
+    slide_pdf = tmp_path / "scanned_slides.pdf"
+    img_bytes = _make_text_image_bytes(["Python list del vs remove"], width=600, height=200)
+    with pymupdf.open() as doc:
+        for idx in range(4):
+            page = doc.new_page(width=900, height=400)
+            page.insert_text((40, 30), f"Slide {idx + 1}", fontsize=10)
+            page.insert_image(pymupdf.Rect(0, 60, 600, 260), stream=img_bytes)
+        doc.save(str(slide_pdf))
+
+    monkeypatch.setattr(vector_store, "_ocr_page_with_rapidocr", lambda page, dpi=None: "partial ocr")
+    monkeypatch.setattr(vector_store.Config, "LOCAL_OCR_MAX_PAGES", 2)
+    monkeypatch.setattr(vector_store.Config, "ENABLE_GEMINI_PDF_FALLBACK", True)
+    monkeypatch.setattr(
+        vector_store,
+        "_extract_pdf_text_with_gemini",
+        lambda path: "Slide 1: del removes by index. Slide 2-4: remove() removes first matching value from a Python list.",
+    )
+
+    res = vector_store.extract_pdf_text(str(slide_pdf))
+    assert "gemini_fallback" in res["engine"]
+    assert "del removes by index" in res["text"]
+    assert "remove() removes first matching value" in res["text"]
