@@ -759,8 +759,17 @@ async def _prepare_turn_and_persist_user_msg(
             "role": "user",
             "content": query_request.question,
         }
+        attached_names: List[str] = []
         if query_request.uploaded_document:
-            user_message["metadata"] = {"filename": query_request.uploaded_document}
+            attached_names.append(query_request.uploaded_document)
+        for att in (query_request.attachments or []):
+            if att.filename and att.filename not in attached_names:
+                attached_names.append(att.filename)
+        if attached_names:
+            user_message["metadata"] = {
+                "filename": attached_names[0],
+                "filenames": attached_names,
+            }
 
         def _persist_user_and_touch_session():
             res = supabase.table("chat_messages").insert(user_message).execute()

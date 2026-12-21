@@ -67,9 +67,9 @@ async function authFetch(url, options = {}) {
 }
 let currentSessionId = null;
 let currentMode = 'hybrid';
-let pendingFile = null;
+let pendingAttachments = [];
 let currentSessionDocuments = [];
-let pendingUpload = null;
+let nextAttachmentId = 1;
 let pendingSignupEmail = null;
 let allSessions = [];
 let currentSelectedModel = localStorage.getItem('dualmind_model_preference') || 'auto';
@@ -525,8 +525,14 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
     messageDiv.className = `message message-row ${role}`;
 
     let attachmentHTML = '';
-    if (filename) {
-        attachmentHTML = `<div class="user-attachment-tag">${uiIcon('file', 'ui-icon-sm')} <span>${escapeHtml(filename)}</span></div>`;
+    const attachedList = Array.isArray(filename)
+        ? filename.filter(Boolean)
+        : (filename ? [filename] : []);
+    if (attachedList.length > 0) {
+        const itemsHtml = attachedList
+            .map(name => `<span class="user-attachment-tag">${uiIcon('file', 'ui-icon-sm')} <span>${escapeHtml(name)}</span></span>`)
+            .join('');
+        attachmentHTML = `<div class="user-attachment-list">${itemsHtml}</div>`;
     }
 
     if (role === 'user') {
@@ -806,22 +812,20 @@ function createStreamingAssistantMessage(initialMode = null) {
 async function sendMessage() {
     const text = messageInput?.value.trim();
     if (!text) return;
-    const hasFile = !!pendingFile;
-    const uploadedFileObj = pendingFile;
-    let activePendingUpload = (pendingUpload && pendingUpload.file === uploadedFileObj) ? pendingUpload : null;
-    let uploadedFilename = hasFile ? (activePendingUpload?.safeFilename || pendingFile.name) : null;
+    const queuedAttachments = [...pendingAttachments];
+    const hasFiles = queuedAttachments.length > 0;
+    const displayNames = queuedAttachments.map(a => a.safeFilename || a.filename);
+    let uploadedNames = [...displayNames];
 
     // 1. INSTANT 0ms OPTIMISTIC UI:
-    // Immediately clear input & composer badge, append user message, and show typing indicator
+    // Immediately clear input & composer badges, append user message, and show typing indicator
     messageInput.value = '';
     messageInput.style.height = 'auto';
-    if (fileInput) fileInput.value = '';
-    pendingFile = null;
-    if (fileBadge) fileBadge.classList.add('hidden');
+    clearComposerAttachments(false);
     updateSendButtonState();
     if (sendBtn) sendBtn.disabled = true;
 
-    await addMessageToChat('user', text, uploadedFilename);
+    await addMessageToChat('user', text, displayNames.length ? displayNames : null);
     showTyping();
 
     // 2. Prepare title for new thread
@@ -832,10 +836,20 @@ async function sendMessage() {
         chatTitleSpan.innerText = shortTitle;
     }
 
-    let uploadSettledErr = null;
-    const eagerUploadPromise = (hasFile && activePendingUpload && activePendingUpload.promise && activePendingUpload.status !== 'error')
-        ? activePendingUpload.promise.catch(err => { uploadSettledErr = err; return null; })
-        : (hasFile && currentSessionId ? uploadFile(uploadedFileObj, currentSessionId, { silent: true }).catch(err => { uploadSettledErr = err; return null; }) : null);
+    // Kick off any pending uploads that didn't eager-upload yet (if session already exists)
+    const uploadPromises = queuedAttachments.map(item => {
+        if (item.promise && item.status !== 'error') {
+            return item.promise
+                .then(data => ({ item, data, err: null }))
+                .catch(err => ({ item, data: null, err }));
+        }
+        if (currentSessionId) {
+            return uploadFile(item.file, currentSessionId, { silent: true })
+                .then(data => ({ item, data, err: null }))
+                .catch(err => ({ item, data: null, err }));
+        }
+        return null;
+    });
 
     // 3. Auto-create session on the fly if starting a new chat (runs concurrently with eager upload)
     if (isNewChat) {
@@ -874,29 +888,34 @@ async function sendMessage() {
         }
     }
 
-    // 4. Handle file upload if present
-    if (hasFile) {
+    // 4. Handle multi-file uploads if present
+    if (hasFiles) {
         try {
-            let uploadResult = eagerUploadPromise ? await eagerUploadPromise : null;
-            if (uploadSettledErr) throw uploadSettledErr;
-            if (!uploadResult) {
-                uploadResult = await uploadFile(uploadedFileObj, currentSessionId, { silent: true });
+            const resolvedNames = [];
+            const settled = await Promise.all(
+                queuedAttachments.map(async (item, idx) => {
+                    let resObj = uploadPromises[idx] ? await uploadPromises[idx] : null;
+                    if (resObj && resObj.err) throw resObj.err;
+                    let data = resObj ? resObj.data : null;
+                    if (!data) {
+                        data = await uploadFile(item.file, currentSessionId, { silent: true });
+                    }
+                    const finalName = (data && data.filename) ? data.filename : (item.safeFilename || item.filename);
+                    item.aborted = true;
+                    if (finalName && item.sessionIdAtStart !== currentSessionId && token !== 'demo_token') {
+                        authFetch(`${API_URL}/chat/sessions/${currentSessionId}/attach?filename=${encodeURIComponent(finalName)}`, {
+                            method: 'POST'
+                        }).catch(() => {});
+                    }
+                    return finalName;
+                })
+            );
+            for (const nm of settled) {
+                if (nm && !resolvedNames.includes(nm)) resolvedNames.push(nm);
             }
-            if (uploadResult && uploadResult.filename) {
-                uploadedFilename = uploadResult.filename;
-            }
-            const uploadedSession = activePendingUpload?.sessionIdAtStart;
-            if (uploadedFilename && uploadedSession !== currentSessionId && token !== 'demo_token') {
-                authFetch(`${API_URL}/chat/sessions/${currentSessionId}/attach?filename=${encodeURIComponent(uploadedFilename)}`, {
-                    method: 'POST'
-                }).catch(() => {});
-            }
-            if (fileInput) fileInput.value = '';
-            if (pendingUpload) pendingUpload.aborted = true;
-            pendingUpload = null;
+            uploadedNames = resolvedNames;
         } catch (err) {
-            if (pendingUpload) pendingUpload.aborted = true;
-            pendingUpload = null;
+            for (const item of queuedAttachments) item.aborted = true;
             hideTyping();
             await addMessageToChat('assistant', `❌ Document upload failed: ${err.message}`);
             if (sendBtn) sendBtn.disabled = false;
@@ -904,6 +923,12 @@ async function sendMessage() {
             return;
         }
     }
+
+    const primaryUploadedDoc = uploadedNames.length ? uploadedNames[0] : null;
+    const attachmentPayloads = uploadedNames.map(name => ({
+        filename: name,
+        mime_type: 'application/pdf'
+    }));
 
     // 5. Send message query to LLM via direct SSE HTTP stream (with idle watchdog)
     let streamingMsg = null;
@@ -926,7 +951,8 @@ async function sendMessage() {
                 question: text,
                 search_type: currentMode,
                 include_sources: true,
-                uploaded_document: uploadedFilename,
+                uploaded_document: primaryUploadedDoc,
+                attachments: attachmentPayloads.length ? attachmentPayloads : undefined,
                 model: currentSelectedModel || undefined,
                 incognito: isIncognito
             })
@@ -1129,7 +1155,10 @@ async function loadSession(sessionId) {
                 for (const msg of data.messages) {
                     const searchType = msg.metadata?.search_type_used || null;
                     const rawContent = msg.content || msg.answer || msg.response || '';
-                    await addMessageToChat(msg.role, rawContent, msg.metadata?.filename, searchType);
+                    const msgFiles = (Array.isArray(msg.metadata?.filenames) && msg.metadata.filenames.length)
+                        ? msg.metadata.filenames
+                        : msg.metadata?.filename;
+                    await addMessageToChat(msg.role, rawContent, msgFiles, searchType);
                 }
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
             }
@@ -1435,10 +1464,7 @@ function startNewChat() {
     localStorage.removeItem('dm_active_session_id');
     currentSessionDocuments = [];
     if (chatTitleSpan) chatTitleSpan.innerText = 'New chat';
-    if (fileBadge) fileBadge.classList.add('hidden');
-    if (fileInput) fileInput.value = '';
-    pendingFile = null;
-    pendingUpload = null;
+    clearComposerAttachments(true);
     clearMessages();
     renderSessionList(allSessions);
     closeMobileSidebar();
@@ -1493,72 +1519,129 @@ function hideTyping() {
     if (el) el.remove();
 }
 
-// File Attachment
-function setFileBadgeStatus(filename, suffix = '') {
-    const nameEl = document.getElementById('fileBadgeName');
-    if (nameEl) {
-        nameEl.textContent = suffix ? `${filename} · ${suffix}` : filename;
+// File Attachment (multi-file support)
+function clearComposerAttachments(abortInFlight = true) {
+    if (abortInFlight) {
+        for (const item of pendingAttachments) {
+            item.aborted = true;
+        }
     }
+    pendingAttachments = [];
+    if (fileInput) fileInput.value = '';
+    renderAttachmentBadges();
 }
 
-function startEagerUpload(file) {
-    if (!file || token === 'demo_token' || !token) return null;
-    if (pendingUpload) {
-        pendingUpload.aborted = true;
+function renderAttachmentBadges() {
+    if (!fileBadge) return;
+    if (!pendingAttachments.length) {
+        fileBadge.innerHTML = '';
+        fileBadge.classList.add('hidden');
+        return;
     }
-    const uploadState = {
-        file,
-        filename: file.name,
-        safeFilename: file.name,
-        sessionIdAtStart: currentSessionId,
-        status: 'uploading',
-        aborted: false,
-        error: null,
-        promise: null
-    };
-    setFileBadgeStatus(file.name, 'Indexing...');
+    fileBadge.innerHTML = pendingAttachments.map(item => {
+        const displayName = item.safeFilename || item.filename;
+        const label = item.statusLabel ? `${displayName} · ${item.statusLabel}` : displayName;
+        return `
+            <div class="file-badge-chip" role="listitem">
+                ${uiIcon('file', 'ui-icon-sm')}
+                <span title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+                <button type="button" class="remove-file-btn" data-remove-attach="${item.id}" aria-label="Remove ${escapeHtml(displayName)}">
+                    <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+        `;
+    }).join('');
+    fileBadge.classList.remove('hidden');
+
+    fileBadge.querySelectorAll('[data-remove-attach]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const targetId = Number(btn.getAttribute('data-remove-attach'));
+            removePendingAttachment(targetId);
+        });
+    });
+}
+
+function removePendingAttachment(attachId) {
+    const idx = pendingAttachments.findIndex(item => item.id === attachId);
+    if (idx === -1) return;
+    pendingAttachments[idx].aborted = true;
+    pendingAttachments.splice(idx, 1);
+    renderAttachmentBadges();
+    updateSendButtonState();
+    showToast('Attachment removed', 'info', 2000);
+}
+
+function startEagerUpload(uploadState) {
+    const file = uploadState?.file;
+    if (!file || token === 'demo_token' || !token) return null;
+    uploadState.status = 'uploading';
+    uploadState.statusLabel = 'Indexing...';
+    renderAttachmentBadges();
+
     uploadState.promise = uploadFile(file, currentSessionId, { silent: true })
         .then(data => {
             if (uploadState.aborted) return null;
             uploadState.status = 'ready';
             if (data && data.filename) uploadState.safeFilename = data.filename;
-            if (pendingFile === file) {
-                setFileBadgeStatus(uploadState.safeFilename, 'Ready');
-            }
+            uploadState.statusLabel = 'Ready';
+            renderAttachmentBadges();
             return data;
         })
         .catch(err => {
             if (uploadState.aborted) return null;
             uploadState.status = 'error';
             uploadState.error = err;
-            if (pendingFile === file) {
-                setFileBadgeStatus(file.name, 'Retry on send');
-            }
+            uploadState.statusLabel = 'Retry on send';
+            renderAttachmentBadges();
             throw err;
         });
-    pendingUpload = uploadState;
     return uploadState;
 }
 
 function onFileSelect(e) {
-    const file = e.target.files[0];
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
-        showToast('Please select a valid PDF file', 'error');
-        return;
+    const chosen = Array.from(e.target.files || []);
+    if (!chosen.length) return;
+    if (fileInput) fileInput.value = '';
+
+    const MAX_FILES_PER_TURN = 5;
+    let addedAny = false;
+    for (const file of chosen) {
+        if (!file.name.toLowerCase().endsWith('.pdf')) {
+            showToast(`Skipped "${file.name}": only PDF files are supported`, 'error');
+            continue;
+        }
+        if (pendingAttachments.some(a => a.filename === file.name && a.file?.size === file.size)) {
+            continue;
+        }
+        if (pendingAttachments.length >= MAX_FILES_PER_TURN) {
+            showToast(`Maximum ${MAX_FILES_PER_TURN} PDFs per message`, 'info');
+            break;
+        }
+        const uploadState = {
+            id: nextAttachmentId++,
+            file,
+            filename: file.name,
+            safeFilename: file.name,
+            sessionIdAtStart: currentSessionId,
+            status: 'pending',
+            statusLabel: '',
+            aborted: false,
+            error: null,
+            promise: null
+        };
+        pendingAttachments.push(uploadState);
+        addedAny = true;
+        startEagerUpload(uploadState);
     }
-    pendingFile = file;
-    if (fileBadge) {
-        const nameEl = document.getElementById('fileBadgeName');
-        if (nameEl) nameEl.textContent = file.name;
-        fileBadge.classList.remove('hidden');
+    if (addedAny) {
+        renderAttachmentBadges();
+        updateSendButtonState();
     }
-    updateSendButtonState();
-    startEagerUpload(file);
 }
 
 function updateSendButtonState() {
     const hasText = Boolean(messageInput && messageInput.value.trim().length > 0);
-    const hasDoc = Boolean(pendingFile);
+    const hasDoc = pendingAttachments.length > 0;
     const canSend = hasText || hasDoc;
     const composer = document.getElementById('composerShell');
     if (composer) composer.classList.toggle('has-text', canSend);
@@ -2226,7 +2309,7 @@ document.addEventListener('DOMContentLoaded', () => {
     chatTitleSpan = document.getElementById('chatTitle');
     attachBtn = document.getElementById('attachPdfBtn');
     fileInput = document.getElementById('pdfFileInput');
-    fileBadge = document.getElementById('fileBadge');
+    fileBadge = document.getElementById('fileBadgesList');
     modeBtns = document.querySelectorAll('.mode-pill');
     loadingOverlay = document.getElementById('loadingOverlay');
     // Sidebar / Drawer
@@ -2449,15 +2532,6 @@ function setupEventListeners() {
     // File attachments
     attachBtn?.addEventListener('click', () => fileInput?.click());
     fileInput?.addEventListener('change', onFileSelect);
-    document.getElementById('removeFileBtn')?.addEventListener('click', () => {
-        if (pendingUpload) pendingUpload.aborted = true;
-        pendingFile = null;
-        pendingUpload = null;
-        if (fileBadge) fileBadge.classList.add('hidden');
-        if (fileInput) fileInput.value = '';
-        updateSendButtonState();
-        showToast('Attachment removed', 'info', 2000);
-    });
 
     // Sidebar / Drawer Navigation
     document.getElementById('drawerToggleBtn')?.addEventListener('click', toggleSidebar);

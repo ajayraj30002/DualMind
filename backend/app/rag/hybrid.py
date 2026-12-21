@@ -2069,12 +2069,20 @@ async def hybrid_search_stream(
     if search_type not in {"closed", "open", "hybrid"}:
         search_type = "hybrid"
 
-    print(f"\n{'='*50}\n📝 [STREAM] Query: {question[:80]}\n📎 File: {filename or 'None'}\n{'='*50}")
-
     parsed_attachments = [
         AttachmentInfo(**att) if isinstance(att, dict) else att
         for att in (attachments or [])
     ]
+    target_filenames: List[str] = []
+    if filename:
+        target_filenames.append(filename)
+    for att in parsed_attachments:
+        if att.filename and att.filename not in target_filenames:
+            target_filenames.append(att.filename)
+    single_filename: Optional[str] = target_filenames[0] if len(target_filenames) == 1 else None
+    cache_filename_key: Optional[str] = ", ".join(target_filenames) if target_filenames else None
+
+    print(f"\n{'='*50}\n📝 [STREAM] Query: {question[:80]}\n📎 Files: {target_filenames or 'None'}\n{'='*50}")
 
     # ── Step 1: 4-Tier Intent Classification & DAG Planning (Stage 0 -> 1 -> 2 -> 3) ──
     pipeline = IntentPipeline(llm_caller=_call_unified_llm)
@@ -2084,7 +2092,7 @@ async def hybrid_search_stream(
             question=question,
             user_id=user_id,
             search_type=search_type,
-            filename=filename,
+            filename=single_filename,
             conversation_context=conversation_context,
             requested_model=model,
             model_pin=model_pin,
@@ -2151,7 +2159,7 @@ async def hybrid_search_stream(
         question=question,
         user_id=user_id,
         search_type=search_type,
-        filename=filename,
+        filename=cache_filename_key,
         model=active_model,
         tenant_id=tenant_id,
         conversation_context=conversation_context,
@@ -2194,7 +2202,7 @@ async def hybrid_search_stream(
             question=question,
             user_id=user_id,
             search_type=search_type,
-            filename=filename,
+            filename=cache_filename_key,
             model=active_model,
             tenant_id=tenant_id,
             conversation_context=conversation_context,
@@ -2222,12 +2230,13 @@ async def hybrid_search_stream(
         return
 
     # ── Step 2b: ATS Resume Scoring Fast-Path ──
-    if decision.sub_intent == "ats_resume" and filename:
-        sources = [{"type": "PDF Document", "title": filename[:40], "content": "ATS Resume Analysis", "url": ""}]
+    ats_target = target_filenames[0] if target_filenames else filename
+    if decision.sub_intent == "ats_resume" and ats_target:
+        sources = [{"type": "PDF Document", "title": ats_target[:40], "content": "ATS Resume Analysis", "url": ""}]
         yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
-        full_text = await asyncio.to_thread(cached_full_doc, user_id, filename)
+        full_text = await asyncio.to_thread(cached_full_doc, user_id, ats_target)
         if full_text:
-            ats_data = await asyncio.to_thread(analyze_resume, full_text, filename, conversation_context, active_model)
+            ats_data = await asyncio.to_thread(analyze_resume, full_text, ats_target, conversation_context, active_model)
             yield {"type": "ats_card", "resume_analysis": ats_data, "content": json.dumps(ats_data)}
             res_obj = {
                 "answer": json.dumps(ats_data),
@@ -2330,17 +2339,30 @@ async def hybrid_search_stream(
         }
         return
 
-    # ── Step 2d: Full Document Mode (summarize / notes / small doc compare) ──
-    if scope == RetrievalScope.FULL_DOCUMENT and filename:
-        full_text = await asyncio.to_thread(cached_full_doc, user_id, filename)
-        if full_text:
+    # ── Step 2d: Full Document Mode (summarize / notes / small doc & multi-doc compare) ──
+    if scope == RetrievalScope.FULL_DOCUMENT and target_filenames:
+        full_texts = await asyncio.gather(
+            *(asyncio.to_thread(cached_full_doc, user_id, fn) for fn in target_filenames)
+        )
+        non_empty_pairs = [(fn, txt) for fn, txt in zip(target_filenames, full_texts) if txt]
+        combined_len = sum(len(txt) for _, txt in non_empty_pairs)
+        if len(non_empty_pairs) == len(target_filenames) and (len(target_filenames) == 1 or combined_len <= 22000):
             if retrieval_cache_hits:
                 routing_meta["retrieval_cache_hits"] = list(retrieval_cache_hits)
-            sources = [{"type": "PDF Document", "title": filename[:40], "content": full_text[:200], "url": ""}]
+            sources = [
+                {"type": "PDF Document", "title": fn[:40], "content": txt[:200], "url": ""}
+                for fn, txt in non_empty_pairs
+            ]
+            combined_label = ", ".join(target_filenames)
+            combined_text = (
+                non_empty_pairs[0][1]
+                if len(non_empty_pairs) == 1
+                else "\n\n".join(f"=== Document: {fn} ===\n{txt}" for fn, txt in non_empty_pairs)
+            )
             yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
             full_intent = (decision.sub_intent or decision.intent.value).upper()
             system_prompt, prompt, temp, max_tokens = get_full_document_prompts(
-                question, full_text, filename, full_intent, conversation_context
+                question, combined_text, combined_label, full_intent, conversation_context
             )
             accumulated = ""
             async for chunk in _stream_unified_llm(system_prompt, prompt, temp, max_tokens, model=active_model):
@@ -2373,11 +2395,12 @@ async def hybrid_search_stream(
             execute_dag_retrieval(
                 dag=decision.dag,
                 user_id=user_id,
-                filename=filename,
+                filename=single_filename,
                 search_type=search_type,
                 local_search_fn=cached_closed_search,
                 graph_search_fn=cached_graph_search,
                 web_search_fn=cached_open_search,
+                filenames=target_filenames or None,
             ),
             timeout=15.0,
         )
@@ -2420,15 +2443,16 @@ async def hybrid_search_stream(
     if retrieval_cache_hits:
         routing_meta["retrieval_cache_hits"] = list(retrieval_cache_hits)
 
-    # Guard against misleading "unseen document" general-knowledge hallucinations when a target file has 0 indexed chunks
+    # Guard against misleading "unseen document" general-knowledge hallucinations when target file(s) have 0 indexed chunks
     if (
-        filename
+        target_filenames
         and not closed_results
         and not open_results
         and scope in (RetrievalScope.FULL_DOCUMENT, RetrievalScope.LOCAL_FACT_RAG, RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG)
     ):
+        missing_names = ", ".join(f"**{fn}**" for fn in target_filenames)
         missing_msg = (
-            f"I could not find any readable indexed text for **{filename}** in your document store. "
+            f"I could not find any readable indexed text for {missing_names} in your document store. "
             "It may have failed extraction during upload or be a scanned image-only PDF. "
             "Please try re-uploading the PDF (or a text-selectable version) and ask again."
         )

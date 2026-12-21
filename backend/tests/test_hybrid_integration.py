@@ -547,3 +547,46 @@ def test_attached_pdf_with_zero_indexed_chunks_returns_explicit_notice(monkeypat
     assert "scanned_tax_notice.pdf" in res["answer"]
     assert "re-uploading" in res["answer"].lower()
 
+
+def test_multi_file_attachments_retrieve_across_all_attached_pdfs(monkeypatch):
+    from app.cache import get_cache_manager
+
+    get_cache_manager().clear_all()
+    queried_files = []
+
+    def fake_closed(question, user_id, top_k=5, filename=None):
+        queried_files.append(filename)
+        if filename == "ai_governance.pdf":
+            return [{"filename": "ai_governance.pdf", "chunk_index": 0, "content": "AI-savvy boards averaged 10.9 percentage points higher ROE.", "similarity": 0.91}]
+        if filename == "outcome_pricing.pdf":
+            return [{"filename": "outcome_pricing.pdf", "chunk_index": 0, "content": "Fini charges $0.69 per AI-resolved ticket.", "similarity": 0.90}]
+        return []
+
+    async def fake_stream(sys_p, user_p, temp, max_tok, model=None):
+        yield "Both documents highlight governance controls and outcome pricing."
+
+    monkeypatch.setattr(hybrid, "search_closed_domain", fake_closed)
+    monkeypatch.setattr(hybrid, "search_open_domain", lambda *a, **kw: [])
+    monkeypatch.setattr(hybrid, "search_graph_rag", lambda q, uid, top_k=8, filename=None: fake_closed(q, uid, top_k=top_k, filename=filename))
+    monkeypatch.setattr(hybrid, "fetch_full_document", lambda uid, fn: "")
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+
+    res = asyncio.run(
+        hybrid.hybrid_search(
+            question="Compare board governance risks with Fini outcome pricing across both attached PDFs",
+            user_id="u_multi_pdf",
+            search_type="closed",
+            filename=None,
+            attachments=[
+                {"filename": "ai_governance.pdf", "mime_type": "application/pdf"},
+                {"filename": "outcome_pricing.pdf", "mime_type": "application/pdf"},
+            ],
+        )
+    )
+    assert "ai_governance.pdf" in queried_files
+    assert "outcome_pricing.pdf" in queried_files
+    source_titles = {s["title"] for s in (res.get("sources") or [])}
+    assert "ai_governance.pdf" in source_titles
+    assert "outcome_pricing.pdf" in source_titles
+    assert res["routing_metadata"]["clarify_user"] is False
+
