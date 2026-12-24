@@ -210,9 +210,14 @@ def test_hybrid_search_never_caches_or_yields_empty_response(monkeypatch):
 
 def test_gemini_candidates_skip_retired_and_preserve_primary_error(monkeypatch):
     import httpx
+    from app.services.model_service import model_service
 
     monkeypatch.setattr(hybrid, "_cached_gemini_models", ["gemini-2.5-flash-lite", "gemini-2.5-flash"])
     monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 9e12)
+    monkeypatch.setattr(hybrid, "_REJECTED_GEMINI_MODELS", set())
+    monkeypatch.setattr(model_service, "_unavailable_models", set())
+    monkeypatch.setattr(model_service, "_model_replacements", {})
+    monkeypatch.setattr(model_service, "_model_cooldowns", {})
 
     cands = hybrid._build_gemini_candidates("gemini-1.5-pro", "AIzaFake")
     assert "gemini-1.5-pro" not in cands
@@ -589,4 +594,86 @@ def test_multi_file_attachments_retrieve_across_all_attached_pdfs(monkeypatch):
     assert "ai_governance.pdf" in source_titles
     assert "outcome_pricing.pdf" in source_titles
     assert res["routing_metadata"]["clarify_user"] is False
+
+
+def test_stream_and_call_429_cooldown_same_then_cross_bucket_fallback(monkeypatch):
+    import json
+    import httpx
+    from app.services.model_service import model_service
+
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", [])
+    monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 0.0)
+    monkeypatch.setattr(hybrid, "_REJECTED_GEMINI_MODELS", set())
+    monkeypatch.setattr(model_service, "_unavailable_models", set())
+    monkeypatch.setattr(model_service, "_model_replacements", {})
+    monkeypatch.setattr(model_service, "_model_cooldowns", {})
+    monkeypatch.setattr(
+        model_service,
+        "_bucket_pools",
+        {"flash": ["gemini-3.5-flash", "gemini-2.5-flash"], "pro": [], "lite": ["gemini-3.1-flash-lite"]},
+    )
+    monkeypatch.setattr(
+        model_service,
+        "_cached_models",
+        [{"id": "gemini-3.5-flash"}, {"id": "gemini-3.1-flash-lite"}],
+    )
+
+    stream_urls = []
+
+    class FakeStreamResponse:
+        def __init__(self, url):
+            self.url = url
+            self.status_code = 429 if "gemini-3.5-flash" in url else 200
+
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+
+        async def aread(self):
+            return json.dumps({
+                "error": {"message": "Quota exceeded limit: 5. Please retry in 19.15s."}
+            }).encode("utf-8")
+
+        async def aiter_lines(self):
+            yield "data: " + json.dumps({
+                "candidates": [{"content": {"parts": [{"text": "Served smoothly by 2.5-flash"}]}}]
+            })
+
+    class FakeAsyncClient:
+        def stream(self, method, url, headers=None, json=None):
+            stream_urls.append(url)
+            return FakeStreamResponse(url)
+
+    monkeypatch.setattr(hybrid, "_get_async_httpx_client", lambda: FakeAsyncClient())
+
+    async def collect():
+        chunks = []
+        async for ch in hybrid._stream_gemini_api("gemini-3.5-flash", "sys", "hello", api_key="AIzaFake"):
+            chunks.append(ch)
+        return "".join(chunks)
+
+    out = asyncio.run(collect())
+    assert out == "Served smoothly by 2.5-flash"
+    # Cooldown was recorded for 3.5-flash, and 2.5-flash (same bucket) answered without touching openai compat or lite
+    assert model_service.is_model_in_cooldown("gemini-3.5-flash") is True
+    assert not any("openai/chat/completions" in u for u in stream_urls)
+    assert any("gemini-2.5-flash" in u for u in stream_urls)
+
+    # _call_gemini_api skips 3.5-flash immediately on cooldown AND skips OpenAI endpoint on 429
+    post_urls = []
+
+    class FakeSyncClient:
+        def post(self, url, headers=None, json=None):
+            post_urls.append(url)
+            if "gemini-2.5-flash" in url:
+                return httpx.Response(429, json={"error": {"message": "RPM limit hit. Please retry in 12s."}})
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Cross-bucket lite ok"}]}}]})
+
+    monkeypatch.setattr(hybrid, "_get_httpx_client", lambda: FakeSyncClient())
+    sync_out = hybrid._call_gemini_api("gemini-3.5-flash", "sys", "hi", api_key="AIzaFake")
+    assert sync_out == "Cross-bucket lite ok"
+    # 3.5-flash was in cooldown so skipped; 2.5-flash hit 429 once on native REST and moved straight to lite
+    assert not any("gemini-3.5-flash" in u for u in post_urls)
+    assert not any("openai/chat/completions" in u for u in post_urls)
+    assert any("gemini-3.1-flash-lite" in u for u in post_urls)
+    model_service._model_cooldowns.clear()
 

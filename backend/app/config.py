@@ -94,8 +94,10 @@ class Config:
     # Model settings
     EMBEDDING_MODEL = "embed-english-v3.0"
 
-    # Default LLM model: gemini-2.5-flash
+    # Default LLM model & quota tier mode ('free' | 'paid')
     LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+    GEMINI_TIER_MODE = os.getenv("GEMINI_TIER_MODE", "free").strip().lower()
+    MODEL_CATALOG_TTL_SECONDS = int(os.getenv("MODEL_CATALOG_TTL_SECONDS", "3600"))
     
     # CORS
     ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000").split(",")

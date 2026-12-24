@@ -439,3 +439,79 @@ def test_conversational_greetings_never_misroute_to_web_search_or_stage3():
     assert non_greeting.sub_intent != "greeting"
 
 
+def test_free_tier_bucket_pools_and_quota_friendly_ranking(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    from app.config import Config
+
+    svc = ModelService(ttl_seconds=3600)
+    monkeypatch.setattr(Config, "get_gemini_key", lambda: "AIzaFakeFreeTier")
+    monkeypatch.setattr(Config, "GEMINI_TIER_MODE", "free")
+
+    catalog_payload = json.dumps({
+        "models": [
+            {"name": "models/gemini-4-argon", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-omni-flash-preview", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-transcribe", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.7-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.1-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.1-pro-preview", "supportedGenerationMethods": ["generateContent"]},
+        ]
+    }).encode("utf-8")
+
+    class FakeResp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    def fake_urlopen(req, timeout=8):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if url.rstrip("/").endswith("/v1beta/models") or "/v1beta/models?" in url:
+            return FakeResp(catalog_payload)
+        if "gemini-3.7-flash:" in url:
+            raise urllib.error.HTTPError(url, 404, "Not found", {}, io.BytesIO(b'{"error":{"message":"not found"}}'))
+        if "gemini-3.1-pro-preview:" in url:
+            raise urllib.error.HTTPError(url, 429, "Quota", {}, io.BytesIO(b'{"error":{"message":"limit: 0"}}'))
+        if "gemini-3.8-flash:" in url:
+            # Simulates transient 429 RPM limit during probe -> returns None (inconclusive)
+            raise urllib.error.HTTPError(url, 429, "RPM", {}, io.BytesIO(b'{"error":{"message":"limit: 5, retry in 20s"}}'))
+        return FakeResp(b'{"candidates":[]}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    cat = svc.get_models(force_refresh=True)
+    fe_ids = [m["id"] for m in cat["models"]]
+
+    # Non-chat specialized codenames filtered cleanly
+    for bad in ("gemini-4-argon", "gemini-omni-flash-preview", "gemini-3.5-transcribe"):
+        assert bad not in fe_ids
+
+    # Free-tier mode ranks 3.5/2.5 GA Flash ahead of 3.8-flash, and lite/flash cleanly separated
+    assert cat["default"] == "gemini-3.5-flash"
+    tiers = svc.get_tier_mapping()
+    assert tiers["fast_workhorse"] == "gemini-3.1-flash-lite"
+    assert tiers["balanced_flagship"] == "gemini-3.5-flash"
+    # Empty pro bucket gracefully degrades to flash
+    assert tiers["deep_reasoning"] == "gemini-3.5-flash"
+
+    # Multi-model same-bucket pool retains 2.5-flash and 3.8-flash as fallbacks
+    flash_pool = svc.get_bucket_pool("flash")
+    assert flash_pool[0] == "gemini-3.5-flash"
+    assert "gemini-2.5-flash" in flash_pool
+    assert "gemini-3.8-flash" in flash_pool
+
+    cascade = svc.get_fallback_cascade("gemini-3.5-flash")
+    # Same-bucket fallbacks appear BEFORE cross-bucket (lite) degradation
+    assert cascade.index("gemini-2.5-flash") < cascade.index("gemini-3.1-flash-lite")
+
+    # Marking 3.5-flash in cooldown automatically promotes 2.5-flash in get_tier_mapping & cascade
+    svc.mark_model_cooldown("gemini-3.5-flash", 25.0)
+    assert svc.get_tier_mapping()["balanced_flagship"] == "gemini-2.5-flash"
+    assert svc.get_fallback_cascade("gemini-3.5-flash")[0] == "gemini-2.5-flash"
+
+

@@ -273,8 +273,7 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
             pdf_b64 = base64.b64encode(f.read()).decode("ascii")
 
         from .services.model_service import model_service
-        primary_model = model_service.resolve_tier_model("fast_workhorse")
-        candidates = [primary_model]
+        candidates = model_service.get_fallback_cascade(tier="fast_workhorse", max_candidates=4)
         for fb in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
             if fb not in candidates:
                 candidates.append(fb)
@@ -303,8 +302,23 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
                     parts = (cands[0].get("content") or {}).get("parts") or []
                     out = "\n".join(p.get("text", "") for p in parts if not p.get("thought") and p.get("text")).strip()
                     if out:
+                        model_service.mark_model_healthy(model_id)
                         return out
-            elif resp.status_code not in (400, 404, 429):
+            elif resp.status_code == 429:
+                try:
+                    err_msg = (resp.json().get("error") or {}).get("message") or ""
+                except Exception:
+                    err_msg = ""
+                if "limit: 0" in err_msg.lower():
+                    model_service.mark_model_unavailable(model_id)
+                else:
+                    model_service.mark_model_cooldown(
+                        model_id, model_service.parse_retry_after_seconds(err_msg)
+                    )
+                continue
+            elif resp.status_code in (400, 404):
+                continue
+            else:
                 break
     except Exception as exc:
         from .config import sanitize_error_message

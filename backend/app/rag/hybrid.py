@@ -217,29 +217,55 @@ _CANONICAL_GEMINI_GA = (
     "gemini-2.0-flash-lite",
 )
 
-def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 4) -> List[str]:
-    """Build an ordered list of active, verified Gemini models starting with the routed model."""
+def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 6) -> List[str]:
+    """
+    Build an ordered list of active, verified Gemini models starting with the routed model,
+    preferring same-bucket healthy fallbacks before cross-bucket degradation, and pushing any
+    models currently in 429 cooldown to the end.
+    """
     clean_model = _normalize_gemini_model(requested_model)
+    model_svc = None
     try:
         from ..services.model_service import model_service
-        if clean_model in model_service._model_replacements:
-            clean_model = model_service._model_replacements[clean_model]
+        model_svc = model_service
+        if clean_model in model_svc._model_replacements:
+            clean_model = model_svc._model_replacements[clean_model]
     except Exception:
-        pass
+        model_svc = None
+
+    def _order_by_health(cands: List[str], use_model_svc_filters: bool = True) -> List[str]:
+        seen: List[str] = []
+        for m in cands:
+            if m and m != "auto" and m not in seen:
+                if use_model_svc_filters and (m in _REJECTED_GEMINI_MODELS or (model_svc and m in model_svc._unavailable_models)):
+                    continue
+                seen.append(m)
+        if not use_model_svc_filters or not model_svc:
+            return seen[:max_candidates]
+        healthy = [m for m in seen if not model_svc.is_model_in_cooldown(m)]
+        cooled = [m for m in seen if model_svc.is_model_in_cooldown(m)]
+        return (healthy + cooled)[:max_candidates]
 
     verified_ids: List[str] = []
-    if not _cached_gemini_models:
+    if not _cached_gemini_models and model_svc is not None:
         try:
-            from ..services.model_service import model_service
-            if model_service._cached_models:
-                verified_ids = [
+            if model_svc._cached_models:
+                available = [
                     m["id"]
-                    for m in model_service._cached_models
+                    for m in model_svc._cached_models
                     if m.get("id")
                     and m["id"] != "auto"
                     and m["id"] not in _REJECTED_GEMINI_MODELS
-                    and m["id"] not in model_service._unavailable_models
+                    and m["id"] not in model_svc._unavailable_models
                 ]
+                all_pool_members = {p for lst in model_svc._bucket_pools.values() for p in lst}
+                if available and all(a in all_pool_members for a in available):
+                    verified_ids = model_svc.get_fallback_cascade(
+                        primary_model=clean_model,
+                        max_candidates=max_candidates,
+                    )
+                else:
+                    verified_ids = available
         except Exception:
             verified_ids = []
 
@@ -250,9 +276,7 @@ def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_c
         for m in verified_ids:
             if m not in candidates:
                 candidates.append(m)
-            if len(candidates) >= max_candidates:
-                break
-        return candidates
+        return _order_by_health(candidates, use_model_svc_filters=True)
 
     # Standalone fast-path when model_service catalog has not been loaded yet
     if not _cached_gemini_models and clean_model in _CANONICAL_GEMINI_GA and clean_model not in _REJECTED_GEMINI_MODELS:
@@ -260,22 +284,20 @@ def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_c
         for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"):
             if m not in candidates and m not in _REJECTED_GEMINI_MODELS:
                 candidates.append(m)
-            if len(candidates) >= max_candidates:
-                break
-        return candidates
+        ordered = _order_by_health(candidates, use_model_svc_filters=True)
+        return ordered or candidates[:max_candidates]
 
     active_models = _get_dynamic_gemini_models(api_key)
-    candidates: List[str] = []
+    candidates = []
     if clean_model in active_models and clean_model not in _REJECTED_GEMINI_MODELS:
         candidates.append(clean_model)
     for m in active_models:
         if m not in candidates and m not in _REJECTED_GEMINI_MODELS:
             candidates.append(m)
-        if len(candidates) >= max_candidates:
-            break
     if not candidates:
         candidates = [clean_model] if clean_model not in _REJECTED_GEMINI_MODELS else ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
-    return candidates
+        return candidates[:max_candidates]
+    return _order_by_health(candidates, use_model_svc_filters=True)
 
 
 def _extract_google_error(resp: httpx.Response) -> str:
@@ -410,6 +432,7 @@ def _call_gemini_api(
         target_model = candidate_models[idx]
         idx += 1
         model_unavailable = False
+        rate_limited_skip = False
 
         # ── Tier 1: Native Gemini REST endpoint (v1beta generateContent) ──
         for allow_tc in (True, False):
@@ -444,6 +467,11 @@ def _call_gemini_api(
                         parts = content.get("parts", [])
                         texts = [p.get("text", "") for p in parts if "text" in p]
                         if texts:
+                            try:
+                                from ..services.model_service import model_service
+                                model_service.mark_model_healthy(target_model)
+                            except Exception:
+                                pass
                             return "".join(texts).strip()
                     break
                 else:
@@ -460,13 +488,22 @@ def _call_gemini_api(
                             target_model, err_text, key, candidate_models, idx, refreshed_dynamic
                         )
                         model_unavailable = True
+                    elif resp.status_code == 429:
+                        try:
+                            from ..services.model_service import model_service
+                            model_service.mark_model_cooldown(
+                                target_model, model_service.parse_retry_after_seconds(err_text)
+                            )
+                        except Exception:
+                            pass
+                        rate_limited_skip = True
                     break
             except Exception as err:
                 _record_err(target_model, str(err))
                 print(f"Gemini native REST ({target_model}) error: {sanitize_error_message(err)}")
                 break
 
-        if model_unavailable:
+        if model_unavailable or rate_limited_skip:
             continue
 
         # ── Tier 2: OpenAI-compatible endpoint (/v1beta/openai/chat/completions) ──
@@ -645,41 +682,68 @@ def _call_structured_tool_turn(
     """
     gemini_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
     if gemini_key:
-        clean_model = _build_gemini_candidates(model or Config.LLM_MODEL, gemini_key)[0]
+        candidates_list = _build_gemini_candidates(model or Config.LLM_MODEL, gemini_key)
         client = _get_httpx_client()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
-        body: Dict[str, Any] = {
-            "contents": contents,
-            "generationConfig": _generation_config(clean_model, temperature, max_tokens),
-        }
-        if system_instruction:
-            body["system_instruction"] = {"parts": [{"text": system_instruction}]}
-        if tool_schemas:
-            body["tools"] = [{"functionDeclarations": tool_schemas}]
-        try:
-            resp = client.post(
-                url,
-                headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
-                json=body,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                cands = data.get("candidates", [])
-                if cands:
-                    parts = cands[0].get("content", {}).get("parts", [])
-                    texts = [p.get("text", "") for p in parts if "text" in p]
-                    calls = []
-                    for idx, p in enumerate(parts):
-                        if "functionCall" in p:
-                            fc = p["functionCall"]
-                            calls.append({
-                                "id": f"call_{int(time.time()*1000)}_{idx}",
-                                "name": fc.get("name"),
-                                "args": fc.get("args") or {},
-                            })
-                    return {"text": "".join(texts).strip(), "tool_calls": calls}
-        except Exception as exc:
-            print(f"Structured Gemini turn error: {sanitize_error_message(exc)}")
+        for clean_model in candidates_list:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+            body: Dict[str, Any] = {
+                "contents": contents,
+                "generationConfig": _generation_config(clean_model, temperature, max_tokens),
+            }
+            if system_instruction:
+                body["system_instruction"] = {"parts": [{"text": system_instruction}]}
+            if tool_schemas:
+                body["tools"] = [{"functionDeclarations": tool_schemas}]
+            try:
+                resp = client.post(
+                    url,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
+                    json=body,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    cands = data.get("candidates", [])
+                    if cands:
+                        try:
+                            from ..services.model_service import model_service
+                            model_service.mark_model_healthy(clean_model)
+                        except Exception:
+                            pass
+                        parts = cands[0].get("content", {}).get("parts", [])
+                        texts = [p.get("text", "") for p in parts if "text" in p]
+                        calls = []
+                        for idx, p in enumerate(parts):
+                            if "functionCall" in p:
+                                fc = p["functionCall"]
+                                calls.append({
+                                    "id": f"call_{int(time.time()*1000)}_{idx}",
+                                    "name": fc.get("name"),
+                                    "args": fc.get("args") or {},
+                                })
+                        return {"text": "".join(texts).strip(), "tool_calls": calls}
+                elif resp.status_code == 429:
+                    err_txt = _extract_google_error(resp)
+                    try:
+                        from ..services.model_service import model_service
+                        if _is_unavailable_model_error(resp.status_code, err_txt):
+                            model_service.mark_model_unavailable(clean_model)
+                        else:
+                            model_service.mark_model_cooldown(
+                                clean_model, model_service.parse_retry_after_seconds(err_txt)
+                            )
+                    except Exception:
+                        pass
+                    continue
+                elif _is_unavailable_model_error(resp.status_code, _extract_google_error(resp)):
+                    try:
+                        from ..services.model_service import model_service
+                        model_service.mark_model_unavailable(clean_model)
+                    except Exception:
+                        pass
+                    continue
+            except Exception as exc:
+                print(f"Structured Gemini turn error ({clean_model}): {sanitize_error_message(exc)}")
+                continue
 
     # Last-resort plain text fallback
     flat_user = "\n\n".join(
@@ -838,9 +902,11 @@ async def _stream_gemini_api(
     _last_llm_error = ""
 
     idx = 0
+    tried_models: Set[str] = set()
     while idx < len(candidate_models):
         target_model = candidate_models[idx]
         idx += 1
+        tried_models.add(target_model)
         streamed_parts: List[str] = []
         streamed_any = False
         auth_failed = False
@@ -912,6 +978,14 @@ async def _stream_gemini_api(
                             )
                             model_unavailable = True
                         elif resp.status_code in (429, 500, 502, 503, 504):
+                            if resp.status_code == 429:
+                                try:
+                                    from ..services.model_service import model_service
+                                    model_service.mark_model_cooldown(
+                                        target_model, model_service.parse_retry_after_seconds(err_msg)
+                                    )
+                                except Exception:
+                                    pass
                             rate_or_timeout = True
                         break
             except Exception as err:
@@ -945,6 +1019,11 @@ async def _stream_gemini_api(
             return
 
         if streamed_any:
+            try:
+                from ..services.model_service import model_service
+                model_service.mark_model_healthy(target_model)
+            except Exception:
+                pass
             return
         if auth_failed:
             break
@@ -996,21 +1075,24 @@ async def _stream_gemini_api(
         if streamed_any:
             return
 
-    fallback_model = next(
-        (m for m in candidate_models if "pro" not in (m or "").lower()),
-        candidate_models[0] if candidate_models else model,
-    )
-    fallback = await asyncio.to_thread(
-        _call_gemini_api,
-        fallback_model,
-        system_prompt,
-        user_prompt,
-        temperature,
-        max_tokens,
-        key,
-    )
-    if fallback:
-        yield fallback
+    # Only invoke synchronous non-stream fallback if an untried, non-cooled candidate exists
+    remaining_fallbacks = [m for m in candidate_models if m not in tried_models]
+    if remaining_fallbacks:
+        fallback_model = next(
+            (m for m in remaining_fallbacks if "pro" not in (m or "").lower()),
+            remaining_fallbacks[0],
+        )
+        fallback = await asyncio.to_thread(
+            _call_gemini_api,
+            fallback_model,
+            system_prompt,
+            user_prompt,
+            temperature,
+            max_tokens,
+            key,
+        )
+        if fallback:
+            yield fallback
 
 
 async def _stream_unified_llm(

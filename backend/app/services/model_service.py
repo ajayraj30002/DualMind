@@ -120,6 +120,12 @@ EXCLUDED_PATTERNS = [
     "nano",
     "gemma",
     "customtools",
+    "transcribe",
+    "omni",
+    "argon",
+    "neon",
+    "helium",
+    "hydrogen",
 ]
 
 FALLBACK_GEMINI_MODELS = [
@@ -174,15 +180,58 @@ def _model_tier_bucket(model_id: str) -> str:
 
 
 class ModelService:
-    def __init__(self, ttl_seconds: int = 300):
-        self.ttl_seconds = ttl_seconds
+    def __init__(self, ttl_seconds: Optional[int] = None):
+        self.ttl_seconds = int(ttl_seconds if ttl_seconds is not None else getattr(Config, "MODEL_CATALOG_TTL_SECONDS", 3600))
         self._cached_models: List[Dict[str, Any]] = []
+        self._bucket_pools: Dict[str, List[str]] = {"flash": [], "pro": [], "lite": []}
         self._last_fetched: float = 0
         self._default_model = Config.LLM_MODEL or "gemini-2.5-flash"
         self._unavailable_models: Set[str] = set()
         self._model_replacements: Dict[str, str] = {}
+        self._model_cooldowns: Dict[str, float] = {}
         self._probe_cache: Dict[str, Tuple[float, Optional[bool]]] = {}
         self._fetching: bool = False
+
+    @staticmethod
+    def parse_retry_after_seconds(err_text: str, default: float = 30.0) -> float:
+        """Extract Google's 'Please retry in X.Xs' delay from a 429 error body."""
+        m = re.search(r"retry\s+in\s+([\d.]+)\s*s", err_text or "", re.IGNORECASE)
+        if m:
+            try:
+                val = float(m.group(1))
+                return max(5.0, min(120.0, val + 1.0))
+            except ValueError:
+                pass
+        return float(default)
+
+    def mark_model_cooldown(self, model_id: str, retry_after_seconds: float = 30.0) -> None:
+        """Put a transiently rate-limited model into temporary cooldown."""
+        if not model_id:
+            return
+        clean = model_id.strip()
+        delay = max(1.0, min(180.0, float(retry_after_seconds)))
+        self._model_cooldowns[clean] = max(
+            self._model_cooldowns.get(clean, 0.0),
+            time.time() + delay,
+        )
+
+    def is_model_in_cooldown(self, model_id: str) -> bool:
+        """Check if a model is currently in rate-limit cooldown, evicting expired entries."""
+        if not model_id:
+            return False
+        clean = model_id.strip()
+        expiry = self._model_cooldowns.get(clean)
+        if expiry is None:
+            return False
+        if time.time() >= expiry:
+            self._model_cooldowns.pop(clean, None)
+            return False
+        return True
+
+    def mark_model_healthy(self, model_id: str) -> None:
+        """Clear cooldown for a model after a successful response."""
+        if model_id:
+            self._model_cooldowns.pop(model_id.strip(), None)
 
     def _is_chat_model(self, model_id: str) -> bool:
         if model_id in self._unavailable_models:
@@ -363,8 +412,10 @@ class ModelService:
             available_by_id[m_id] = m
 
         # Rank all active candidates per tier bucket (flash / pro / lite)
-        # Prefer explicit tier-matching names over unnamed variants, and GA over preview.
-        bucket_candidates: Dict[str, List[Tuple[Tuple[int, int, int, int], str]]] = {
+        # Prefer explicit tier-matching names, GA over preview, and in free-tier mode avoid
+        # prioritizing tight-RPM newer 3.6+ Flash variants ahead of proven 2.5/3.5 workhorses.
+        tier_mode = getattr(Config, "GEMINI_TIER_MODE", "free")
+        bucket_candidates: Dict[str, List[Tuple[Tuple[int, int, int, int, int], str]]] = {
             "flash": [],
             "pro": [],
             "lite": [],
@@ -381,7 +432,12 @@ class ModelService:
                 or (bucket == "pro" and "pro" in low_mid)
                 or (bucket == "lite" and "lite" in low_mid)
             ) else 0
-            rank = (matches_bucket_name, maj, min_v, is_ga)
+            # On Free Tier, newer >3.5 flash models (e.g. 3.8-flash) often have stricter RPM caps (5 RPM);
+            # prefer GA workhorse generations first and keep 3.6+ as same-bucket fallbacks.
+            quota_friendly = 1
+            if tier_mode == "free" and bucket == "flash" and (maj > 3 or (maj == 3 and min_v >= 6)):
+                quota_friendly = 0
+            rank = (matches_bucket_name, quota_friendly, is_ga, maj, min_v)
             bucket_candidates[bucket].append((rank, mid))
 
         for bucket in bucket_candidates:
@@ -390,7 +446,7 @@ class ModelService:
         # Concurrently probe top candidates in each tier so FE & Auto router only expose working models
         to_probe: List[str] = []
         for bucket in ("flash", "pro", "lite"):
-            for _, mid in bucket_candidates[bucket][:3]:
+            for _, mid in bucket_candidates[bucket][:4]:
                 if mid not in to_probe:
                     to_probe.append(mid)
 
@@ -406,15 +462,25 @@ class ModelService:
                         probe_results[mid] = None
 
         curated: List[Dict[str, Any]] = []
+        new_pools: Dict[str, List[str]] = {"flash": [], "pro": [], "lite": []}
         for bucket in ("flash", "pro", "lite"):
-            chosen_mid: Optional[str] = None
+            verified_true: List[str] = []
+            inconclusive: List[str] = []
             for _, mid in bucket_candidates[bucket]:
                 status_ok = probe_results.get(mid)
                 if status_ok is False:
                     self._unavailable_models.add(mid)
                     continue
-                chosen_mid = mid
-                break
+                if status_ok is True:
+                    verified_true.append(mid)
+                else:
+                    inconclusive.append(mid)
+
+            # Proven 200-OK models strictly outrank rate-limited/unprobed (None) candidates
+            ordered_pool = verified_true + inconclusive
+            new_pools[bucket] = [m for m in ordered_pool if m not in self._unavailable_models]
+
+            chosen_mid = new_pools[bucket][0] if new_pools[bucket] else None
             if chosen_mid:
                 curated.append(
                     self._format_model_meta({
@@ -425,8 +491,14 @@ class ModelService:
 
         # Include promoted runtime replacements if not yet listed cleanly
         for repl in self._model_replacements.values():
-            if repl not in self._unavailable_models and not any(m["id"] == repl for m in curated):
-                curated.append(self._format_model_meta({"id": repl}))
+            if repl not in self._unavailable_models:
+                rb = _model_tier_bucket(repl)
+                if repl not in new_pools[rb]:
+                    new_pools[rb].insert(0, repl)
+                if not any(m["id"] == repl for m in curated):
+                    curated.append(self._format_model_meta({"id": repl}))
+
+        self._bucket_pools = new_pools
 
         curated.sort(key=lambda x: x["priority"], reverse=True)
         # Prefer the explicit Flash model as Default rather than Pro/Lite when present
@@ -520,29 +592,64 @@ class ModelService:
 
         available = [m["id"] for m in self._cached_models if m["id"] not in self._unavailable_models]
 
+        def _pool_for_bucket(bucket_name: str) -> List[str]:
+            # Only rely on _bucket_pools when it matches the currently active _cached_models catalog
+            # (or when _cached_models hasn't been populated manually by tests).
+            pool = [
+                mid for mid in (self._bucket_pools.get(bucket_name) or [])
+                if mid not in self._unavailable_models
+            ]
+            pool_usable = [
+                mid for mid in pool
+                if (not available) or (mid in available) or any(_model_tier_bucket(a) == bucket_name for a in available)
+            ]
+            merged: List[str] = list(pool_usable) if available else list(pool)
+            for mid in available:
+                if _model_tier_bucket(mid) == bucket_name and mid not in merged:
+                    merged.append(mid)
+            # Prefer non-cooled models first, retaining cooled ones only as last resort
+            healthy = [m for m in merged if not self.is_model_in_cooldown(m)]
+            cooled = [m for m in merged if self.is_model_in_cooldown(m)]
+            return healthy + cooled
+
         def _pick_by_bucket(env_key: str, target_bucket: str, fallback_prefs: List[str]) -> str:
             override = os.getenv(env_key)
             if override and override not in self._unavailable_models:
                 if not available or override in available:
                     return override
+            target_pool = _pool_for_bucket(target_bucket)
+            if target_pool:
+                return target_pool[0]
             if available:
-                # 1. Match highest-priority verified available model in target bucket
-                for mid in available:
-                    if _model_tier_bucket(mid) == target_bucket:
-                        return mid
-                # 2. Match explicit flash before falling back to first available verified model
-                for mid in available:
-                    if _model_tier_bucket(mid) == "flash":
-                        return mid
+                # Degrade across healthy buckets: pro->flash->lite, lite->flash, flash->lite
+                degrade_order = (
+                    ("flash", "lite") if target_bucket == "pro"
+                    else (("flash", "pro") if target_bucket == "lite" else ("lite", "pro"))
+                )
+                for fb_bucket in degrade_order:
+                    fb_pool = _pool_for_bucket(fb_bucket)
+                    if fb_pool:
+                        return fb_pool[0]
                 return available[0]
-            # Cold-start offline fallback honoring runtime replacements
+            # Cold-start offline fallback honoring runtime replacements and cooldowns
+            healthy_fb: List[str] = []
+            cooled_fb: List[str] = []
             for cand in fallback_prefs:
+                resolved = cand
                 if cand in self._model_replacements:
                     repl = self._model_replacements[cand]
                     if repl not in self._unavailable_models:
-                        return repl
-                if cand not in self._unavailable_models:
-                    return cand
+                        resolved = repl
+                if resolved in self._unavailable_models:
+                    continue
+                if self.is_model_in_cooldown(resolved):
+                    cooled_fb.append(resolved)
+                else:
+                    healthy_fb.append(resolved)
+            if healthy_fb:
+                return healthy_fb[0]
+            if cooled_fb:
+                return cooled_fb[0]
             return fallback_prefs[0]
 
         balanced = _pick_by_bucket(
@@ -616,6 +723,76 @@ class ModelService:
             return tiers["vision_capable"]
 
         return tiers.get(model_tier, tiers["balanced_flagship"])
+
+    def get_bucket_pool(self, bucket: str) -> List[str]:
+        """Return ordered non-unavailable models in a bucket, prioritizing non-cooled ones."""
+        available = [m["id"] for m in self._cached_models if m["id"] not in self._unavailable_models]
+        raw_pool = list(self._bucket_pools.get(bucket) or [])
+        merged: List[str] = []
+        # If tests populated _cached_models directly without refresh, respect _cached_models first
+        if available:
+            for m in available:
+                if _model_tier_bucket(m) == bucket and m not in merged:
+                    merged.append(m)
+            for m in raw_pool:
+                if m not in merged and m not in self._unavailable_models:
+                    # Only include unexposed same-bucket pool members when _bucket_pools matches the active catalog
+                    all_pool_members = {p for lst in self._bucket_pools.values() for p in lst}
+                    if all(a in all_pool_members for a in available):
+                        merged.append(m)
+        else:
+            merged = [m for m in raw_pool if m not in self._unavailable_models]
+        healthy = [m for m in merged if not self.is_model_in_cooldown(m)]
+        cooled = [m for m in merged if self.is_model_in_cooldown(m)]
+        return healthy + cooled
+
+    def get_fallback_cascade(
+        self,
+        primary_model: Optional[str] = None,
+        tier: Optional[str] = None,
+        max_candidates: int = 8,
+    ) -> List[str]:
+        """
+        Build an ordered same-bucket -> cross-bucket fallback list, pushing any models
+        currently in 429 cooldown to the end (and excluding unavailable models).
+        """
+        tiers = self.get_tier_mapping()
+        resolved_primary = primary_model or tiers.get(tier or "balanced_flagship", tiers["balanced_flagship"])
+        if resolved_primary in self._model_replacements:
+            resolved_primary = self._model_replacements[resolved_primary]
+
+        start_bucket = _model_tier_bucket(resolved_primary)
+        if tier == "fast_workhorse":
+            start_bucket = "lite"
+        elif tier == "deep_reasoning" and start_bucket == "pro":
+            start_bucket = "pro"
+
+        if start_bucket == "pro":
+            bucket_order = ("pro", "flash", "lite")
+        elif start_bucket == "lite":
+            bucket_order = ("lite", "flash", "pro")
+        else:
+            bucket_order = ("flash", "lite", "pro")
+
+        healthy: List[str] = []
+        cooled: List[str] = []
+
+        def _add(mid: str) -> None:
+            if not mid or mid == "auto" or mid in self._unavailable_models:
+                return
+            if mid in healthy or mid in cooled:
+                return
+            if self.is_model_in_cooldown(mid):
+                cooled.append(mid)
+            else:
+                healthy.append(mid)
+
+        _add(resolved_primary)
+        for b in bucket_order:
+            for mid in self.get_bucket_pool(b):
+                _add(mid)
+
+        return (healthy + cooled)[:max_candidates]
 
 
 model_service = ModelService()
