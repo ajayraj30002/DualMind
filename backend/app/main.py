@@ -826,6 +826,23 @@ async def _prepare_turn_and_persist_user_msg(
         _prepare_session_context, session_id, current_user["user_id"]
     )
 
+    attached_names: List[str] = []
+    if query_request.uploaded_document:
+        attached_names.append(query_request.uploaded_document)
+    for att in (query_request.attachments or []):
+        if att.filename and att.filename not in attached_names:
+            attached_names.append(att.filename)
+    for fn in attached_names:
+        if fn not in available_docs:
+            available_docs.append(fn)
+    if attached_names:
+        with _SESSION_CACHE_LOCK:
+            entry = _SESSION_CONTEXT_CACHE.get(session_id)
+            if entry and entry.get("user_id") == str(current_user["user_id"]):
+                for fn in attached_names:
+                    if fn not in entry.get("docs", []):
+                        entry.setdefault("docs", []).append(fn)
+
     user_msg_save_task = None
     if not query_request.incognito:
         user_message: Dict[str, Any] = {
@@ -833,12 +850,6 @@ async def _prepare_turn_and_persist_user_msg(
             "role": "user",
             "content": query_request.question,
         }
-        attached_names: List[str] = []
-        if query_request.uploaded_document:
-            attached_names.append(query_request.uploaded_document)
-        for att in (query_request.attachments or []):
-            if att.filename and att.filename not in attached_names:
-                attached_names.append(att.filename)
         if attached_names:
             user_message["metadata"] = {
                 "filename": attached_names[0],

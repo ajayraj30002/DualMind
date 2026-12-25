@@ -1023,9 +1023,12 @@ async function sendMessage() {
                     const finalName = (data && data.filename) ? data.filename : (item.safeFilename || item.filename);
                     item.aborted = true;
                     if (finalName && item.sessionIdAtStart !== currentSessionId && token !== 'demo_token') {
-                        authFetch(`${API_URL}/chat/sessions/${currentSessionId}/attach?filename=${encodeURIComponent(finalName)}`, {
+                        await authFetch(`${API_URL}/chat/sessions/${currentSessionId}/attach?filename=${encodeURIComponent(finalName)}`, {
                             method: 'POST'
                         }).catch(() => {});
+                    }
+                    if (finalName && !currentSessionDocuments.some(d => (d.filename || d) === finalName)) {
+                        currentSessionDocuments.push({ filename: finalName });
                     }
                     return finalName;
                 })
@@ -1210,9 +1213,9 @@ async function sendMessage() {
             ? '\u26a0\ufe0f Response timed out after 45s. Please try again.'
             : '\u26a0\ufe0f Connection error. Please check if the server is running.';
         if (streamingMsg) {
-            await streamingMsg.finalize(timeoutMsg, currentMode, null);
+            await streamingMsg.finalize(timeoutMsg, 'Conversation', null);
         } else {
-            await addMessageToChat('assistant', timeoutMsg);
+            await addMessageToChat('assistant', timeoutMsg, null, 'Conversation');
         }
     } finally {
         if (sseIdleTimer) clearTimeout(sseIdleTimer);

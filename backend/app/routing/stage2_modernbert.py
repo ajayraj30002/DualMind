@@ -92,6 +92,11 @@ _LOCAL_RAG_SIGNAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SINGULAR_DOC_REF_RE = re.compile(
+    r"\b(?:the|this|that)\s+(?:attached|uploaded)?\s*(?:document|file|pdf|contract|report|handbook|manual|policy|resume|cv)\b",
+    re.IGNORECASE,
+)
+
 _TIER_LABELS = [
     ModelTier.FAST_WORKHORSE.value,
     ModelTier.BALANCED_FLAGSHIP.value,
@@ -386,6 +391,12 @@ class Stage2ModernBERTClassifier:
             elif not has_temporal and not has_code and not has_creative:
                 # With an attached document, factual questions default toward local_rag
                 probs["local_rag"] = max(probs["local_rag"], 0.78)
+        elif has_workspace_docs and request.search_type != "open" and not stage0.force_web and not is_chitchat and not has_code and not has_creative:
+            # Follow-up question inside a session that already has uploaded documents:
+            # keep local_rag active instead of suppressing docs to web-only.
+            probs["local_rag"] = max(probs["local_rag"], 0.78)
+            if has_deep:
+                probs["deep_research"] = max(probs["deep_research"], 0.80)
         else:
             # Without any document, suppress local_rag & graph_rag unless explicitly referencing docs
             probs["local_rag"] = min(probs["local_rag"], 0.35 if not has_local_rag else 0.62)
@@ -424,6 +435,16 @@ class Stage2ModernBERTClassifier:
         elif top_cand == "local_rag":
             if has_full_doc and not stage0.large_doc_rag and has_doc:
                 scope = RetrievalScope.FULL_DOCUMENT
+            elif (
+                has_workspace_docs
+                and not has_doc
+                and not has_local_rag
+                and not has_full_doc
+                and not stage0.force_closed
+                and request.search_type == "hybrid"
+            ):
+                # On topical follow-ups in hybrid mode, search BOTH session PDFs and web concurrently
+                scope = RetrievalScope.HYBRID_RAG_WEB
             else:
                 scope = RetrievalScope.LOCAL_FACT_RAG
         elif top_cand == "web_search":
@@ -511,6 +532,7 @@ class Stage2ModernBERTClassifier:
             and not request.filename
             and not request.attachments
             and len(request.available_documents) > 1
+            and bool(_SINGULAR_DOC_REF_RE.search(stage0.cleaned_query or request.question))
         ):
             escalation_reasons.append("ambiguous_target_document")
 

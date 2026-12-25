@@ -515,3 +515,39 @@ def test_free_tier_bucket_pools_and_quota_friendly_ranking(monkeypatch):
     assert svc.get_fallback_cascade("gemini-3.5-flash")[0] == "gemini-2.5-flash"
 
 
+def test_followup_with_session_documents_does_not_drop_to_web_only():
+    def forbidden_stage3(**kwargs):
+        raise AssertionError("Single-clause session-doc follow-up should not escalate needlessly to Stage 3")
+
+    pipeline = IntentPipeline(llm_caller=forbidden_stage3)
+    followup_q = "What numbers did Uber's leadership disclose about AI coding adoption, token spending, and monthly caps?"
+
+    # Both (hybrid) mode with session documents searches BOTH session PDFs & web
+    dec_hybrid = pipeline.classify_and_plan(
+        PipelineRequest(
+            question=followup_q,
+            search_type="hybrid",
+            filename=None,
+            attachments=[],
+            available_documents=["AI Governance.pdf", "Outcomes Not Tokens.pdf"],
+            conversation_context="USER: What advantage did AI-savvy boards have?\nASSISTANT: 10.9 percentage points.",
+        )
+    )
+    assert dec_hybrid.clarify_user is False
+    assert dec_hybrid.retrieval_scope == RetrievalScope.HYBRID_RAG_WEB
+    assert dec_hybrid.intent == IntentClass.LOCAL_RAG
+
+    # Documents (closed) mode routes strictly to LOCAL_FACT_RAG
+    dec_closed = pipeline.classify_and_plan(
+        PipelineRequest(
+            question=followup_q,
+            search_type="closed",
+            filename=None,
+            attachments=[],
+            available_documents=["AI Governance.pdf", "Outcomes Not Tokens.pdf"],
+        )
+    )
+    assert dec_closed.clarify_user is False
+    assert dec_closed.retrieval_scope == RetrievalScope.LOCAL_FACT_RAG
+
+

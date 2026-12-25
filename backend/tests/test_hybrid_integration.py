@@ -677,3 +677,43 @@ def test_stream_and_call_429_cooldown_same_then_cross_bucket_fallback(monkeypatc
     assert any("gemini-3.1-flash-lite" in u for u in post_urls)
     model_service._model_cooldowns.clear()
 
+
+def test_followup_question_searches_available_session_documents(monkeypatch):
+    from app.cache import get_cache_manager
+
+    get_cache_manager().clear_all()
+    queried_files = []
+
+    def fake_closed(question, user_id, top_k=5, filename=None):
+        queried_files.append(filename)
+        if filename == "outcomes.pdf":
+            return [{"filename": "outcomes.pdf", "chunk_index": 2, "content": "Uber imposed a $1,500 monthly cap; 95% use AI tools.", "similarity": 0.92}]
+        return []
+
+    def fake_open(query, top_k=4):
+        return [{"title": "Web Result", "content": "General web snippet.", "url": "https://example.com", "score": 0.6}]
+
+    async def fake_stream(sys_p, user_p, temp, max_tok, model=None):
+        yield "Uber disclosed 95% monthly adoption and a $1,500 cap."
+
+    monkeypatch.setattr(hybrid, "search_closed_domain", fake_closed)
+    monkeypatch.setattr(hybrid, "search_open_domain", fake_open)
+    monkeypatch.setattr(hybrid, "search_graph_rag", lambda q, uid, top_k=8, filename=None: fake_closed(q, uid, top_k=top_k, filename=filename))
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+
+    res = asyncio.run(
+        hybrid.hybrid_search(
+            question="What numbers did Uber's leadership disclose about AI coding adoption, token spending, and monthly caps?",
+            user_id="u_followup",
+            search_type="hybrid",
+            filename=None,
+            attachments=None,
+            available_documents=["governance.pdf", "outcomes.pdf"],
+            conversation_context="USER: Board advantage?\nASSISTANT: 10.9pp ROE.",
+        )
+    )
+    assert "governance.pdf" in queried_files
+    assert "outcomes.pdf" in queried_files
+    assert res["search_type_used"] in ("Hybrid Search", "PDF Document")
+    assert any(s["type"] == "PDF Document" and s["title"] == "outcomes.pdf" for s in (res.get("sources") or []))
+

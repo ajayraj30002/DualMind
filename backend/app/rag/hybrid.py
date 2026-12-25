@@ -2162,7 +2162,15 @@ async def hybrid_search_stream(
         if att.filename and att.filename not in target_filenames:
             target_filenames.append(att.filename)
     single_filename: Optional[str] = target_filenames[0] if len(target_filenames) == 1 else None
-    cache_filename_key: Optional[str] = ", ".join(target_filenames) if target_filenames else None
+    session_or_attached_filenames: List[str] = list(target_filenames)
+    if not session_or_attached_filenames and available_documents:
+        session_or_attached_filenames = [f for f in available_documents if f]
+    dag_single_filename: Optional[str] = (
+        session_or_attached_filenames[0] if len(session_or_attached_filenames) == 1 else single_filename
+    )
+    cache_filename_key: Optional[str] = (
+        ", ".join(session_or_attached_filenames) if session_or_attached_filenames else filename
+    )
 
     print(f"\n{'='*50}\n📝 [STREAM] Query: {question[:80]}\n📎 Files: {target_filenames or 'None'}\n{'='*50}")
 
@@ -2477,12 +2485,12 @@ async def hybrid_search_stream(
             execute_dag_retrieval(
                 dag=decision.dag,
                 user_id=user_id,
-                filename=single_filename,
+                filename=dag_single_filename,
                 search_type=search_type,
                 local_search_fn=cached_closed_search,
                 graph_search_fn=cached_graph_search,
                 web_search_fn=cached_open_search,
-                filenames=target_filenames or None,
+                filenames=session_or_attached_filenames or None,
             ),
             timeout=15.0,
         )
