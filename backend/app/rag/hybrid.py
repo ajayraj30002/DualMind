@@ -1189,7 +1189,7 @@ async def _stream_unified_llm(
     yield _call_unified_llm(system_prompt, user_prompt, temperature, max_tokens, model)
 
 
-MAX_RERANK_CANDIDATES = int(os.getenv("MAX_RERANK_CANDIDATES", "10"))
+MAX_RERANK_CANDIDATES = int(os.getenv("MAX_RERANK_CANDIDATES", "18"))
 MAX_RERANK_DOC_CHARS  = int(os.getenv("MAX_RERANK_DOC_CHARS",  "1200"))
 MIN_RELEVANCE_SCORE   = float(os.getenv("MIN_RELEVANCE_SCORE",  "0.2"))
 MIN_USEFUL_PDF_SCORE  = float(os.getenv("MIN_USEFUL_PDF_SCORE", "0.3"))
@@ -1888,7 +1888,7 @@ Answer:"""
         if pdf_sources:
             pdf_header = "FROM UPLOADED DOCUMENT(S) (PRIMARY SOURCE):" if web_sources else "FROM UPLOADED DOCUMENT(S):"
             context_parts.append(pdf_header)
-            for s in pdf_sources[:6]:
+            for s in pdf_sources[:8]:
                 content = (s.get("content") or "")[:2400]
                 fname = s.get("filename", "Document")
                 ents = s.get("graph_entities")
@@ -2600,7 +2600,16 @@ async def hybrid_search_stream(
         for r in closed_results:
             r["extracted_score"] = get_score(r)
         if decision.intent != IntentClass.GRAPH_RAG:
-            closed_results = filter_results_by_relevance(closed_results, MIN_RELEVANCE_SCORE)
+            subq_groups: Dict[int, List[Dict[str, Any]]] = {}
+            for r in closed_results:
+                subq_groups.setdefault(int(r.get("_subquery_idx", 0) or 0), []).append(r)
+            if len(subq_groups) > 1:
+                kept_multi: List[Dict[str, Any]] = []
+                for sq_idx in sorted(subq_groups):
+                    kept_multi.extend(filter_results_by_relevance(subq_groups[sq_idx], MIN_RELEVANCE_SCORE))
+                closed_results = _dedupe_sources(kept_multi)
+            else:
+                closed_results = filter_results_by_relevance(closed_results, MIN_RELEVANCE_SCORE)
         has_useful, max_score = check_pdf_quality(closed_results, MIN_USEFUL_PDF_SCORE)
     else:
         has_useful, max_score = False, 0.0
@@ -2667,12 +2676,25 @@ async def hybrid_search_stream(
         open_sources.append(item)
 
     if len(closed_sources) > 1:
+        # Reserve top anchor hits per decomposed sub-query so secondary entities aren't squeezed out by Cohere rerank
+        anchors: List[Dict[str, Any]] = []
+        subq_buckets: Dict[int, List[Dict[str, Any]]] = {}
+        for cs in closed_sources:
+            subq_buckets.setdefault(int(cs.get("_subquery_idx", 0) or 0), []).append(cs)
+        if len(subq_buckets) > 1:
+            for sq_idx in sorted(subq_buckets):
+                if sq_idx == 0:
+                    continue
+                top_for_sq = sorted(subq_buckets[sq_idx], key=get_score, reverse=True)
+                if top_for_sq:
+                    anchors.append(top_for_sq[0])
         closed_sources = _dedupe_sources(closed_sources)
-        closed_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, closed_sources, top_n=min(5, len(closed_sources)))
+        reranked = await asyncio.to_thread(rerank_with_cohere, rewritten_query, closed_sources, top_n=min(8, len(closed_sources)))
+        closed_sources = _dedupe_sources(anchors + reranked)[:8]
 
     if closed_sources:
         closed_sources = await asyncio.to_thread(
-            expand_chunk_neighbors, closed_sources, user_id, max_expand_chunks=3, window=1
+            expand_chunk_neighbors, closed_sources, user_id, max_expand_chunks=5, window=1, max_chars_per_chunk=2200
         )
 
     if len(open_sources) > 1:

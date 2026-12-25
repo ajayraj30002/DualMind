@@ -904,4 +904,78 @@ def test_stream_gemini_api_gemma_emergency_fallback_strips_system_and_thinking(m
     model_service._gemma_fallbacks = []
 
 
+def test_compound_query_decomposition_recalls_all_subquestions_and_entities(monkeypatch):
+    from app.cache import get_cache_manager
+    from app.rag.dag_executor import _expand_compound_retrieval_queries
+
+    q1 = (
+        "According to the AI Governance article, what specific failure happened with Trivago, "
+        "what four conditions trigger US board accountability, and what three practical steps should boards take?"
+    )
+    sq1 = _expand_compound_retrieval_queries(q1)
+    assert len(sq1) == 4
+    assert any("Trivago" in s for s in sq1[1:])
+    assert any("US board accountability" in s for s in sq1[1:])
+    assert any("practical steps" in s for s in sq1[1:])
+
+    q4 = (
+        "What scale and token metrics are cited for Goldman Sachs' forecast, "
+        "the Indian AI cloud provider, and India's Global Capability Centres (GCCs)?"
+    )
+    sq4 = _expand_compound_retrieval_queries(q4)
+    assert len(sq4) == 4
+    assert any("Goldman Sachs" in s for s in sq4[1:])
+    assert any("Indian AI cloud" in s for s in sq4[1:])
+    assert any("Global Capability Centres" in s for s in sq4[1:])
+
+    # Simple single query must NOT over-split
+    assert _expand_compound_retrieval_queries("Summarize the risks in my contract") == [
+        "Summarize the risks in my contract"
+    ]
+
+    # End-to-end check: a lower-scoring secondary entity (Goldman Sachs 0.36) is NOT pruned
+    # by a dominant primary entity score (GCCs 0.92), and all 3 reach the LLM prompt.
+    get_cache_manager().clear_all()
+    captured = {}
+
+    def fake_closed(q, user_id, top_k=5, filename=None):
+        low = q.lower()
+        if "goldman sachs" in low and "gcc" not in low:
+            return [{
+                "filename": "outcomes.pdf",
+                "chunk_index": 2,
+                "content": "Goldman Sachs projects agentic AI could push token consumption 24X by 2030, to 120 quadrillion tokens/month.",
+                "similarity": 0.36,
+            }]
+        return [{
+            "filename": "outcomes.pdf",
+            "chunk_index": 6,
+            "content": "India hosts 2,117 GCCs generating $98.4 Bn; Indian AI cloud provider processes 40 Bn tokens daily.",
+            "similarity": 0.92,
+        }]
+
+    async def fake_stream(sys_p, user_p, temp, max_tok, model=None):
+        captured["prompt"] = user_p
+        yield "120 quadrillion tokens, 40 Bn daily, 2,117 GCCs."
+
+    monkeypatch.setattr(hybrid, "search_closed_domain", fake_closed)
+    monkeypatch.setattr(hybrid, "search_open_domain", lambda *a, **kw: [])
+    monkeypatch.setattr(hybrid, "search_graph_rag", lambda q, uid, top_k=8, filename=None: fake_closed(q, uid, top_k=top_k, filename=filename))
+    monkeypatch.setattr(hybrid, "fetch_full_document", lambda uid, fn: "")
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+    monkeypatch.setattr(hybrid, "rerank_with_cohere", lambda q, srcs, top_n=8: list(reversed(srcs))[:top_n])
+
+    asyncio.run(
+        hybrid.hybrid_search(
+            question=q4,
+            user_id="u_multi_entity",
+            search_type="closed",
+            filename="outcomes.pdf",
+        )
+    )
+    assert "120 quadrillion tokens" in captured["prompt"]
+    assert "2,117 GCCs" in captured["prompt"]
+
+
+
 

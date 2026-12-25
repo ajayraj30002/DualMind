@@ -7,10 +7,81 @@ before running dependent synthesis steps.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from ..routing.taxonomy import DAGStep, ExecutionDAG, IntentClass, RetrievalScope
+
+
+_LEAD_IN_RE = re.compile(
+    r"^(?:according\s+to\s+[^,]+,\s*|strictly\s+from\s+[^,]+,\s*|based\s+on\s+[^,]+,\s*)",
+    re.IGNORECASE,
+)
+_MULTI_INTERROGATIVE_SPLIT_RE = re.compile(
+    r"(?:,\s*(?:and\s+)?|\s+and\s+|\?\s+|;\s*)(?=(?:what|which|how|when|where|who|why|explain|describe|list|compare)\b)",
+    re.IGNORECASE,
+)
+_ENTITY_LIST_RE = re.compile(
+    r"^(?P<topic>.{6,95}?)\b(?:for|about|regarding|between|across|among|from)\s+(?P<items>.+?)[?.!]*$",
+    re.IGNORECASE,
+)
+_TOPIC_STOPWORDS = frozenset({
+    "what", "which", "how", "who", "when", "where", "why", "are", "is", "was", "were",
+    "did", "do", "does", "the", "a", "an", "and", "or", "of", "in", "on", "to", "for",
+    "cited", "mentioned", "stated", "shown", "according", "tell", "me", "give", "find",
+})
+
+
+def _expand_compound_retrieval_queries(query: str) -> List[str]:
+    """
+    Break multi-part or multi-entity questions into focused retrieval sub-queries
+    so secondary topics/entities are not drowned out in a single embedding lookup.
+    Always retains the original query at index 0.
+    """
+    q = (query or "").strip()
+    if not q:
+        return [q]
+
+    stripped = _LEAD_IN_RE.sub("", q).strip()
+    subqueries: List[str] = []
+
+    # 1. Multi-interrogative clauses ("what X happened with A, what Y trigger B, and what Z...")
+    clauses = [c.strip(" ?.,;") for c in _MULTI_INTERROGATIVE_SPLIT_RE.split(stripped) if len(c.strip().split()) >= 3]
+    if len(clauses) >= 2:
+        subqueries = clauses[:3]
+    elif len(q) >= 45:
+        # 2. Multi-entity/topic enumeration ("metrics cited for A, B, and C")
+        m = _ENTITY_LIST_RE.match(stripped)
+        if m:
+            raw_items = m.group("items").strip()
+            if "," in raw_items and re.search(r"\band\b", raw_items, re.IGNORECASE):
+                parts = [
+                    re.sub(r"^\s*and\s+", "", p.strip(" ,;?.!"), flags=re.IGNORECASE).strip()
+                    for p in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", raw_items)
+                ]
+                parts = [p for p in parts if len(p.split()) >= 2]
+                if len(parts) >= 3:
+                    topic_words = [
+                        w for w in re.findall(r"[A-Za-z0-9']+", m.group("topic"))
+                        if w.lower() not in _TOPIC_STOPWORDS and len(w) >= 2
+                    ][:4]
+                    topic_ctx = " ".join(topic_words)
+                    if len(parts) > 3:
+                        mid = len(parts) // 2
+                        grouped = [" ".join(parts[:mid]), " ".join(parts[mid:])]
+                    else:
+                        grouped = parts
+                    subqueries = [f"{p} {topic_ctx}".strip() for p in grouped[:3]]
+
+    out = [q]
+    seen_low = {q.lower()}
+    for sq in subqueries:
+        low = sq.lower()
+        if low not in seen_low:
+            seen_low.add(low)
+            out.append(sq)
+    return out
 
 
 @dataclass
@@ -43,31 +114,39 @@ async def _run_step(
     if not target_files and filename:
         target_files = [filename]
 
+    sub_queries = _expand_compound_retrieval_queries(step.query)
+
     async def _run_closed(fn: Callable[..., List[Dict[str, Any]]], top_k_single: int, top_k_per_file: int) -> List[Dict[str, Any]]:
-        if len(target_files) > 1:
-            per_file_res = await asyncio.gather(
-                *(asyncio.to_thread(fn, step.query, user_id, top_k=top_k_per_file, filename=fn_item) for fn_item in target_files),
-                return_exceptions=True,
-            )
-            merged: List[Dict[str, Any]] = []
-            for r in per_file_res:
-                if isinstance(r, list):
-                    merged.extend(r)
-            return merged
-        single = target_files[0] if len(target_files) == 1 else filename
-        return await asyncio.to_thread(fn, step.query, user_id, top_k=top_k_single, filename=single)
+        file_targets: List[Optional[str]] = list(target_files) if len(target_files) > 1 else [target_files[0] if target_files else filename]
+        per_call_k = top_k_per_file if len(file_targets) > 1 else top_k_single
+        if len(sub_queries) > 1:
+            per_call_k = max(4, min(per_call_k, 5))
+
+        call_specs = [(q_idx, q_txt, f_item) for q_idx, q_txt in enumerate(sub_queries) for f_item in file_targets]
+        gathered = await asyncio.gather(
+            *(asyncio.to_thread(fn, q_txt, user_id, top_k=per_call_k, filename=f_item) for _, q_txt, f_item in call_specs),
+            return_exceptions=True,
+        )
+        merged: List[Dict[str, Any]] = []
+        for (q_idx, _, _), res in zip(call_specs, gathered):
+            if isinstance(res, list):
+                for item in res:
+                    tagged = dict(item)
+                    tagged["_subquery_idx"] = q_idx
+                    merged.append(tagged)
+        return merged
 
     if scope == RetrievalScope.LOCAL_FACT_RAG and allow_closed:
-        closed_out = await _run_closed(local_search_fn, 8, 5)
+        closed_out = await _run_closed(local_search_fn, 10, 7)
     elif scope == RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG and allow_closed:
-        closed_out = await _run_closed(graph_search_fn, 8, 5)
+        closed_out = await _run_closed(graph_search_fn, 10, 7)
     elif scope == RetrievalScope.LIVE_WEB and allow_web:
         open_out = await asyncio.to_thread(web_search_fn, step.query, top_k=4)
     elif scope == RetrievalScope.HYBRID_RAG_WEB:
         tasks = []
         if allow_closed:
             fn = graph_search_fn if step.intent in (IntentClass.DEEP_RESEARCH, IntentClass.GRAPH_RAG) else local_search_fn
-            tasks.append(("closed", _run_closed(fn, 6, 4)))
+            tasks.append(("closed", _run_closed(fn, 8, 6)))
         if allow_web:
             tasks.append(("open", asyncio.to_thread(web_search_fn, step.query, top_k=4)))
 
