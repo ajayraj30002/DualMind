@@ -1155,6 +1155,11 @@ async function sendMessage() {
                         if (event.routing_metadata) {
                             lastMetadata = { ...(lastMetadata || {}), ...event };
                         }
+                        if (event.session_title && !isIncognito && currentSessionId === targetSessionId) {
+                            if (chatTitleSpan) chatTitleSpan.innerText = event.session_title;
+                            const titledSess = (allSessions || []).find(s => s.id === targetSessionId);
+                            if (titledSess) titledSess.title = event.session_title;
+                        }
                         if (streamingMsg) {
                             streamingMsg.updateSourceBadge(event.search_type_used || lastMetadata?.search_type_used || currentMode, event.routing_metadata || lastMetadata?.routing_metadata || null);
                         }

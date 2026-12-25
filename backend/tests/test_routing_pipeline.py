@@ -551,3 +551,74 @@ def test_followup_with_session_documents_does_not_drop_to_web_only():
     assert dec_closed.retrieval_scope == RetrievalScope.LOCAL_FACT_RAG
 
 
+def test_free_tier_daily_quota_cooldown_preemptive_switch_and_gemma_fallback(monkeypatch):
+    import io
+    import json
+    import urllib.request
+    from app.config import Config
+
+    svc = ModelService(ttl_seconds=3600)
+    monkeypatch.setattr(Config, "get_gemini_key", lambda: "AIzaFakeFreeTierRpd")
+    monkeypatch.setattr(Config, "GEMINI_TIER_MODE", "free")
+
+    # 1. Google's multi-unit RPD string ("16h29m54.83631476s") parses full ~16.5h cooldown instead of 30s
+    rpd_msg = (
+        "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, "
+        "limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. "
+        "Please retry in 16h29m54.83631476s."
+    )
+    delay_s = svc.parse_retry_after_seconds(rpd_msg)
+    assert delay_s > 59000.0
+    svc.mark_model_cooldown("gemini-3-flash-preview", delay_s, is_daily=True)
+    assert svc.is_model_in_cooldown("gemini-3-flash-preview") is True
+    assert svc._daily_exhausted_until["gemini-3-flash-preview"] > 0
+
+    # 2. Catalog discovery stops probing early per bucket, prioritizes GA 2.5-flash over 3-flash-preview,
+    #    keeps gemma-3 out of UI dropdown, and keeps gemma-3-27b-it in emergency cascade
+    catalog_payload = json.dumps({
+        "models": [
+            {"name": "models/gemini-3-flash-preview", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemma-3-27b-it", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemma-3-12b-it", "supportedGenerationMethods": ["generateContent"]},
+        ]
+    }).encode("utf-8")
+
+    probe_calls = []
+
+    class FakeResp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+
+    def fake_urlopen(req, timeout=8):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if url.rstrip("/").endswith("/v1beta/models") or "/v1beta/models?" in url:
+            return FakeResp(catalog_payload)
+        probe_calls.append(url)
+        return FakeResp(b'{"candidates":[]}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    cat = svc.get_models(force_refresh=True)
+    fe_ids = [m["id"] for m in cat["models"]]
+    assert "gemma-3-27b-it" not in fe_ids
+    assert cat["default"] == "gemini-2.5-flash"
+    # Early-stop probing only probes 1 working model per non-empty bucket (flash + lite = 2 calls, not 5+)
+    assert len(probe_calls) == 2
+
+    # 3. Pre-emptive quota guard rotates 2.5-flash to generous lite BEFORE hitting 429 once soft RPM is reached
+    for _ in range(9):
+        svc.record_model_request("gemini-2.5-flash")
+    assert svc.is_model_near_quota("gemini-2.5-flash") is True
+    assert svc.resolve_tier_model("balanced_flagship") == "gemini-2.5-flash-lite"
+    assert svc.resolve_background_model() == "gemini-2.5-flash-lite"
+
+    cascade = svc.get_fallback_cascade("gemini-2.5-flash")
+    assert cascade[0] == "gemini-2.5-flash-lite"
+    assert "gemma-3-27b-it" in cascade
+    # Exhausted / near-quota models sit strictly behind healthy generous ones
+    assert cascade.index("gemma-3-27b-it") < cascade.index("gemini-3-flash-preview")
+
+
+

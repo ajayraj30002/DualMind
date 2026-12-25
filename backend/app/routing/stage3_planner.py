@@ -215,13 +215,42 @@ def evaluate_stage3(
     if llm_caller is None:
         try:
             from ..rag.hybrid import _call_unified_llm
-            llm_caller = _call_unified_llm
+            from ..services.groq_service import groq_service
+
+            def _groq_first_planner_caller(
+                *,
+                system_prompt: str,
+                user_prompt: str,
+                temperature: float = 0.0,
+                max_tokens: int = 300,
+                model: Optional[str] = None,
+            ) -> str:
+                if groq_service.is_configured():
+                    groq_out = groq_service.call_groq_small(
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        timeout=4.5,
+                        json_mode=True,
+                    )
+                    if groq_out:
+                        return groq_out
+                return _call_unified_llm(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    model=model,
+                )
+
+            llm_caller = _groq_first_planner_caller
         except Exception:
             return _build_deterministic_dag_fallback(request, stage0, stage2)
 
     planner_model = (
         Config.STAGE3_PLANNER_MODEL
-        or model_service.resolve_tier_model("fast_workhorse")
+        or model_service.resolve_background_model()
     )
 
     workspace_meta = {

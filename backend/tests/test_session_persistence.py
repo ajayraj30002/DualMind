@@ -344,3 +344,130 @@ def test_get_messages_include_documents_enforces_ownership_and_sanitizes_errors(
         assert body["documents"] == [{"id": "doc_priv", "filename": "secret_plan.pdf"}]
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_groq_service_titling_cooldown_and_streaming_session_retitle(monkeypatch):
+    import httpx
+    from app.config import Config
+    from app.services.groq_service import GroqService, groq_service
+
+    svc = GroqService(ttl_seconds=3600)
+    monkeypatch.setattr(Config, "GROQ_API_KEY", "gsk_fake_groq_test_key")
+
+    class _FakeGroqClient:
+        def __init__(self):
+            self.posted_models = []
+
+        def get(self, url, headers=None, timeout=5.0):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "whisper-large-v3", "active": True},
+                        {"id": "openai/gpt-oss-20b", "active": True},
+                        {"id": "llama-3.1-8b-instant", "active": True},
+                    ]
+                },
+            )
+
+        def post(self, url, headers=None, json=None, timeout=6.0):
+            m = json["model"]
+            self.posted_models.append(m)
+            if m == "openai/gpt-oss-20b":
+                return httpx.Response(
+                    429,
+                    json={"error": {"message": "Rate limit reached. Please try again in 15.5s."}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "<think>short chain</think>\nTitle: \"Uber AI Coding Caps.\""
+                            }
+                        }
+                    ]
+                },
+            )
+
+    fake_client = _FakeGroqClient()
+    monkeypatch.setattr(svc, "_get_client", lambda: fake_client)
+
+    title = svc.generate_chat_title(
+        question="What numbers did Uber's leadership disclose about AI coding adoption, token spending, and monthly caps?",
+        answer="Uber disclosed 95% monthly adoption and a $1,500 monthly cap.",
+    )
+    assert title == "Uber AI Coding Caps"
+    assert "openai/gpt-oss-20b" in fake_client.posted_models
+    assert "llama-3.1-8b-instant" in fake_client.posted_models
+    assert svc._is_cooled_down("openai/gpt-oss-20b") is True
+
+    # End-to-end SSE test: auto-titles truncated session prefix and returns session_title in done event,
+    # while preserving an explicit manual rename.
+    fake_sb = _FakeSupabase()
+    monkeypatch.setattr(main, "supabase", fake_sb)
+    main._SESSION_CONTEXT_CACHE.clear()
+    main.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": "usr_test_1",
+        "email": "ajay@example.com",
+    }
+
+    async def fake_stream(**_kwargs):
+        yield {"type": "metadata", "search_type_used": "PDF Document", "sources": [], "routing_metadata": {}}
+        yield {"type": "token", "chunk": "Uber set a $1,500 monthly cap per engineer."}
+        yield {
+            "type": "done",
+            "full_answer": "Uber set a $1,500 monthly cap per engineer.",
+            "sources": [],
+            "search_type_used": "PDF Document",
+            "routing_metadata": {},
+        }
+
+    monkeypatch.setattr(main, "hybrid_search_stream", fake_stream)
+    monkeypatch.setattr(main, "_finalize_memory_turn_background", lambda *a, **kw: None)
+    monkeypatch.setattr(groq_service, "generate_chat_title", lambda **_kw: "Uber AI Coding Caps")
+
+    try:
+        client = TestClient(main.app)
+        create_res = client.post("/chat/sessions", json={"title": "What numbers did Uber's leadersh..."})
+        sess_id = create_res.json()["session"]["id"]
+
+        done_events = []
+        with client.stream(
+            "POST",
+            f"/chat/sessions/{sess_id}/messages/stream",
+            json={
+                "question": "What numbers did Uber's leadership disclose about AI coding adoption, token spending, and monthly caps?",
+                "search_type": "hybrid",
+                "incognito": False,
+            },
+        ) as resp:
+            assert resp.status_code == 200
+            for raw_line in resp.iter_lines():
+                if raw_line and raw_line.startswith("data:"):
+                    ev = json.loads(raw_line[5:].strip())
+                    if ev["type"] == "done":
+                        done_events.append(ev)
+
+        assert len(done_events) == 1
+        assert done_events[0].get("session_title") == "Uber AI Coding Caps"
+        assert fake_sb.tables["chat_sessions"][0]["title"] == "Uber AI Coding Caps"
+
+        # Manual rename is never overwritten on subsequent turns
+        client.put(f"/chat/sessions/{sess_id}?title=My%20Custom%20Board%20Notes")
+        done_events.clear()
+        with client.stream(
+            "POST",
+            f"/chat/sessions/{sess_id}/messages/stream",
+            json={"question": "What did Microsoft do?", "search_type": "hybrid", "incognito": False},
+        ) as resp:
+            for raw_line in resp.iter_lines():
+                if raw_line and raw_line.startswith("data:"):
+                    ev = json.loads(raw_line[5:].strip())
+                    if ev["type"] == "done":
+                        done_events.append(ev)
+        assert fake_sb.tables["chat_sessions"][0]["title"] == "My Custom Board Notes"
+    finally:
+        main.app.dependency_overrides.clear()
+

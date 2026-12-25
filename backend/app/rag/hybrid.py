@@ -91,8 +91,12 @@ def _dynamic_model_sort_key(model_id: str) -> tuple:
     min_v = int(m.group(2) or 0) if m else 0
     low = (model_id or "").lower()
     is_ga = 0 if "preview" in low else 1
+    quota_friendly = 1
+    if getattr(Config, "GEMINI_TIER_MODE", "free") == "free" and "flash" in low and "lite" not in low:
+        if "preview" in low or maj > 3 or (maj == 3 and (min_v >= 6 or min_v == 0)):
+            quota_friendly = 0
     tier = 3 if ("flash" in low and "lite" not in low) else (2 if "lite" in low else (1 if "pro" in low else 0))
-    return (maj, min_v, is_ga, tier)
+    return (quota_friendly, is_ga, maj, min_v, tier)
 
 
 def _extract_replacement_gemini_model(err_msg: str, failing_model: str) -> Optional[str]:
@@ -171,6 +175,7 @@ def _get_dynamic_gemini_models(api_key: str, force_refresh: bool = False) -> Lis
         return [m for m in _cached_gemini_models if m not in _REJECTED_GEMINI_MODELS]
 
     discovered: List[str] = []
+    gemma_discovered: List[str] = []
     try:
         url = "https://generativelanguage.googleapis.com/v1beta/models"
         with httpx.Client(timeout=8.0) as client:
@@ -183,6 +188,9 @@ def _get_dynamic_gemini_models(api_key: str, force_refresh: bool = False) -> Lis
                     if "generateContent" in methods:
                         m_id = name[len("models/"):] if name.startswith("models/") else name
                         low_id = m_id.lower()
+                        if "gemma-3" in low_id and "-it" in low_id and m_id not in _REJECTED_GEMINI_MODELS:
+                            gemma_discovered.append(m_id)
+                            continue
                         if (
                             "gemini" in low_id
                             and m_id not in _REJECTED_GEMINI_MODELS
@@ -198,6 +206,23 @@ def _get_dynamic_gemini_models(api_key: str, force_refresh: bool = False) -> Lis
     for p in _PREFERRED_GEMINI_ORDER:
         if p in discovered and p not in ordered:
             ordered.append(p)
+
+    if gemma_discovered:
+        def _gemma_size(gid: str) -> tuple:
+            m = re.search(r"-(\d+)b", gid, re.IGNORECASE)
+            return (int(m.group(1)) if m else 0, gid)
+
+        gemma_sorted = sorted(set(gemma_discovered), key=_gemma_size, reverse=True)
+        try:
+            from ..services.model_service import model_service
+            if not model_service._gemma_fallbacks:
+                model_service._gemma_fallbacks = list(gemma_sorted)
+        except Exception:
+            pass
+        if getattr(Config, "GEMINI_TIER_MODE", "free") == "free":
+            for gm in gemma_sorted:
+                if gm not in ordered:
+                    ordered.append(gm)
 
     fallback = [m for m in ordered if m not in _REJECTED_GEMINI_MODELS]
     if not fallback:
@@ -222,11 +247,12 @@ _CANONICAL_GEMINI_GA = (
     "gemini-2.0-flash-lite",
 )
 
-def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 6) -> List[str]:
+def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_candidates: int = 8) -> List[str]:
     """
-    Build an ordered list of active, verified Gemini models starting with the routed model,
-    preferring same-bucket healthy fallbacks before cross-bucket degradation, and pushing any
-    models currently in 429 cooldown to the end.
+    Build an ordered list of active, verified Gemini (and Free-Tier Gemma safety-net) models:
+      1. Healthy models with available soft RPM/RPD quota first
+      2. Near-quota models next (pre-emptive fallback already prefers healthier siblings)
+      3. Rate-limited / cooled models pushed to the end as last resort
     """
     clean_model = _normalize_gemini_model(requested_model)
     model_svc = None
@@ -247,9 +273,10 @@ def _build_gemini_candidates(requested_model: Optional[str], api_key: str, max_c
                 seen.append(m)
         if not use_model_svc_filters or not model_svc:
             return seen[:max_candidates]
-        healthy = [m for m in seen if not model_svc.is_model_in_cooldown(m)]
+        healthy = [m for m in seen if not model_svc.is_model_deprioritized(m)]
+        near_quota = [m for m in seen if model_svc.is_model_near_quota(m) and not model_svc.is_model_in_cooldown(m)]
         cooled = [m for m in seen if model_svc.is_model_in_cooldown(m)]
-        return (healthy + cooled)[:max_candidates]
+        return (healthy + near_quota + cooled)[:max_candidates]
 
     verified_ids: List[str] = []
     if not _cached_gemini_models and model_svc is not None:
@@ -363,16 +390,42 @@ def _generation_config(
         "temperature": float(temperature),
         "maxOutputTokens": int(max_tokens),
     }
-    if not allow_thinking_cfg:
+    low_model = (target_model or "").lower()
+    if not allow_thinking_cfg or "gemma" in low_model:
         return cfg
     # Minimize/disable hidden thinking tokens across Gemini 2.5+ / 3.x / 4.x models so every response streams fast
-    low_model = (target_model or "").lower()
     if any(v in low_model for v in ("2.5-", "3.", "3-", "4.", "4-")):
         if "pro" in low_model:
             cfg["thinkingConfig"] = {"thinkingBudget": 128}
         else:
             cfg["thinkingConfig"] = {"thinkingBudget": 0}
     return cfg
+
+
+def _build_native_gemini_payload(
+    target_model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    max_tokens: int,
+    allow_thinking_cfg: bool = True,
+) -> Dict[str, Any]:
+    """Build native REST JSON body; folds system_prompt into user text for Gemma models."""
+    is_gemma = "gemma" in (target_model or "").lower()
+    effective_user = (
+        f"[System Instructions]\n{system_prompt}\n\n{user_prompt}"
+        if (is_gemma and system_prompt)
+        else user_prompt
+    )
+    body: Dict[str, Any] = {
+        "contents": [{"role": "user", "parts": [{"text": effective_user}]}],
+        "generationConfig": _generation_config(
+            target_model, temperature, max_tokens, allow_thinking_cfg=allow_thinking_cfg
+        ),
+    }
+    if system_prompt and not is_gemma:
+        body["system_instruction"] = {"parts": [{"text": system_prompt}]}
+    return body
 
 
 _ZONE_B_CACHE: Dict[str, tuple[float, str]] = {}
@@ -440,6 +493,11 @@ def _call_gemini_api(
         rate_limited_skip = False
 
         # ── Tier 1: Native Gemini REST endpoint (v1beta generateContent) ──
+        try:
+            from ..services.model_service import model_service
+            model_service.record_model_request(target_model)
+        except Exception:
+            pass
         for allow_tc in (True, False):
             try:
                 url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
@@ -447,21 +505,9 @@ def _call_gemini_api(
                     "Content-Type": "application/json",
                     "x-goog-api-key": key,
                 }
-                native_body: Dict[str, Any] = {
-                    "contents": [
-                        {
-                            "role": "user",
-                            "parts": [{"text": user_prompt}],
-                        }
-                    ],
-                    "generationConfig": _generation_config(
-                        target_model, temperature, max_tokens, allow_thinking_cfg=allow_tc
-                    ),
-                }
-                if system_prompt:
-                    native_body["system_instruction"] = {
-                        "parts": [{"text": system_prompt}]
-                    }
+                native_body = _build_native_gemini_payload(
+                    target_model, system_prompt, user_prompt, temperature, max_tokens, allow_thinking_cfg=allow_tc
+                )
 
                 resp = client.post(url_native, headers=headers, json=native_body)
                 if resp.status_code == 200:
@@ -496,8 +542,11 @@ def _call_gemini_api(
                     elif resp.status_code == 429:
                         try:
                             from ..services.model_service import model_service
+                            delay = model_service.parse_retry_after_seconds(err_text)
                             model_service.mark_model_cooldown(
-                                target_model, model_service.parse_retry_after_seconds(err_text)
+                                target_model,
+                                delay,
+                                is_daily=model_service.is_daily_quota_error(err_text) or delay >= 1800.0,
                             )
                         except Exception:
                             pass
@@ -690,12 +739,19 @@ def _call_structured_tool_turn(
         candidates_list = _build_gemini_candidates(model or Config.LLM_MODEL, gemini_key)
         client = _get_httpx_client()
         for clean_model in candidates_list:
+            if tool_schemas and "gemma" in clean_model.lower():
+                continue
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+            try:
+                from ..services.model_service import model_service
+                model_service.record_model_request(clean_model)
+            except Exception:
+                pass
             body: Dict[str, Any] = {
                 "contents": contents,
                 "generationConfig": _generation_config(clean_model, temperature, max_tokens),
             }
-            if system_instruction:
+            if system_instruction and "gemma" not in clean_model.lower():
                 body["system_instruction"] = {"parts": [{"text": system_instruction}]}
             if tool_schemas:
                 body["tools"] = [{"functionDeclarations": tool_schemas}]
@@ -733,8 +789,11 @@ def _call_structured_tool_turn(
                         if _is_unavailable_model_error(resp.status_code, err_txt):
                             model_service.mark_model_unavailable(clean_model)
                         else:
+                            delay = model_service.parse_retry_after_seconds(err_txt)
                             model_service.mark_model_cooldown(
-                                clean_model, model_service.parse_retry_after_seconds(err_txt)
+                                clean_model,
+                                delay,
+                                is_daily=model_service.is_daily_quota_error(err_txt) or delay >= 1800.0,
                             )
                     except Exception:
                         pass
@@ -921,18 +980,18 @@ async def _stream_gemini_api(
         stream_errored = False
 
         # ── Primary: Native Gemini SSE (lowest latency + native thinkingConfig support) ──
+        try:
+            from ..services.model_service import model_service
+            model_service.record_model_request(target_model)
+        except Exception:
+            pass
         for allow_tc in (True, False):
             try:
                 url_native = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:streamGenerateContent?alt=sse"
                 headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-                native_body: Dict[str, Any] = {
-                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": _generation_config(
-                        target_model, temperature, max_tokens, allow_thinking_cfg=allow_tc
-                    ),
-                }
-                if system_prompt:
-                    native_body["system_instruction"] = {"parts": [{"text": system_prompt}]}
+                native_body = _build_native_gemini_payload(
+                    target_model, system_prompt, user_prompt, temperature, max_tokens, allow_thinking_cfg=allow_tc
+                )
 
                 async with async_client.stream("POST", url_native, headers=headers, json=native_body) as resp:
                     if resp.status_code == 200:
@@ -986,8 +1045,11 @@ async def _stream_gemini_api(
                             if resp.status_code == 429:
                                 try:
                                     from ..services.model_service import model_service
+                                    delay = model_service.parse_retry_after_seconds(err_msg)
                                     model_service.mark_model_cooldown(
-                                        target_model, model_service.parse_retry_after_seconds(err_msg)
+                                        target_model,
+                                        delay,
+                                        is_daily=model_service.is_daily_quota_error(err_msg) or delay >= 1800.0,
                                     )
                                 except Exception:
                                     pass

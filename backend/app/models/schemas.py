@@ -88,6 +88,7 @@ class QueryResponse(BaseModel):
     search_type_used: str
     resume_analysis: Optional[dict] = None
     routing_metadata: Optional[dict] = None
+    session_title: Optional[str] = None
 
 class UploadResponse(BaseModel):
     message: str

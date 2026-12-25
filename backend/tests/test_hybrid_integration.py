@@ -831,3 +831,77 @@ def test_get_rag_prompts_separates_doc_primary_and_additional_web_context():
     assert "conversational" in sys_p.lower()
 
 
+def test_stream_gemini_api_gemma_emergency_fallback_strips_system_and_thinking(monkeypatch):
+    import json
+    from app.services.model_service import model_service
+
+    monkeypatch.setattr(hybrid, "_cached_gemini_models", [])
+    monkeypatch.setattr(hybrid, "_cached_gemini_models_time", 0.0)
+    monkeypatch.setattr(hybrid, "_REJECTED_GEMINI_MODELS", set())
+    monkeypatch.setattr(model_service, "_unavailable_models", set())
+    monkeypatch.setattr(model_service, "_model_replacements", {})
+    monkeypatch.setattr(model_service, "_model_cooldowns", {})
+    monkeypatch.setattr(model_service, "_daily_exhausted_until", {})
+    monkeypatch.setattr(model_service, "_recent_requests", {})
+    monkeypatch.setattr(
+        model_service,
+        "_bucket_pools",
+        {"flash": ["gemini-3-flash-preview"], "pro": [], "lite": ["gemini-2.5-flash-lite"]},
+    )
+    monkeypatch.setattr(
+        model_service,
+        "_cached_models",
+        [{"id": "gemini-3-flash-preview"}, {"id": "gemini-2.5-flash-lite"}],
+    )
+    monkeypatch.setattr(model_service, "_gemma_fallbacks", ["gemma-3-27b-it"])
+
+    seen_requests = []
+
+    class FakeStreamResponse:
+        def __init__(self, url):
+            self.url = url
+            self.status_code = 200 if "gemma-3-27b-it" in url else 429
+
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+
+        async def aread(self):
+            return json.dumps({
+                "error": {"message": "Generate content requests per day limit exceeded. Please retry in 16h29m54.836s."}
+            }).encode("utf-8")
+
+        async def aiter_lines(self):
+            yield "data: " + json.dumps({
+                "candidates": [{"content": {"parts": [{"text": "Served smoothly by Gemma 3 27B fallback."}]}}]
+            })
+
+    class FakeAsyncClient:
+        def stream(self, method, url, headers=None, json=None):
+            seen_requests.append((url, json))
+            return FakeStreamResponse(url)
+
+    monkeypatch.setattr(hybrid, "_get_async_httpx_client", lambda: FakeAsyncClient())
+
+    async def collect():
+        out = []
+        async for ch in hybrid._stream_gemini_api("gemini-3-flash-preview", "Be concise.", "Explain RRF", api_key="AIzaFake"):
+            out.append(ch)
+        return "".join(out)
+
+    text = asyncio.run(collect())
+    assert text == "Served smoothly by Gemma 3 27B fallback."
+    gemma_calls = [(u, b) for u, b in seen_requests if "gemma-3-27b-it" in u]
+    assert len(gemma_calls) == 1
+    gemma_body = gemma_calls[0][1]
+    assert "system_instruction" not in gemma_body
+    assert "thinkingConfig" not in gemma_body["generationConfig"]
+    assert "Be concise." in gemma_body["contents"][0]["parts"][0]["text"]
+    assert model_service.is_model_in_cooldown("gemini-3-flash-preview") is True
+    assert "gemini-3-flash-preview" in model_service._daily_exhausted_until
+    model_service._model_cooldowns.clear()
+    model_service._daily_exhausted_until.clear()
+    model_service._recent_requests.clear()
+    model_service._gemma_fallbacks = []
+
+
+

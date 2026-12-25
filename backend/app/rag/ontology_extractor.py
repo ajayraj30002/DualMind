@@ -49,7 +49,7 @@ def extract_chunk_knowledge(
             return ChunkExtractionResult()
 
     schema = reg.get_prompt_schema()
-    fast_model = model_service.resolve_tier_model("fast_workhorse")
+    fast_model = model_service.resolve_background_model()
 
     prompt = f"""Extract structured knowledge graph entities and relationships from the text below.
 

@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from ..config import Config
 from ..services.model_service import model_service
 from .context_assembler import ContextAssembler
 from .embeddings import embed_memory_text
@@ -90,7 +91,7 @@ def _default_extract_facts_llm(trusted_text: str, reference_ts: datetime) -> Lis
     except Exception:
         return []
 
-    fast_model = model_service.resolve_tier_model("fast_workhorse")
+    fast_model = model_service.resolve_background_model()
     prompt = f"""Extract durable personal, project, preference, or team facts stated directly by the user.
 Ignore transient chitchat or hypothetical questions.
 If the user mentions a change (e.g., "I moved from Berlin to Lisbon"), extract ONLY the new active state ("user", "LIVES_IN", "Lisbon") with `valid_from` set to "{reference_ts.isoformat()}".
@@ -114,13 +115,27 @@ Return ONLY valid JSON array:
 ]"""
 
     try:
-        raw = _call_unified_llm(
-            system_prompt="You are a strict JSON personal fact extractor. Output ONLY a JSON array.",
-            user_prompt=prompt,
-            temperature=0.0,
-            max_tokens=400,
-            model=fast_model,
-        )
+        from ..services.groq_service import groq_service
+
+        raw = None
+        if groq_service.is_configured():
+            raw = groq_service.call_groq_small(
+                system_prompt="You are a strict JSON personal fact extractor. Output ONLY a JSON array.",
+                user_prompt=prompt,
+                temperature=0.0,
+                max_tokens=400,
+                timeout=6.0,
+            )
+        if not raw:
+            if getattr(Config, "GEMINI_TIER_MODE", "free") == "free" and model_service.is_model_deprioritized(fast_model):
+                return []
+            raw = _call_unified_llm(
+                system_prompt="You are a strict JSON personal fact extractor. Output ONLY a JSON array.",
+                user_prompt=prompt,
+                temperature=0.0,
+                max_tokens=400,
+                model=fast_model,
+            )
         cleaned = raw.replace("```json", "").replace("```", "").strip()
         items = json.loads(cleaned)
         if not isinstance(items, list):

@@ -70,6 +70,8 @@ class Config:
     # API Keys
     TAVILY_API_KEY = _clean_env(os.getenv("TAVILY_API_KEY"))
     COHERE_API_KEY = _clean_env(os.getenv("COHERE_API_KEY"))
+    GROQ_API_KEY = _clean_env(os.getenv("GROQ_API_KEY"))
+    GROQ_MODEL = _clean_env(os.getenv("GROQ_MODEL"))
     
     # Supabase
     SUPABASE_URL = _clean_env(os.getenv("SUPABASE_URL"))

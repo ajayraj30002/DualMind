@@ -36,6 +36,7 @@ from .auth import (
     check_signin_rate_limit, record_signin_failure, clear_signin_failures, revoke_refresh_token,
 )
 from .services.model_service import model_service
+from .services.groq_service import groq_service
 
 # Email validation regex (RFC 5322 simplified)
 EMAIL_REGEX = re.compile(
@@ -694,15 +695,71 @@ def _serialize_attachments(query_request: QueryRequest) -> Optional[List[Dict[st
     return [att.model_dump() for att in query_request.attachments]
 
 
-def _update_session_title_if_default(session, session_id: str, question: str) -> None:
-    update_data = {"updated_at": "now()"}
-    if session.data and session.data[0].get("title") in ("New Chat", "New conversation", "Untitled"):
-        derived_title = question.strip()
+_DEFAULT_SESSION_TITLES = frozenset({
+    "new chat", "new conversation", "untitled", "",
+})
+_GREETING_SESSION_TITLES = frozenset({
+    "hi", "hello", "hey", "hii", "greeting", "greetings",
+    "quick greeting", "general greeting", "welcome", "casual greeting",
+})
+
+
+def _is_auto_title_eligible(current_title: str, question: str) -> bool:
+    cur = (current_title or "").strip()
+    low = cur.lower()
+    if low in _DEFAULT_SESSION_TITLES:
+        return True
+    q_clean = (question or "").strip()
+    if not q_clean:
+        return False
+    # Frontend seeds new sessions with first 32 chars (+ "...") of the first message
+    if cur == q_clean:
+        return True
+    if cur.endswith("...") and len(cur) > 6:
+        prefix = cur[:-3].strip()
+        if prefix and q_clean.startswith(prefix):
+            return True
+    # Replace generic Turn-1 greeting title once user asks a real substantive question
+    if low in _GREETING_SESSION_TITLES and len(q_clean) >= 12:
+        return True
+    return False
+
+
+def _update_session_title_if_default(
+    session,
+    session_id: str,
+    question: str,
+    answer: str = "",
+    conversation_context: Optional[str] = None,
+    allow_groq: bool = False,
+) -> Optional[str]:
+    update_data: Dict[str, Any] = {"updated_at": "now()"}
+    cur_title = ""
+    if session and getattr(session, "data", None):
+        cur_title = (session.data[0].get("title") or "").strip()
+
+    chosen_title: Optional[str] = None
+    if allow_groq and groq_service.is_configured() and _is_auto_title_eligible(cur_title, question):
+        chosen_title = groq_service.generate_chat_title(
+            question=question,
+            answer=answer,
+            conversation_context=conversation_context,
+        )
+
+    if not chosen_title and cur_title in ("New Chat", "New chat", "New conversation", "Untitled", ""):
+        derived_title = (question or "").strip()
         if len(derived_title) > 35:
             derived_title = derived_title[:35].rstrip() + "..."
         if derived_title:
-            update_data["title"] = derived_title
+            chosen_title = derived_title
+
+    if chosen_title:
+        update_data["title"] = chosen_title
+        if session and getattr(session, "data", None):
+            session.data[0]["title"] = chosen_title
+
     supabase.table("chat_sessions").update(update_data).eq("id", session_id).execute()
+    return chosen_title or (cur_title or None)
 
 
 def _resolve_tenant_id(current_user: dict) -> str:
@@ -921,8 +978,14 @@ async def send_message(
             "content": result["answer"],
             "sources": result.get("sources")
         }).execute()
-        _update_session_title_if_default(session, session_id, query_request.question)
-        new_title = session.data[0].get("title") if (session and session.data) else None
+        new_title = _update_session_title_if_default(
+            session,
+            session_id,
+            query_request.question,
+            answer=result["answer"],
+            conversation_context=conversation_context,
+            allow_groq=True,
+        )
         _append_cached_session_turns(session_id, query_request.question, result["answer"], new_title=new_title)
         background_tasks.add_task(
             _finalize_memory_turn_background,
@@ -945,6 +1008,7 @@ async def send_message(
         search_type_used=result["search_type_used"],
         resume_analysis=result.get("resume_analysis"),
         routing_metadata=result.get("routing_metadata"),
+        session_title=(session.data[0].get("title") if (session and getattr(session, "data", None)) else None),
     )
 
 @app.post("/chat/sessions/{session_id}/messages/stream")
@@ -1023,16 +1087,20 @@ async def send_message_stream(
                 except Exception as e:
                     print(f"Error saving assistant streamed message: {e}")
 
+                updated_title: Optional[str] = None
                 try:
-                    _update_session_title_if_default(
+                    updated_title = _update_session_title_if_default(
                         session,
                         session_id,
                         query_request.question,
+                        answer=final_answer,
+                        conversation_context=conversation_context,
+                        allow_groq=True,
                     )
                 except Exception as e:
                     print(f"Error updating session title in stream: {e}")
 
-                new_title = session.data[0].get("title") if (session and session.data) else None
+                new_title = updated_title or (session.data[0].get("title") if (session and session.data) else None)
                 _append_cached_session_turns(session_id, query_request.question, final_answer, new_title=new_title)
 
         producer_task = asyncio.create_task(_produce_events())
@@ -1085,6 +1153,10 @@ async def send_message_stream(
                             except Exception as e:
                                 print(f"Error saving user streamed message: {e}")
                         await asyncio.to_thread(_persist_turn_sync)
+                        if session and getattr(session, "data", None):
+                            cur_t = session.data[0].get("title")
+                            if cur_t:
+                                event["session_title"] = cur_t
 
                 yield f"data: {json.dumps(event)}\n\n"
 

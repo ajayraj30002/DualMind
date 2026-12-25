@@ -395,6 +395,7 @@ class ContextAssembler:
     def _default_summarize_checkpoint(prior_summary: str, evicted_transcript: str) -> str:
         try:
             from ..rag.hybrid import _call_unified_llm
+            from ..services.groq_service import groq_service
 
             prompt = f"""Update the rolling conversation checkpoint summary using ONLY the prior summary and newly evicted turns below.
 Preserve exact identifiers, file names, numbers, API keys/URLs (names only), and constraints.
@@ -410,6 +411,17 @@ PRIOR SUMMARY:
 
 NEWLY EVICTED TURNS:
 {evicted_transcript[:8000]}"""
+
+            if groq_service.is_configured():
+                groq_summary = groq_service.call_groq_small(
+                    system_prompt="You are a lossless rolling conversation compactor.",
+                    user_prompt=prompt,
+                    temperature=0.0,
+                    max_tokens=700,
+                    timeout=6.0,
+                )
+                if groq_summary:
+                    return groq_summary
 
             return _call_unified_llm(
                 system_prompt="You are a lossless rolling conversation compactor.",
