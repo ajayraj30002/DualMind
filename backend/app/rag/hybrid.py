@@ -29,6 +29,11 @@ except ImportError:
 from .dag_executor import execute_dag_retrieval
 from .graph_rag import search_graph_rag
 from ..config import Config, sanitize_error_message
+try:
+    from ..vector_store import expand_chunk_neighbors
+except ImportError:
+    def expand_chunk_neighbors(results: List[Dict[str, Any]], *_args, **_kwargs) -> List[Dict[str, Any]]:
+        return results
 
 def _normalize_gemini_model(model: Optional[str]) -> str:
     """Map user/internal model string to an active Gemini model ID (auto-upgrading retired 1.5 aliases)."""
@@ -1819,9 +1824,10 @@ Answer:"""
 
         context_parts = []
         if pdf_sources:
-            context_parts.append("FROM UPLOADED DOCUMENT(S):")
+            pdf_header = "FROM UPLOADED DOCUMENT(S) (PRIMARY SOURCE):" if web_sources else "FROM UPLOADED DOCUMENT(S):"
+            context_parts.append(pdf_header)
             for s in pdf_sources[:6]:
-                content = (s.get("content") or "")[:1500]
+                content = (s.get("content") or "")[:2400]
                 fname = s.get("filename", "Document")
                 ents = s.get("graph_entities")
                 rels = s.get("typed_relations")
@@ -1830,7 +1836,7 @@ Answer:"""
                 context_parts.append(f"[{fname}{ent_tag}{rel_tag}]\n{content}")
 
         if web_sources:
-            label = "ADDITIONAL WEB INFO:" if pdf_sources else "FROM WEB SEARCH:"
+            label = "ADDITIONAL WEB CONTEXT (SUPPLEMENTARY — DO NOT MERGE UNATTRIBUTED INTO DOCUMENT FACTS):" if pdf_sources else "FROM WEB SEARCH:"
             context_parts.append(label)
             for i, s in enumerate(web_sources[:4], 1):
                 content = (s.get("content") or "")[:900]
@@ -1887,6 +1893,11 @@ Answer:"""
             max_tokens = 1400
 
         elif norm_intent == "DEEP_RESEARCH":
+            hybrid_rule = (
+                "3. Present complete document findings first, and keep external web facts in a clearly separated Additional Context from the Web section rather than blending them unattributed into document claims"
+                if (pdf_sources and web_sources)
+                else "3. If both document and web sources are present, clearly integrate internal evidence with external findings"
+            )
             prompt = f"""{context_section}RESEARCH EVIDENCE:
 
 {doc_context}
@@ -1896,7 +1907,7 @@ Research Question: "{question}"
 INSTRUCTIONS:
 1. Conduct a thorough, structured, deep-reasoning synthesis across all evidence above
 2. Evaluate trade-offs, nuances, supporting metrics, and potential gaps or caveats
-3. If both document and web sources are present, clearly integrate internal evidence with external findings
+{hybrid_rule}
 4. Do NOT fabricate facts or citations beyond the provided sources
 
 FORMATTING:
@@ -1951,6 +1962,28 @@ FORMATTING:
 - - bullets for key points
 - **bold** for important names/terms
 - NEVER use single # for headings
+
+Answer:"""
+
+        elif pdf_sources and web_sources:
+            prompt = f"""{context_section}{doc_context}
+
+User asked: "{question}"
+
+INSTRUCTIONS:
+1. Answer COMPLETELY and THOROUGHLY from `FROM UPLOADED DOCUMENT(S)` first — extract every relevant figure, condition, name, and detail supported by the uploaded document(s) without omitting anything in favor of web snippets
+2. Keep document facts and external web facts STRICTLY SEPARATE: NEVER blend numbers, quotes, or claims from `ADDITIONAL WEB CONTEXT` silently into your document-based bullets or attribute them to the uploaded document(s)
+3. Put any helpful supplementary details, external context, or gaps filled by web results in a dedicated `## Additional Context from the Web` section clearly noting they come from external web sources (omit that section if the document already covers everything and web adds nothing new)
+4. Resolve pronouns and follow-up references using the conversation context above
+5. Do NOT fabricate — if the uploaded document omits or cuts off part of a detail, state clearly what the document itself contains and do not mention internal labels like "chunk" or "PDF Document"
+
+FORMATTING:
+- ## headers to separate major topics from the document, plus ## Additional Context from the Web when external web context adds helpful detail
+- - bullets for lists and key facts
+- **bold** for important terms, numbers, or names
+- Blank lines between sections
+- NEVER use single # for headings — always use ## or ### minimum
+- End with a brief, context-aware conversational follow-up question offering 1–2 relevant next topics
 
 Answer:"""
 
@@ -2558,21 +2591,38 @@ async def hybrid_search_stream(
         }
         return
 
-    # ── Step 3: Assemble & Rerank Sources ──
-    all_sources = []
+    # ── Step 3: Assemble, Rerank (preserving document priority), and Expand Neighbors ──
+    closed_sources = []
     for r in closed_results:
-        r["source_type"] = "PDF Document"
-        all_sources.append(r)
+        item = dict(r)
+        item["source_type"] = "PDF Document"
+        closed_sources.append(item)
+
+    open_sources = []
     for r in open_results:
-        r["source_type"] = "Web Search"
-        all_sources.append(r)
+        item = dict(r)
+        item["source_type"] = "Web Search"
+        open_sources.append(item)
 
-    if len(all_sources) > 1:
-        all_sources = _dedupe_sources(all_sources)
-        all_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, all_sources, top_n=6)
+    if len(closed_sources) > 1:
+        closed_sources = _dedupe_sources(closed_sources)
+        closed_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, closed_sources, top_n=min(5, len(closed_sources)))
 
+    if closed_sources:
+        closed_sources = await asyncio.to_thread(
+            expand_chunk_neighbors, closed_sources, user_id, max_expand_chunks=3, window=1
+        )
+
+    if len(open_sources) > 1:
+        open_sources = _dedupe_sources(open_sources)
+        open_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, open_sources, top_n=min(3, len(open_sources)))
+    else:
+        open_sources = open_sources[:3]
+
+    # Build UI response sources preserving document citations alongside web citations
     response_sources = []
-    for s in all_sources[:4]:
+    ui_pick = (closed_sources[:3] + open_sources[:2]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:4])
+    for s in ui_pick[:5]:
         name = s.get("filename", "PDF")[:40] if s.get("source_type") == "PDF Document" else s.get("title", "Web")[:40]
         response_sources.append({
             "type": s.get("source_type"),
@@ -2581,11 +2631,11 @@ async def hybrid_search_stream(
             "url": s.get("url", ""),
         })
 
-    if closed_results and open_results:
+    if closed_sources and open_sources:
         mode_used = "Hybrid Search"
-    elif closed_results:
+    elif closed_sources:
         mode_used = "PDF Document"
-    elif open_results:
+    elif open_sources:
         mode_used = "Web Search"
     else:
         mode_used = "No results"
@@ -2594,15 +2644,16 @@ async def hybrid_search_stream(
         "type": "metadata",
         "search_type_used": mode_used,
         "sources": response_sources,
-        "closed_source_count": len(closed_results),
-        "open_source_count": len(open_results),
+        "closed_source_count": len(closed_sources),
+        "open_source_count": len(open_sources),
         "routing_metadata": routing_meta,
     }
 
     # ── Step 4: Stream Answer using Tier-Resolved Model (with U-shaped evidence & Zone B diary) ──
-    if len(all_sources) > 2:
+    if len(closed_sources) > 2:
         from ..memory.context_assembler import order_u_shaped
-        all_sources = order_u_shaped(all_sources)
+        closed_sources = order_u_shaped(closed_sources)
+    all_sources = closed_sources + open_sources
 
     system_prompt, prompt, temp, max_tokens = get_rag_prompts(
         rewritten_query, all_sources, conversation_context, prompt_intent

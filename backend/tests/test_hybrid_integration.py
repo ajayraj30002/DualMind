@@ -717,3 +717,117 @@ def test_followup_question_searches_available_session_documents(monkeypatch):
     assert res["search_type_used"] in ("Hybrid Search", "PDF Document")
     assert any(s["type"] == "PDF Document" and s["title"] == "outcomes.pdf" for s in (res.get("sources") or []))
 
+
+def test_chunk_text_smart_character_tail_overlap_for_long_paragraphs():
+    from app import vector_store
+
+    p1 = (
+        "Further US commentators argue that boards may be held accountable for AI-related failures, "
+        "particularly where AI (i) underpins the business model and (ii) is central to operations."
+    )
+    p2 = (
+        "Additionally, accountability applies when AI (iii) is deployed in high-risk contexts "
+        "or (iv) produces foreseeable harm during routine organizational usage across divisions."
+    )
+    doc = f"{p1}\n\n{p2}"
+    chunks = vector_store.chunk_text_smart(doc, chunk_size=260, overlap=70)
+    assert len(chunks) == 2
+    assert "central to operations." in chunks[0]
+    assert "central to operations." in chunks[1]
+    assert "(iii) is deployed in high-risk contexts" in chunks[1]
+
+
+def test_expand_chunk_neighbors_restores_split_list_and_preserves_pdf_in_hybrid(monkeypatch):
+    from app import vector_store
+    from app.cache import get_cache_manager
+    from eval.harness import InMemoryVectorSupabase
+
+    get_cache_manager().clear_all()
+    db = InMemoryVectorSupabase()
+    db.table("document_chunks").insert([
+        {
+            "user_id": "u_neighbor",
+            "filename": "governance.pdf",
+            "chunk_index": 0,
+            "chunk_text": "Boards averaged 10.9 percentage points higher ROE.",
+            "embedding": [0.0] * 384,
+        },
+        {
+            "user_id": "u_neighbor",
+            "filename": "governance.pdf",
+            "chunk_index": 1,
+            "chunk_text": "US commentators argue boards may be liable where AI: (i) underpins the business model, (ii) is central to operations,",
+            "embedding": [0.0] * 384,
+        },
+        {
+            "user_id": "u_neighbor",
+            "filename": "governance.pdf",
+            "chunk_index": 2,
+            "chunk_text": "(ii) is central to operations, (iii) is deployed in high-risk contexts, or (iv) produces foreseeable harm during routine usage.",
+            "embedding": [0.0] * 384,
+        },
+    ]).execute()
+    monkeypatch.setattr(vector_store, "supabase", db)
+
+    captured = {}
+
+    def fake_closed(question, user_id, top_k=5, filename=None):
+        return [{
+            "filename": "governance.pdf",
+            "chunk_index": 1,
+            "content": "US commentators argue boards may be liable where AI: (i) underpins the business model, (ii) is central to operations,",
+            "similarity": 0.91,
+        }]
+
+    def fake_open(query, top_k=3):
+        return [
+            {"title": f"External Web {i}", "content": f"External web note {i}", "url": f"https://example.com/{i}", "score": 0.99}
+            for i in range(4)
+        ]
+
+    async def fake_stream(sys_p, user_p, temp, max_tok, model=None):
+        captured["sys"] = sys_p
+        captured["prompt"] = user_p
+        yield "All four conditions and 10.9pp ROE captured."
+
+    monkeypatch.setattr(hybrid, "search_closed_domain", fake_closed)
+    monkeypatch.setattr(hybrid, "search_open_domain", fake_open)
+    monkeypatch.setattr(hybrid, "search_graph_rag", lambda q, uid, top_k=8, filename=None: fake_closed(q, uid, top_k=top_k, filename=filename))
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+
+    res = asyncio.run(
+        hybrid.hybrid_search(
+            question="Which four conditions trigger US board accountability?",
+            user_id="u_neighbor",
+            search_type="hybrid",
+            filename=None,
+            attachments=None,
+            available_documents=["governance.pdf"],
+            conversation_context="USER: Board ROE?\nASSISTANT: 10.9pp.",
+        )
+    )
+    prompt_sent = captured["prompt"]
+    assert "(ii) is central to operations, (iii) is deployed in high-risk contexts, or (iv) produces foreseeable harm during routine usage." in prompt_sent
+    assert prompt_sent.count("(ii) is central to operations,") == 1
+    assert "FROM UPLOADED DOCUMENT(S) (PRIMARY SOURCE):" in prompt_sent
+    assert "ADDITIONAL WEB CONTEXT" in prompt_sent
+    assert any(s["type"] == "PDF Document" and s["title"] == "governance.pdf" for s in (res.get("sources") or []))
+
+
+def test_get_rag_prompts_separates_doc_primary_and_additional_web_context():
+    sources = [
+        {"source_type": "PDF Document", "filename": "outcomes.pdf", "content": "Uber imposed a $1,500 monthly cap and 95% use AI tools."},
+        {"source_type": "Web Search", "title": "Tech News", "content": "Analysts discuss industry AI caps in 2026.", "url": "https://example.com"},
+    ]
+    sys_p, prompt, _, _ = hybrid.get_rag_prompts(
+        "What caps did Uber disclose?",
+        sources,
+        intent="HYBRID_RAG_WEB",
+    )
+    assert "FROM UPLOADED DOCUMENT(S) (PRIMARY SOURCE):" in prompt
+    assert "ADDITIONAL WEB CONTEXT" in prompt
+    assert "## Additional Context from the Web" in prompt
+    assert "NEVER blend" in prompt
+    assert "conversational" in sys_p.lower()
+
+

@@ -233,6 +233,20 @@ def chunk_text_smart(text: str, chunk_size: int = 800, overlap: int = 150) -> Li
                     break
             if overlap_units and sum(len(u) for u in overlap_units) + len(unit) + len(overlap_units) + 2 > chunk_size:
                 overlap_units = []
+            if not overlap_units and overlap > 0 and current_units:
+                # Word-safe character-tail fallback when the trailing unit exceeds `overlap`
+                tail_src = current_units[-1].strip()
+                if len(tail_src) > overlap:
+                    tail_slice = tail_src[-overlap:]
+                    if tail_src[-overlap - 1] not in (" ", "\n", "\t"):
+                        first_space = tail_slice.find(" ")
+                        if 0 < first_space < len(tail_slice) - 10:
+                            tail_slice = tail_slice[first_space + 1:]
+                    tail_slice = tail_slice.strip()
+                else:
+                    tail_slice = tail_src
+                if tail_slice and len(tail_slice) + len(unit) + 2 <= chunk_size:
+                    overlap_units = [tail_slice]
             current_units = overlap_units
             current_len = sum(len(u) for u in current_units) + max(0, len(current_units) - 1) * 2
 
@@ -1206,6 +1220,126 @@ def search_similar_chunks(
     
     print(f"Combined PDF results: {len(combined[:top_k])}", flush=True)
     return combined[:top_k]
+
+
+def _coerce_chunk_index(val: Any) -> Optional[int]:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str) and val.isdigit():
+        return int(val)
+    return None
+
+
+def _merge_chunk_pair(left: str, right: str) -> str:
+    """Merge two consecutive chunks while removing shared overlap at the boundary."""
+    l = (left or "").rstrip()
+    r = (right or "").lstrip()
+    if not l:
+        return r
+    if not r:
+        return l
+    max_ov = min(len(l), len(r), 350)
+    for k in range(max_ov, 15, -1):
+        if l.endswith(r[:k]):
+            return l + r[k:]
+    return f"{l}\n{r}"
+
+
+def expand_chunk_neighbors(
+    results: List[Dict[str, Any]],
+    user_id: str,
+    max_expand_chunks: int = 3,
+    window: int = 1,
+    max_chars_per_chunk: int = 2400,
+) -> List[Dict[str, Any]]:
+    """
+    Fetch and stitch adjacent chunks (chunk_index ± window) for top PDF hits so
+    sentences/lists split across chunk boundaries are restored intact.
+    """
+    if not results or window <= 0 or max_expand_chunks <= 0:
+        return results
+
+    chunk_map: Dict[tuple, str] = {}
+    for res in results:
+        fn = (res.get("filename") or "").strip()
+        ci = _coerce_chunk_index(res.get("chunk_index"))
+        txt = (res.get("content") or res.get("chunk_text") or "").strip()
+        if fn and ci is not None and txt and not res.get("expanded_neighbors"):
+            chunk_map.setdefault((fn, ci), txt)
+
+    needed_by_file: Dict[str, set] = {}
+    target_positions: List[tuple] = []
+    for idx, res in enumerate(results[:max_expand_chunks]):
+        if res.get("expanded_neighbors"):
+            continue
+        fn = (res.get("filename") or "").strip()
+        ci = _coerce_chunk_index(res.get("chunk_index"))
+        if not fn or ci is None:
+            continue
+        target_positions.append((idx, fn, ci))
+        for offset in range(-window, window + 1):
+            nci = ci + offset
+            if nci >= 0 and (fn, nci) not in chunk_map:
+                needed_by_file.setdefault(fn, set()).add(nci)
+
+    if not target_positions:
+        return results
+
+    if needed_by_file and supabase is not None and user_id:
+        for fn, idx_set in needed_by_file.items():
+            try:
+                q = (
+                    supabase.table("document_chunks")
+                    .select("filename,chunk_text,chunk_index")
+                    .eq("user_id", user_id)
+                    .eq("filename", fn)
+                )
+                if hasattr(q, "in_"):
+                    resp = q.in_("chunk_index", sorted(idx_set)).execute()
+                else:
+                    resp = q.execute()
+                for row in (resp.data or []):
+                    rci = _coerce_chunk_index(row.get("chunk_index"))
+                    rtxt = (row.get("chunk_text") or "").strip()
+                    if rci is not None and rci in idx_set and rtxt:
+                        chunk_map[(fn, rci)] = rtxt
+            except Exception as exp_err:
+                print(f"Neighbor chunk expansion skipped ({fn}): {exp_err}", flush=True)
+
+    expanded = [dict(r) for r in results]
+    for idx, fn, ci in target_positions:
+        cur_txt = chunk_map.get((fn, ci)) or (expanded[idx].get("content") or expanded[idx].get("chunk_text") or "").strip()
+        if not cur_txt:
+            continue
+
+        # Merge forward neighbors first (ci + 1..ci + window) so trailing unfinished sentences stay intact
+        merged = cur_txt
+        for offset in range(1, window + 1):
+            nxt = chunk_map.get((fn, ci + offset))
+            if nxt:
+                candidate = _merge_chunk_pair(merged, nxt)
+                if len(candidate) <= max_chars_per_chunk:
+                    merged = candidate
+                else:
+                    break
+
+        # Merge backward neighbors (ci - 1..ci - window) within remaining character budget
+        for offset in range(1, window + 1):
+            prv = chunk_map.get((fn, ci - offset))
+            if prv:
+                candidate = _merge_chunk_pair(prv, merged)
+                if len(candidate) <= max_chars_per_chunk:
+                    merged = candidate
+                else:
+                    break
+
+        if merged != cur_txt:
+            expanded[idx]["content"] = merged
+            expanded[idx]["expanded_neighbors"] = True
+
+    return expanded
 
 
 def delete_user_documents(user_id: str, filename: str = None):
