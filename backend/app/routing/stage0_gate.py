@@ -152,9 +152,13 @@ _GREETING_RE = re.compile(
 )
 
 # File extension modality sets
-_TABULAR_EXTS = {".csv", ".xlsx", ".xls", ".tsv", ".parquet"}
-_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
-_DOC_EXTS = {".pdf", ".docx", ".doc", ".txt", ".md", ".rtf"}
+_TABULAR_EXTS = {".csv", ".xlsx", ".xls", ".tsv", ".parquet", ".ods"}
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+_DOC_EXTS = {
+    ".pdf", ".docx", ".doc", ".pptx", ".odt", ".odp", ".txt", ".md", ".markdown",
+    ".rtf", ".html", ".htm", ".xhtml", ".xml", ".json", ".jsonl", ".yaml", ".yml",
+    ".log", ".eml", ".xps", ".epub", ".mobi", ".fb2", ".cbz",
+}
 
 
 def _inspect_attachments(request: PipelineRequest) -> Tuple[bool, bool, bool]:
@@ -342,7 +346,7 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             finalized=True,
             intent=IntentClass.CODE_AGENT,
             sub_intent="code_sandbox",
-            retrieval_scope=RetrievalScope.LOCAL_FACT_RAG if request.filename else RetrievalScope.NONE,
+            retrieval_scope=RetrievalScope.LOCAL_FACT_RAG if (request.filename or request.attachments) else RetrievalScope.NONE,
             model_tier_override=model_tier_override or ModelTier.BALANCED_FLAGSHIP,
             model_pin_resolved=request.model_pin,
             requires_vision=requires_vision,

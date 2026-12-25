@@ -1048,9 +1048,9 @@ async function sendMessage() {
     }
 
     const primaryUploadedDoc = uploadedNames.length ? uploadedNames[0] : null;
-    const attachmentPayloads = uploadedNames.map(name => ({
+    const attachmentPayloads = uploadedNames.map((name, idx) => ({
         filename: name,
-        mime_type: 'application/pdf'
+        mime_type: inferAttachmentMimeType(name, queuedAttachments[idx]?.file?.type)
     }));
 
     // 5. Send message query to LLM via direct SSE HTTP stream (with idle watchdog)
@@ -1365,6 +1365,14 @@ async function loadSession(sessionId) {
     }
 }
 
+function syncSidebarLogoButtonState() {
+    const logoBtn = document.getElementById('sidebarBrandLogoBtn');
+    if (!logoBtn) return;
+    const isCollapsed = window.innerWidth >= 768 && Boolean(sidebar?.classList.contains('collapsed'));
+    logoBtn.setAttribute('aria-label', isCollapsed ? 'Expand sidebar' : 'DualMind home');
+    logoBtn.setAttribute('title', isCollapsed ? 'Expand sidebar' : 'DualMind');
+}
+
 function toggleSidebar() {
     if (!sidebar) return;
     const isMobile = window.innerWidth < 768;
@@ -1382,6 +1390,7 @@ function toggleSidebar() {
         document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', String(!isCollapsed));
         document.getElementById('railHistoryBtn')?.setAttribute('aria-expanded', String(!isCollapsed));
     }
+    syncSidebarLogoButtonState();
 }
 
 function closeMobileSidebar() {
@@ -1815,6 +1824,44 @@ function startEagerUpload(uploadState) {
     return uploadState;
 }
 
+const SUPPORTED_UPLOAD_EXTS = new Set([
+    '.pdf', '.xps', '.epub', '.mobi', '.fb2', '.cbz',
+    '.docx', '.pptx', '.xlsx', '.odt', '.ods', '.odp',
+    '.csv', '.tsv', '.txt', '.md', '.markdown', '.rtf',
+    '.json', '.jsonl', '.yaml', '.yml', '.xml', '.html', '.htm', '.xhtml', '.svg',
+    '.log', '.eml', '.ini', '.cfg', '.conf',
+    '.py', '.js', '.ts', '.jsx', '.tsx', '.sql', '.sh', '.java', '.c', '.cpp', '.go', '.rs',
+    '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff'
+]);
+
+function getFileExtension(name) {
+    const dot = (name || '').lastIndexOf('.');
+    return dot >= 0 ? name.slice(dot).toLowerCase() : '';
+}
+
+function inferAttachmentMimeType(filename, browserMime = '') {
+    if (browserMime) return browserMime;
+    const ext = getFileExtension(filename);
+    const map = {
+        '.pdf': 'application/pdf',
+        '.csv': 'text/csv',
+        '.tsv': 'text/tab-separated-values',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        '.json': 'application/json',
+        '.html': 'text/html',
+        '.htm': 'text/html',
+        '.md': 'text/markdown',
+        '.txt': 'text/plain',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp'
+    };
+    return map[ext] || 'application/octet-stream';
+}
+
 function onFileSelect(e) {
     const chosen = Array.from(e.target.files || []);
     if (!chosen.length) return;
@@ -1823,15 +1870,16 @@ function onFileSelect(e) {
     const MAX_FILES_PER_TURN = 5;
     let addedAny = false;
     for (const file of chosen) {
-        if (!file.name.toLowerCase().endsWith('.pdf')) {
-            showToast(`Skipped "${file.name}": only PDF files are supported`, 'error');
+        const ext = getFileExtension(file.name);
+        if (!SUPPORTED_UPLOAD_EXTS.has(ext)) {
+            showToast(`Skipped "${file.name}": unsupported file type`, 'error');
             continue;
         }
         if (pendingAttachments.some(a => a.filename === file.name && a.file?.size === file.size)) {
             continue;
         }
         if (pendingAttachments.length >= MAX_FILES_PER_TURN) {
-            showToast(`Maximum ${MAX_FILES_PER_TURN} PDFs per message`, 'info');
+            showToast(`Maximum ${MAX_FILES_PER_TURN} files per message`, 'info');
             break;
         }
         const uploadState = {
@@ -2547,6 +2595,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const sidebarIsOpen = width >= 768 ? !sidebar?.classList.contains('collapsed') : Boolean(sidebar?.classList.contains('open'));
     document.getElementById('drawerToggleBtn')?.setAttribute('aria-expanded', String(sidebarIsOpen));
+    syncSidebarLogoButtonState();
 
     bindStarterChips();
     setupEventListeners();
@@ -2754,6 +2803,13 @@ function setupEventListeners() {
     // Sidebar / Drawer Navigation
     document.getElementById('drawerToggleBtn')?.addEventListener('click', toggleSidebar);
     document.getElementById('sidebarCollapseBtn')?.addEventListener('click', toggleSidebar);
+    document.getElementById('sidebarBrandLogoBtn')?.addEventListener('click', () => {
+        if (window.innerWidth >= 768 && sidebar?.classList.contains('collapsed')) {
+            toggleSidebar();
+        } else {
+            startNewChat();
+        }
+    });
     document.getElementById('closeDrawerBtn')?.addEventListener('click', closeMobileSidebar);
     document.getElementById('drawerBackdrop')?.addEventListener('click', closeMobileSidebar);
 
@@ -2762,6 +2818,7 @@ function setupEventListeners() {
             document.getElementById('drawerBackdrop')?.classList.remove('visible');
             sidebar?.classList.remove('open');
         }
+        syncSidebarLogoButtonState();
     });
 
     // Incognito Toggle

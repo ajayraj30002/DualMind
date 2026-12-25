@@ -417,6 +417,16 @@ kbd {
   border-radius: var(--r-sm);
 }
 
+.brand-logo-btn {
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.app-sidebar.collapsed .brand-logo-btn:hover {
+  border-color: var(--text-3);
+}
+
 .brand-text-stack {
   display: flex;
   flex-direction: column;
@@ -803,17 +813,19 @@ kbd {
   justify-content: center;
 }
 
-.app-sidebar.collapsed .brand,
+.app-sidebar.collapsed .sidebar-brand {
+  gap: 0;
+  justify-content: center;
+}
+
+.app-sidebar.collapsed .sidebar-brand .brand-title,
+.app-sidebar.collapsed #sidebarCollapseBtn,
 .app-sidebar.collapsed .nav-item-label,
 .app-sidebar.collapsed .nav-kbd,
 .app-sidebar.collapsed .sidebar-sessions-panel,
 .app-sidebar.collapsed .sidebar-user-name,
 .app-sidebar.collapsed .sidebar-user-more {
   display: none;
-}
-
-.app-sidebar.collapsed #sidebarCollapseBtn svg {
-  transform: rotate(180deg);
 }
 
 .mobile-only-btn {
@@ -1544,6 +1556,12 @@ kbd {
 .chip:hover {
   background: var(--bg-3);
   color: var(--text-1);
+}
+
+.chip-icon-only {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
 }
 
 .chip b {
@@ -2591,6 +2609,15 @@ kbd {
 
   .app-sidebar.open {
     transform: translateX(0);
+  }
+
+  .app-sidebar.collapsed .sidebar-brand {
+    gap: 12px;
+    justify-content: flex-start;
+  }
+
+  .app-sidebar.collapsed .sidebar-brand .brand-title {
+    display: inline;
   }
 
   .app-sidebar.collapsed .brand,

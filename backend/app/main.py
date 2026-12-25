@@ -12,7 +12,11 @@ import re
 import shutil
 import threading
 import time
-from .vector_store import process_and_store_pdf, invalidate_cached_document_text
+from .vector_store import (
+    SUPPORTED_DOCUMENT_EXTENSIONS,
+    process_and_store_pdf,
+    invalidate_cached_document_text,
+)
 from supabase import create_client, Client
 import bcrypt
 from .config import Config, sanitize_error_message
@@ -1275,16 +1279,37 @@ async def upload_pdf(
     session_id: Optional[str] = None,
     current_user: dict = Depends(get_current_user),
 ):
-    safe_filename = os.path.basename(file.filename or "")
-    if not safe_filename.lower().endswith(".pdf"):
-        raise HTTPException(400, "Only PDF files are supported")
+    raw_name = os.path.basename(file.filename or "").strip()
+    safe_filename = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", raw_name)
+    ext = os.path.splitext(safe_filename.lower())[1]
+    if not safe_filename or ext not in SUPPORTED_DOCUMENT_EXTENSIONS:
+        raise HTTPException(
+            400,
+            "Unsupported file type. Supported formats: PDF, DOCX, PPTX, XLSX, ODT/ODS/ODP, CSV/TSV, TXT/MD/RTF, JSON/YAML/XML/HTML, EPUB/XPS, and PNG/JPG/WEBP/TIFF images.",
+        )
 
     user_folder = os.path.join(Config.UPLOAD_DIR, current_user["user_id"])
     os.makedirs(user_folder, exist_ok=True)
     file_path = os.path.join(user_folder, safe_filename)
 
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    max_bytes = 25 * 1024 * 1024
+    written = 0
+    try:
+        with open(file_path, "wb") as buffer:
+            while True:
+                chunk = file.file.read(65536)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(413, "File exceeds maximum 25 MB upload limit.")
+                buffer.write(chunk)
+    except HTTPException:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        raise
 
     chunk_count = await asyncio.to_thread(
         process_and_store_pdf, file_path, current_user["user_id"], safe_filename, False
@@ -1297,7 +1322,7 @@ async def upload_pdf(
     if chunk_count <= 0:
         raise HTTPException(
             status_code=422,
-            detail="Could not extract readable text from this PDF (it may be scanned/image-only or corrupted).",
+            detail="Could not extract readable text from this file (it may be empty, binary-only, or corrupted).",
         )
 
     if session_id:

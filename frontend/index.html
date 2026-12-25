@@ -218,7 +218,9 @@
             <aside id="sessionDrawer" class="app-sidebar" aria-label="Workspace navigation">
                 <div class="sidebar-brand-row">
                     <div class="brand sidebar-brand">
-                        <span class="brand-icon-frame small"><img class="brand-logo-img" src="dualmind_logo.png?v=2.9.0" width="26" height="26" alt=""></span>
+                        <button type="button" id="sidebarBrandLogoBtn" class="brand-icon-frame small brand-logo-btn" aria-label="DualMind home" title="DualMind">
+                            <img class="brand-logo-img" src="dualmind_logo.png?v=2.9.0" width="26" height="26" alt="">
+                        </button>
                         <span class="brand-title">DualMind</span>
                     </div>
                     <button type="button" id="sidebarCollapseBtn" class="icon-btn desktop-only-btn" aria-label="Collapse sidebar">
@@ -379,11 +381,10 @@
                             <textarea id="messageInput" placeholder="Ask about your documents, the web, or a past chat" rows="1" aria-label="Message input"></textarea>
 
                             <div class="composer-bar">
-                                <button type="button" id="attachPdfBtn" class="chip" aria-label="Attach PDFs">
+                                <button type="button" id="attachPdfBtn" class="chip chip-icon-only" aria-label="Attach files" title="Attach files (PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, HTML, JSON, YAML, Images)">
                                     <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                                    <span class="chip-label-text">Attach PDFs</span>
                                 </button>
-                                <input type="file" id="pdfFileInput" accept=".pdf" multiple class="hidden" aria-hidden="true">
+                                <input type="file" id="pdfFileInput" accept=".pdf,.docx,.pptx,.xlsx,.odt,.ods,.odp,.csv,.tsv,.txt,.md,.markdown,.rtf,.json,.jsonl,.yaml,.yml,.xml,.html,.htm,.xhtml,.svg,.log,.eml,.ini,.cfg,.conf,.py,.js,.ts,.jsx,.tsx,.sql,.sh,.java,.c,.cpp,.go,.rs,.xps,.epub,.mobi,.fb2,.cbz,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" multiple class="hidden" aria-hidden="true">
 
                                 <div class="seg" id="searchModeMenu" role="radiogroup" aria-label="Sources">
                                     <button type="button" role="radio" aria-checked="false" data-search-mode="closed" data-src="doc" class="doc">Documents</button>

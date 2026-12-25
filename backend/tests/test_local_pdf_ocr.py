@@ -240,3 +240,87 @@ def test_extract_pdf_text_auto_falls_back_to_gemini_when_ocr_budget_hit_or_spars
     assert "gemini_fallback" in res["engine"]
     assert "del removes by index" in res["text"]
     assert "remove() removes first matching value" in res["text"]
+
+
+def test_multi_format_document_extraction_and_upload_validation(monkeypatch, tmp_path: Path):
+    import zipfile
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.auth import get_current_user
+
+    # 1. DOCX OOXML
+    docx_p = tmp_path / "notes.docx"
+    with zipfile.ZipFile(docx_p, "w") as zf:
+        zf.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Board AI Strategy</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>10.9 percentage points ROE advantage.</w:t></w:r></w:p></w:body></w:document>",
+        )
+    res_docx = vector_store.extract_document_text(str(docx_p))
+    assert "Board AI Strategy" in res_docx["text"]
+    assert "10.9 percentage points" in res_docx["text"]
+
+    # 2. PPTX slide + notes
+    pptx_p = tmp_path / "deck.pptx"
+    with zipfile.ZipFile(pptx_p, "w") as zf:
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Outcome Pricing</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+        )
+        zf.writestr(
+            "ppt/notesSlides/notesSlide1.xml",
+            '<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Fini charges $0.69 per ticket.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>",
+        )
+    res_pptx = vector_store.extract_document_text(str(pptx_p))
+    assert "Outcome Pricing" in res_pptx["text"]
+    assert "Fini charges $0.69 per ticket." in res_pptx["text"]
+
+    # 3. XLSX shared strings + sheet
+    xlsx_p = tmp_path / "metrics.xlsx"
+    with zipfile.ZipFile(xlsx_p, "w") as zf:
+        zf.writestr("xl/sharedStrings.xml", '<sst><si><t>Metric</t></si><si><t>Uber Cap</t></si></sst>')
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c><v>1500</v></c></row></sheetData></worksheet>',
+        )
+    res_xlsx = vector_store.extract_document_text(str(xlsx_p))
+    assert "Uber Cap" in res_xlsx["text"]
+    assert "1500" in res_xlsx["text"]
+
+    # 4. CSV, HTML, RTF
+    csv_p = tmp_path / "data.csv"
+    csv_p.write_text("company,cap\nUber,1500\n", encoding="utf-8")
+    assert "Uber | 1500" in vector_store.extract_document_text(str(csv_p))["text"]
+
+    html_p = tmp_path / "page.html"
+    html_p.write_text("<html><script>bad()</script><body><h1>AI Policy</h1><p>Audit rights</p></body></html>", encoding="utf-8")
+    html_txt = vector_store.extract_document_text(str(html_p))["text"]
+    assert "AI Policy" in html_txt and "Audit rights" in html_txt and "bad()" not in html_txt
+
+    rtf_p = tmp_path / "note.rtf"
+    rtf_p.write_text(r"{\rtf1\ansi\b Governance Checklist\par Vendor audit clause}", encoding="utf-8")
+    assert "Governance Checklist" in vector_store.extract_document_text(str(rtf_p))["text"]
+
+    # 5. Standalone PNG OCR
+    png_p = tmp_path / "scan.png"
+    png_p.write_bytes(_make_text_image_bytes(["RBAC AUDIT VERIFIED"]))
+    res_png = vector_store.extract_document_text(str(png_p))
+    assert "RBAC" in res_png["text"].upper()
+
+    # 6. /upload accepts multi-format files (.csv/.docx) and rejects executables (.exe)
+    monkeypatch.setattr(main, "process_and_store_pdf", lambda path, uid, fname, run_graph=False: 2)
+    monkeypatch.setattr(main, "_background_ingest_and_enrich_graph", lambda *a, **kw: None)
+    main.app.dependency_overrides[get_current_user] = lambda: {"user_id": "u_multi_ext", "email": "m@example.com"}
+    try:
+        client = TestClient(main.app)
+        ok_csv = client.post("/upload", files={"file": ("metrics.csv", b"a,b\n1,2\n", "text/csv")})
+        assert ok_csv.status_code == 200
+        assert ok_csv.json()["filename"] == "metrics.csv"
+
+        bad_exe = client.post("/upload", files={"file": ("payload.exe", b"MZ...", "application/octet-stream")})
+        assert bad_exe.status_code == 400
+    finally:
+        main.app.dependency_overrides.clear()

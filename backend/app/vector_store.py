@@ -1,12 +1,19 @@
+import base64
+import csv
+import html
+from html.parser import HTMLParser
+import io
+import json
 import math
 import os
 import re
-from collections import Counter
 import threading
 import time
+import xml.etree.ElementTree as ET
+import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
-import base64
 
 import httpx
 import numpy as np
@@ -260,8 +267,316 @@ def _dedupe_results(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return unique
 
 
-def _extract_pdf_text_with_gemini(file_path: str) -> str:
-    """Fallback PDF text extractor via Gemini multimodal inline_data for scanned/complex PDFs."""
+SUPPORTED_DOCUMENT_EXTENSIONS = frozenset({
+    ".pdf", ".xps", ".epub", ".mobi", ".fb2", ".cbz",
+    ".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp",
+    ".csv", ".tsv", ".txt", ".md", ".markdown", ".rtf",
+    ".json", ".jsonl", ".yaml", ".yml", ".xml", ".html", ".htm", ".xhtml", ".svg",
+    ".log", ".eml", ".ini", ".cfg", ".conf",
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".sql", ".sh", ".java", ".c", ".cpp", ".go", ".rs",
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff",
+})
+
+_PYMUPDF_DOC_EXTS = frozenset({".pdf", ".xps", ".epub", ".mobi", ".fb2", ".cbz"})
+_IMAGE_OCR_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"})
+_ZIP_XML_EXTS = frozenset({".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp"})
+_MAX_ZIP_XML_BYTES = 15 * 1024 * 1024
+
+
+class _VisibleHtmlParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip_depth = 0
+        self._chunks: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        if tag.lower() in ("script", "style", "noscript"):
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in ("script", "style", "noscript") and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif tag.lower() in ("p", "div", "li", "tr", "br", "h1", "h2", "h3", "h4", "h5", "h6"):
+            self._chunks.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0 and data and data.strip():
+            self._chunks.append(data.strip() + " ")
+
+    def get_text(self) -> str:
+        raw = "".join(self._chunks)
+        return re.sub(r"\n{3,}", "\n\n", raw).strip()
+
+
+def _read_text_file_safe(file_path: str) -> str:
+    with open(file_path, "rb") as f:
+        raw = f.read(16 * 1024 * 1024)
+    if b"\x00" in raw[:4096]:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1", errors="replace")
+
+
+def _xml_local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _extract_docx_text(zf: zipfile.ZipFile) -> str:
+    names = [n for n in zf.namelist() if n.startswith("word/") and n.endswith(".xml") and ("document" in n or "header" in n or "footer" in n)]
+    parts: List[str] = []
+    total_read = 0
+    for name in sorted(names):
+        info = zf.getinfo(name)
+        if info.file_size > _MAX_ZIP_XML_BYTES or total_read + info.file_size > _MAX_ZIP_XML_BYTES:
+            continue
+        total_read += info.file_size
+        root = ET.fromstring(zf.read(name))
+        for p in root.iter():
+            if _xml_local(p.tag) == "p":
+                txt = "".join(t.text or "" for t in p.iter() if _xml_local(t.tag) == "t").strip()
+                if txt:
+                    parts.append(txt)
+    return "\n".join(parts).strip()
+
+
+def _extract_pptx_text(zf: zipfile.ZipFile) -> str:
+    slide_re = re.compile(r"^ppt/(?:slides/slide|notesSlides/notesSlide)(\d+)\.xml$")
+    numbered: List[tuple[int, int, str]] = []
+    for name in zf.namelist():
+        m = slide_re.match(name)
+        if m:
+            kind_order = 0 if "/slides/" in name else 1
+            numbered.append((int(m.group(1)), kind_order, name))
+    numbered.sort()
+    parts: List[str] = []
+    total_read = 0
+    for slide_num, kind_order, name in numbered:
+        info = zf.getinfo(name)
+        if info.file_size > _MAX_ZIP_XML_BYTES or total_read + info.file_size > _MAX_ZIP_XML_BYTES:
+            continue
+        total_read += info.file_size
+        root = ET.fromstring(zf.read(name))
+        texts = [t.text.strip() for t in root.iter() if _xml_local(t.tag) == "t" and t.text and t.text.strip()]
+        if texts:
+            label = f"Slide {slide_num}" if kind_order == 0 else f"Slide {slide_num} Notes"
+            parts.append(f"[{label}]\n" + "\n".join(texts))
+    return "\n\n".join(parts).strip()
+
+
+def _extract_xlsx_text(zf: zipfile.ZipFile) -> str:
+    shared_strings: List[str] = []
+    total_read = 0
+    if "xl/sharedStrings.xml" in zf.namelist():
+        info = zf.getinfo("xl/sharedStrings.xml")
+        if info.file_size <= _MAX_ZIP_XML_BYTES:
+            total_read += info.file_size
+            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in root.iter():
+                if _xml_local(si.tag) == "si":
+                    shared_strings.append("".join(t.text or "" for t in si.iter() if _xml_local(t.tag) == "t"))
+
+    sheets = sorted(n for n in zf.namelist() if re.match(r"^xl/worksheets/sheet\d+\.xml$", n))
+    out: List[str] = []
+    for idx, sname in enumerate(sheets, 1):
+        info = zf.getinfo(sname)
+        if info.file_size > _MAX_ZIP_XML_BYTES or total_read + info.file_size > _MAX_ZIP_XML_BYTES:
+            continue
+        total_read += info.file_size
+        root = ET.fromstring(zf.read(sname))
+        rows_txt: List[str] = []
+        for row in root.iter():
+            if _xml_local(row.tag) == "row":
+                cells: List[str] = []
+                for c in row:
+                    if _xml_local(c.tag) != "c":
+                        continue
+                    ctype = c.attrib.get("t", "")
+                    val_txt = ""
+                    if ctype == "inlineStr":
+                        val_txt = "".join(t.text or "" for t in c.iter() if _xml_local(t.tag) == "t")
+                    else:
+                        v_node = next((ch for ch in c if _xml_local(ch.tag) == "v"), None)
+                        if v_node is not None and v_node.text is not None:
+                            if ctype == "s":
+                                try:
+                                    val_txt = shared_strings[int(v_node.text)]
+                                except Exception:
+                                    val_txt = v_node.text
+                            else:
+                                val_txt = v_node.text
+                    if val_txt.strip():
+                        cells.append(val_txt.strip())
+                if cells:
+                    rows_txt.append(" | ".join(cells))
+        if rows_txt:
+            out.append(f"[Sheet {idx}]\n" + "\n".join(rows_txt))
+    return "\n\n".join(out).strip()
+
+
+def _extract_odf_text(zf: zipfile.ZipFile) -> str:
+    if "content.xml" not in zf.namelist():
+        return ""
+    info = zf.getinfo("content.xml")
+    if info.file_size > _MAX_ZIP_XML_BYTES:
+        return ""
+    root = ET.fromstring(zf.read("content.xml"))
+    parts: List[str] = []
+    for elem in root.iter():
+        if _xml_local(elem.tag) in ("p", "h"):
+            txt = "".join(elem.itertext()).strip()
+            if txt:
+                parts.append(txt)
+    return "\n".join(parts).strip()
+
+
+_RTF_SKIP_DESTINATIONS = frozenset({
+    "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "fldinst",
+    "datafield", "themedata", "colorschememapping", "latentstyles", "datastore",
+    "xmlnstbl", "listtable", "listoverridetable", "revtbl",
+})
+
+
+def _extract_rtf_text(raw_text: str) -> str:
+    out: List[str] = []
+    stack: List[tuple[int, bool]] = []
+    uc = 1
+    skipping = False
+    skip_chars = 0
+    i = 0
+    n = len(raw_text)
+
+    while i < n:
+        ch = raw_text[i]
+        if ch == "\\":
+            i += 1
+            if i >= n:
+                break
+            nxt = raw_text[i]
+            if nxt in ("\\", "{", "}"):
+                if not skipping:
+                    if skip_chars > 0:
+                        skip_chars -= 1
+                    else:
+                        out.append(nxt)
+                i += 1
+            elif nxt == "*":
+                skipping = True
+                i += 1
+            elif nxt == "~":
+                if not skipping:
+                    out.append(" ")
+                i += 1
+            elif nxt == "-":
+                if not skipping:
+                    out.append("-")
+                i += 1
+            elif nxt == "_":
+                i += 1
+            elif nxt == "'":
+                if i + 2 < n:
+                    try:
+                        b = bytes([int(raw_text[i + 1:i + 3], 16)])
+                        if not skipping:
+                            if skip_chars > 0:
+                                skip_chars -= 1
+                            else:
+                                out.append(b.decode("cp1252", errors="replace"))
+                        i += 3
+                        continue
+                    except ValueError:
+                        pass
+                i += 1
+            elif nxt.isalpha():
+                w_start = i
+                while i < n and raw_text[i].isalpha():
+                    i += 1
+                word = raw_text[w_start:i]
+                p_start = i
+                if i < n and raw_text[i] == "-":
+                    i += 1
+                while i < n and raw_text[i].isdigit():
+                    i += 1
+                param_str = raw_text[p_start:i] if i > p_start and raw_text[p_start:i] != "-" else ""
+                if i < n and raw_text[i] == " ":
+                    i += 1
+                if word == "uc" and param_str:
+                    uc = max(0, int(param_str))
+                elif word == "u" and param_str:
+                    code = int(param_str)
+                    if code < 0:
+                        code += 65536
+                    if not skipping:
+                        out.append(chr(code))
+                    skip_chars = uc
+                elif word in _RTF_SKIP_DESTINATIONS:
+                    skipping = True
+                elif not skipping:
+                    if word in ("par", "line", "row"):
+                        out.append("\n")
+                    elif word in ("tab", "cell"):
+                        out.append("\t")
+            else:
+                i += 1
+        elif ch == "{":
+            stack.append((uc, skipping))
+            i += 1
+        elif ch == "}":
+            if stack:
+                uc, skipping = stack.pop()
+            i += 1
+        elif ch in ("\r", "\n"):
+            i += 1
+        else:
+            if not skipping:
+                if skip_chars > 0:
+                    skip_chars -= 1
+                else:
+                    out.append(ch)
+            i += 1
+
+    text = "".join(out)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _extract_image_text(file_path: str, ext: str) -> Dict[str, Any]:
+    text = ""
+    engine_used = "rapidocr_image"
+    if getattr(Config, "LOCAL_OCR_ENABLED", True):
+        try:
+            from PIL import Image
+            with Image.open(file_path) as im:
+                rgb = im.convert("RGB")
+                img_arr = np.asarray(rgb, dtype=np.uint8)
+            ocr_res, _ = _get_ocr_engine()(img_arr)
+            if ocr_res:
+                lines = [str(item[1]).strip() for item in ocr_res if isinstance(item, (list, tuple)) and len(item) >= 2 and item[1]]
+                text = "\n".join(ln for ln in lines if ln).strip()
+        except Exception as img_err:
+            print(f"Image RapidOCR error ({ext}): {img_err}", flush=True)
+
+    if len(text) < 20 and getattr(Config, "ENABLE_GEMINI_PDF_FALLBACK", False):
+        mime_map = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".bmp": "image/bmp",
+            ".tif": "image/tiff",
+            ".tiff": "image/tiff",
+        }
+        fb = _extract_file_text_with_gemini(file_path, mime_type=mime_map.get(ext, "image/png"))
+        if len(fb) > len(text):
+            text = fb
+            engine_used = "gemini_vision_fallback"
+    return {"text": text, "page_count": 1, "ocr_pages": 1, "engine": engine_used}
+
+
+def _extract_file_text_with_gemini(file_path: str, mime_type: str = "application/pdf") -> str:
+    """Fallback text extractor via Gemini multimodal inline_data for scanned PDFs and images."""
     api_key = Config.get_gemini_key() or Config.GEMINI_API_KEY
     if not api_key:
         return ""
@@ -270,7 +585,7 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
         if file_size <= 0 or file_size > 15 * 1024 * 1024:
             return ""
         with open(file_path, "rb") as f:
-            pdf_b64 = base64.b64encode(f.read()).decode("ascii")
+            file_b64 = base64.b64encode(f.read()).decode("ascii")
 
         from .services.model_service import model_service
         candidates = model_service.get_fallback_cascade(tier="fast_workhorse", max_candidates=4)
@@ -284,8 +599,8 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
                 "contents": [{
                     "role": "user",
                     "parts": [
-                        {"inline_data": {"mime_type": "application/pdf", "data": pdf_b64}},
-                        {"text": "Extract and transcribe all readable text, headings, code blocks, and tables from this PDF verbatim. Preserve order and return only the extracted text."},
+                        {"inline_data": {"mime_type": mime_type, "data": file_b64}},
+                        {"text": "Extract and transcribe all readable text, headings, code blocks, charts, and tables verbatim. Preserve order and return only the extracted text."},
                     ],
                 }],
                 "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
@@ -322,8 +637,12 @@ def _extract_pdf_text_with_gemini(file_path: str) -> str:
                 break
     except Exception as exc:
         from .config import sanitize_error_message
-        print(f"Gemini PDF extraction fallback error: {sanitize_error_message(exc)}", flush=True)
+        print(f"Gemini file extraction fallback error: {sanitize_error_message(exc)}", flush=True)
     return ""
+
+
+def _extract_pdf_text_with_gemini(file_path: str) -> str:
+    return _extract_file_text_with_gemini(file_path, mime_type="application/pdf")
 
 
 def _ocr_page_with_rapidocr(page: Any, dpi: Optional[int] = None) -> str:
@@ -460,14 +779,91 @@ def extract_pdf_text(file_path: str) -> Dict[str, Any]:
     }
 
 
-def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph: bool = True) -> int:
-    """Process PDF, chunk it, batch-generate embeddings locally, and batch-store in Supabase."""
-    print(f"Processing PDF: {filename}", flush=True)
+def extract_document_text(file_path: str, filename: Optional[str] = None) -> Dict[str, Any]:
+    """Extract text cleanly across PDF, Office (DOCX/PPTX/XLSX/ODF), CSV/JSON/YAML/HTML/TXT/Code, eBooks, and OCR images."""
+    ext = os.path.splitext((filename or file_path or "").lower())[1]
+    if ext == ".pdf":
+        return extract_pdf_text(file_path)
 
-    extraction = extract_pdf_text(file_path)
+    if ext in _PYMUPDF_DOC_EXTS and fitz is not None:
+        return extract_pdf_text(file_path)
+
+    if ext in _IMAGE_OCR_EXTS:
+        return _extract_image_text(file_path, ext)
+
+    if ext in _ZIP_XML_EXTS:
+        try:
+            with zipfile.ZipFile(file_path, "r") as zf:
+                if ext == ".docx":
+                    txt = _extract_docx_text(zf)
+                elif ext == ".pptx":
+                    txt = _extract_pptx_text(zf)
+                elif ext == ".xlsx":
+                    txt = _extract_xlsx_text(zf)
+                else:
+                    txt = _extract_odf_text(zf)
+            return {"text": txt, "page_count": 1, "ocr_pages": 0, "engine": f"ooxml_zip:{ext.lstrip('.')}"}
+        except Exception as zip_err:
+            print(f"Archive document extraction error ({ext}): {zip_err}", flush=True)
+            return {"text": "", "page_count": 0, "ocr_pages": 0, "engine": f"zip_error:{ext}"}
+
+    raw_text = _read_text_file_safe(file_path)
+    if not raw_text.strip():
+        return {"text": "", "page_count": 0, "ocr_pages": 0, "engine": "empty"}
+
+    if ext in (".csv", ".tsv"):
+        delim = "\t" if ext == ".tsv" else ","
+        try:
+            reader = csv.reader(io.StringIO(raw_text), delimiter=delim)
+            rows = [" | ".join(col.strip() for col in row if col is not None) for row in reader]
+            formatted = "\n".join(r for r in rows if r.strip()).strip()
+            return {"text": formatted or raw_text.strip(), "page_count": 1, "ocr_pages": 0, "engine": f"csv:{ext.lstrip('.')}"}
+        except Exception:
+            return {"text": raw_text.strip(), "page_count": 1, "ocr_pages": 0, "engine": "plain_text"}
+
+    if ext in (".html", ".htm", ".xhtml", ".svg"):
+        parser = _VisibleHtmlParser()
+        try:
+            parser.feed(raw_text)
+            parser.close()
+            cleaned = html.unescape(parser.get_text())
+            if cleaned:
+                return {"text": cleaned, "page_count": 1, "ocr_pages": 0, "engine": "html_parser"}
+        except Exception:
+            pass
+
+    if ext == ".xml":
+        try:
+            root = ET.fromstring(raw_text)
+            cleaned = "\n".join(t.strip() for t in root.itertext() if t and t.strip()).strip()
+            if cleaned:
+                return {"text": cleaned, "page_count": 1, "ocr_pages": 0, "engine": "xml_parser"}
+        except Exception:
+            pass
+
+    if ext == ".rtf":
+        return {"text": _extract_rtf_text(raw_text), "page_count": 1, "ocr_pages": 0, "engine": "rtf_text"}
+
+    if ext in (".json", ".jsonl"):
+        try:
+            if ext == ".json":
+                obj = json.loads(raw_text)
+                return {"text": json.dumps(obj, indent=2, ensure_ascii=False), "page_count": 1, "ocr_pages": 0, "engine": "json"}
+        except Exception:
+            pass
+
+    return {"text": raw_text.strip(), "page_count": 1, "ocr_pages": 0, "engine": f"text:{ext.lstrip('.') or 'txt'}"}
+
+
+def process_and_store_document(file_path: str, user_id: str, filename: str, run_graph: bool = True) -> int:
+    """Process any supported document format, chunk it, batch-embed locally, and store in Supabase."""
+    print(f"Processing document: {filename}", flush=True)
+
+    ext = os.path.splitext((filename or file_path or "").lower())[1]
+    extraction = extract_pdf_text(file_path) if ext == ".pdf" else extract_document_text(file_path, filename)
     text = extraction["text"]
     print(
-        f"PDF extraction complete via {extraction['engine']} "
+        f"Document extraction complete via {extraction['engine']} "
         f"(pages={extraction['page_count']}, ocr_pages={extraction['ocr_pages']}, chars={len(text)})",
         flush=True,
     )
@@ -560,6 +956,11 @@ def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph
         print("No chunks were successfully stored", flush=True)
 
     return successful
+
+
+def process_and_store_pdf(file_path: str, user_id: str, filename: str, run_graph: bool = True) -> int:
+    """Backward-compatible wrapper delegating to multi-format `process_and_store_document`."""
+    return process_and_store_document(file_path, user_id, filename, run_graph=run_graph)
 
 
 def _filter_by_filename(results: List[Dict[str, Any]], filename: Optional[str]) -> List[Dict[str, Any]]:
