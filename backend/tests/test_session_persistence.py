@@ -307,3 +307,40 @@ def test_get_messages_surfaces_500_on_db_error_instead_of_empty_200(monkeypatch)
         assert res.status_code == 500
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_get_messages_include_documents_enforces_ownership_and_sanitizes_errors(monkeypatch):
+    fake_sb = _FakeSupabase()
+    fake_sb.tables["chat_sessions"].append(
+        {"id": "sess_priv", "user_id": "owner_1", "title": "Private Session", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}
+    )
+    fake_sb.tables["chat_messages"].append(
+        {"id": "m1", "session_id": "sess_priv", "role": "user", "content": "Confidential query", "created_at": "2026-01-01T00:00:01Z"}
+    )
+    fake_sb.tables["user_documents"].append(
+        {"id": "doc_priv", "user_id": "owner_1", "filename": "secret_plan.pdf"}
+    )
+    fake_sb.tables["session_documents"].append(
+        {"session_id": "sess_priv", "document_id": "doc_priv", "user_documents": {"id": "doc_priv", "filename": "secret_plan.pdf"}}
+    )
+    monkeypatch.setattr(main, "supabase", fake_sb)
+
+    client = TestClient(main.app)
+    try:
+        # 1. Attacker cannot access messages OR documents via include_documents=true
+        main.app.dependency_overrides[get_current_user] = lambda: {"user_id": "attacker_2", "email": "att@example.com"}
+        bad_res = client.get("/chat/sessions/sess_priv/messages?include_documents=true")
+        assert bad_res.status_code == 404
+        assert "Confidential query" not in bad_res.text
+        assert "secret_plan.pdf" not in bad_res.text
+
+        # 2. Owner receives both messages and linked documents in a single round-trip
+        main.app.dependency_overrides[get_current_user] = lambda: {"user_id": "owner_1", "email": "own@example.com"}
+        ok_res = client.get("/chat/sessions/sess_priv/messages?include_documents=true")
+        assert ok_res.status_code == 200
+        body = ok_res.json()
+        assert len(body["messages"]) == 1
+        assert body["messages"][0]["content"] == "Confidential query"
+        assert body["documents"] == [{"id": "doc_priv", "filename": "secret_plan.pdf"}]
+    finally:
+        main.app.dependency_overrides.clear()

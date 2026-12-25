@@ -336,16 +336,22 @@ async def get_me(current_user: dict = Depends(get_current_user)):
 # ========== CHAT SESSION ENDPOINTS ==========
 
 @app.get("/chat/sessions")
-async def get_sessions(current_user: dict = Depends(get_current_user)):
-    try:
-        response = supabase.table("chat_sessions")\
-            .select("*")\
-            .eq("user_id", current_user["user_id"])\
-            .order("updated_at", desc=True)\
+async def get_sessions(
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+):
+    uid = current_user["user_id"]
+
+    def _load_sessions_sync() -> tuple:
+        response = (
+            supabase.table("chat_sessions")
+            .select("id,user_id,title,created_at,updated_at")
+            .eq("user_id", uid)
+            .order("updated_at", desc=True)
             .execute()
+        )
         sessions = response.data or []
-        
-        # Batch-inspect any untitled sessions in one query instead of N+1 roundtrips
+
         untitled_ids = [
             s["id"]
             for s in sessions
@@ -367,6 +373,8 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
                 pass
 
         cleaned_sessions = []
+        to_delete: List[str] = []
+        to_retitle: List[tuple] = []
         now_utc = datetime.now(timezone.utc)
         for s in sessions:
             title = (s.get("title") or "").strip()
@@ -374,7 +382,6 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
                 try:
                     sess_msgs = msg_by_session.get(s["id"], [])
                     if not sess_msgs:
-                        # Only prune abandoned empty sessions older than 10 minutes
                         age_seconds = 9999.0
                         ts_raw = s.get("updated_at") or s.get("created_at")
                         if isinstance(ts_raw, str) and ts_raw:
@@ -386,10 +393,7 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
                             except Exception:
                                 pass
                         if age_seconds > 600.0:
-                            try:
-                                supabase.table("chat_sessions").delete().eq("id", s["id"]).execute()
-                            except Exception:
-                                pass
+                            to_delete.append(s["id"])
                             continue
                     else:
                         first_user = next((m for m in sess_msgs if m.get("role") == "user" and m.get("content")), None)
@@ -398,14 +402,31 @@ async def get_sessions(current_user: dict = Depends(get_current_user)):
                             if len(recovered_title) > 35:
                                 recovered_title = recovered_title[:35].rstrip() + "..."
                             s["title"] = recovered_title
-                            supabase.table("chat_sessions").update({"title": recovered_title}).eq("id", s["id"]).execute()
+                            to_retitle.append((s["id"], recovered_title))
                 except Exception:
                     pass
             cleaned_sessions.append(s)
+        return cleaned_sessions, to_delete, to_retitle
 
+    def _cleanup_untitled_bg(delete_ids: List[str], retitle_pairs: List[tuple]) -> None:
+        for sid in delete_ids:
+            try:
+                supabase.table("chat_sessions").delete().eq("id", sid).eq("user_id", uid).execute()
+            except Exception:
+                pass
+        for sid, new_t in retitle_pairs:
+            try:
+                supabase.table("chat_sessions").update({"title": new_t}).eq("id", sid).eq("user_id", uid).execute()
+            except Exception:
+                pass
+
+    try:
+        cleaned_sessions, to_delete, to_retitle = await asyncio.to_thread(_load_sessions_sync)
+        if to_delete or to_retitle:
+            background_tasks.add_task(_cleanup_untitled_bg, to_delete, to_retitle)
         return {"sessions": cleaned_sessions}
     except Exception as e:
-        raise HTTPException(500, f"Failed to get sessions: {str(e)}")
+        raise HTTPException(500, f"Failed to get sessions: {sanitize_error_message(e)}")
 
 _SESSION_CONTEXT_CACHE: Dict[str, Dict[str, Any]] = {}
 _SESSION_CACHE_LOCK = threading.Lock()
@@ -522,29 +543,82 @@ async def delete_session(session_id: str, current_user: dict = Depends(get_curre
         raise HTTPException(500, f"Failed to delete session: {sanitize_error_message(e)}")
 
 @app.get("/chat/sessions/{session_id}/messages")
-async def get_messages(session_id: str, current_user: dict = Depends(get_current_user)):
+async def get_messages(
+    session_id: str,
+    include_documents: bool = False,
+    current_user: dict = Depends(get_current_user),
+):
+    uid = current_user["user_id"]
+
+    def _fetch_messages_sync() -> tuple:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _check_owner():
+            return (
+                supabase.table("chat_sessions")
+                .select("id,user_id,title")
+                .eq("id", session_id)
+                .eq("user_id", uid)
+                .execute()
+            )
+
+        def _fetch_msgs():
+            return (
+                supabase.table("chat_messages")
+                .select("id,session_id,role,content,metadata,created_at")
+                .eq("session_id", session_id)
+                .execute()
+            )
+
+        def _fetch_docs():
+            if not include_documents:
+                return []
+            try:
+                doc_resp = (
+                    supabase.table("session_documents")
+                    .select("document_id, user_documents(filename, id)")
+                    .eq("session_id", session_id)
+                    .execute()
+                )
+                docs = []
+                for item in doc_resp.data or []:
+                    if item.get("user_documents"):
+                        docs.append({
+                            "id": item["user_documents"]["id"],
+                            "filename": item["user_documents"]["filename"],
+                        })
+                return docs
+            except Exception:
+                return []
+
+        with ThreadPoolExecutor(max_workers=3 if include_documents else 2) as pool:
+            f_owner = pool.submit(_check_owner)
+            f_msgs = pool.submit(_fetch_msgs)
+            f_docs = pool.submit(_fetch_docs) if include_documents else None
+
+            session_res = f_owner.result()
+            # Strictly enforce ownership BEFORE reading or returning messages/docs
+            if not session_res.data:
+                return None, [], []
+            msg_res = f_msgs.result()
+            docs_list = f_docs.result() if f_docs is not None else []
+            msgs = msg_res.data if msg_res.data else []
+            msgs.sort(key=lambda x: x.get("created_at", ""))
+            return session_res.data[0], msgs, docs_list
+
     try:
-        session = supabase.table("chat_sessions")\
-            .select("*")\
-            .eq("id", session_id)\
-            .eq("user_id", current_user["user_id"])\
-            .execute()
-        if not session.data:
+        owner_row, messages, docs = await asyncio.to_thread(_fetch_messages_sync)
+        if owner_row is None:
             raise HTTPException(404, "Session not found")
-        
-        response = supabase.table("chat_messages")\
-            .select("*")\
-            .eq("session_id", session_id)\
-            .execute()
-        
-        messages = response.data if response.data else []
-        messages.sort(key=lambda x: x.get('created_at', ''))
-        return {"messages": messages}
+        payload: Dict[str, Any] = {"messages": messages}
+        if include_documents:
+            payload["documents"] = docs
+        return payload
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error in get_messages: {str(e)}")
-        raise HTTPException(500, f"Failed to load messages: {str(e)}")
+        print(f"Error in get_messages: {sanitize_error_message(e)}")
+        raise HTTPException(500, f"Failed to load messages: {sanitize_error_message(e)}")
 
 
 def _prepare_session_context(session_id: str, user_id: str) -> tuple:
@@ -1076,33 +1150,52 @@ async def attach_document(session_id: str, filename: str, current_user: dict = D
 
 @app.get("/chat/sessions/{session_id}/documents")
 async def get_session_documents(session_id: str, current_user: dict = Depends(get_current_user)):
-    try:
-        session = supabase.table("chat_sessions")\
-            .select("*")\
-            .eq("id", session_id)\
-            .eq("user_id", current_user["user_id"])\
-            .execute()
-        if not session.data:
-            raise HTTPException(404, "Session not found")
-        
-        response = supabase.table("session_documents")\
-            .select("document_id, user_documents(filename, id)")\
-            .eq("session_id", session_id)\
-            .execute()
-        
-        documents = []
-        if response.data:
-            for item in response.data:
-                if item.get('user_documents'):
+    uid = current_user["user_id"]
+
+    def _fetch_docs_sync() -> Optional[List[Dict[str, Any]]]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _check_owner():
+            return (
+                supabase.table("chat_sessions")
+                .select("id")
+                .eq("id", session_id)
+                .eq("user_id", uid)
+                .execute()
+            )
+
+        def _fetch_docs():
+            return (
+                supabase.table("session_documents")
+                .select("document_id, user_documents(filename, id)")
+                .eq("session_id", session_id)
+                .execute()
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_owner = pool.submit(_check_owner)
+            f_docs = pool.submit(_fetch_docs)
+            if not f_owner.result().data:
+                return None
+            response = f_docs.result()
+            documents = []
+            for item in response.data or []:
+                if item.get("user_documents"):
                     documents.append({
-                        "id": item['user_documents']['id'],
-                        "filename": item['user_documents']['filename']
+                        "id": item["user_documents"]["id"],
+                        "filename": item["user_documents"]["filename"],
                     })
+            return documents
+
+    try:
+        documents = await asyncio.to_thread(_fetch_docs_sync)
+        if documents is None:
+            raise HTTPException(404, "Session not found")
         return {"documents": documents}
     except HTTPException:
         raise
     except Exception as e:
-        return {"documents": [], "error": str(e)}
+        return {"documents": [], "error": sanitize_error_message(e)}
 
 # ========== DOCUMENT ENDPOINTS ==========
 

@@ -78,6 +78,119 @@ let modelsLoadedFromServer = false;
 let isIncognito = false;
 let cachedDiaryBlocks = {};
 
+// User-scoped fast session cache & in-flight cancellation state (in-memory only for messages)
+const SESSION_MSG_CACHE_TTL_MS = 120000;
+const MAX_CACHED_SESSIONS = 15;
+const sessionMessagesCache = new Map();
+let activeSessionAbort = null;
+let activeSessionLoadSeq = 0;
+let prefetchTimer = null;
+
+function getCacheUserScopeKey() {
+    return String(user?.id || user?.user_id || user?.email || '').trim();
+}
+
+function getSessionsCacheStorageKey() {
+    const scope = getCacheUserScopeKey();
+    return scope ? `dm_sessions_cache_v1_${scope}` : null;
+}
+
+function readCachedSessionsList() {
+    const key = getSessionsCacheStorageKey();
+    if (!key) return null;
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return null;
+        // Strict whitelist of safe UI fields only (zero messages/tokens/secrets)
+        return parsed
+            .filter(s => s && s.id)
+            .map(s => ({
+                id: String(s.id),
+                title: String(s.title || 'New chat').slice(0, 200),
+                created_at: s.created_at || null,
+                updated_at: s.updated_at || null
+            }));
+    } catch {
+        return null;
+    }
+}
+
+function writeCachedSessionsList(sessions) {
+    const key = getSessionsCacheStorageKey();
+    if (!key || isIncognito || token === 'demo_token') return;
+    try {
+        const slim = (sessions || [])
+            .filter(s => s && s.id)
+            .slice(0, 100)
+            .map(s => ({
+                id: String(s.id),
+                title: String(s.title || 'New chat').slice(0, 200),
+                created_at: s.created_at || null,
+                updated_at: s.updated_at || null
+            }));
+        localStorage.setItem(key, JSON.stringify(slim));
+    } catch {
+        // Ignore storage quota errors cleanly
+    }
+}
+
+function clearAllSessionCaches() {
+    sessionMessagesCache.clear();
+    if (activeSessionAbort) {
+        activeSessionAbort.abort();
+        activeSessionAbort = null;
+    }
+    if (prefetchTimer) {
+        clearTimeout(prefetchTimer);
+        prefetchTimer = null;
+    }
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('dm_sessions_cache_')) {
+                localStorage.removeItem(k);
+            }
+        }
+    } catch {
+        // Ignore storage access errors
+    }
+}
+
+function getCachedSessionData(sessionId) {
+    if (isIncognito || token === 'demo_token') return null;
+    const scope = getCacheUserScopeKey();
+    const sid = String(sessionId);
+    const entry = sessionMessagesCache.get(sid);
+    if (!entry || entry.userId !== scope) return null;
+    if ((Date.now() - entry.fetchedAt) > SESSION_MSG_CACHE_TTL_MS) {
+        sessionMessagesCache.delete(sid);
+        return null;
+    }
+    // Touch LRU order
+    sessionMessagesCache.delete(sid);
+    sessionMessagesCache.set(sid, entry);
+    return entry;
+}
+
+function setCachedSessionData(sessionId, messages, documents = []) {
+    if (isIncognito || token === 'demo_token') return;
+    const scope = getCacheUserScopeKey();
+    if (!scope || !sessionId) return;
+    const sid = String(sessionId);
+    if (sessionMessagesCache.size >= MAX_CACHED_SESSIONS && !sessionMessagesCache.has(sid)) {
+        const oldestKey = sessionMessagesCache.keys().next().value;
+        if (oldestKey) sessionMessagesCache.delete(oldestKey);
+    }
+    sessionMessagesCache.set(sid, {
+        userId: scope,
+        messages: Array.isArray(messages) ? messages : [],
+        documents: Array.isArray(documents) ? documents : [],
+        fetchedAt: Date.now()
+    });
+}
+
 // DOM References
 let loginPage, chatPage, sessionListDiv, messagesDiv, messageInput, sendBtn;
 let newChatBtn, logoutBtn, chatTitleSpan, attachBtn, fileInput, fileBadge;
@@ -515,10 +628,7 @@ function buildAssistantActionBar() {
     `;
 }
 
-async function addMessageToChat(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null) {
-    if (!messagesDiv) return;
-    syncEmptyState(false);
-
+async function buildMessageElement(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null, deferCodeCopyScan = false) {
     const messageDiv = document.createElement('div');
     let finalContent = content;
     if (role === 'assistant') finalContent = cleanDualMindResponse(content);
@@ -561,9 +671,11 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
                 renderedContent = `<div class="md-body">${escapeHtml(finalContent).replace(/\n/g, '<br>')}</div>`;
             } else {
                 renderedContent = await renderMarkdown(finalContent);
-                setTimeout(() => {
-                    addCopyButtonsToCodeBlocks();
-                }, 80);
+                if (!deferCodeCopyScan) {
+                    setTimeout(() => {
+                        addCopyButtonsToCodeBlocks();
+                    }, 80);
+                }
             }
 
             const sourceBadge = buildSourceBadge(searchTypeUsed || currentMode);
@@ -584,6 +696,14 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
         bindAssistantActions(messageDiv, finalContent);
     }
 
+    return messageDiv;
+}
+
+async function addMessageToChat(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null) {
+    if (!messagesDiv) return;
+    syncEmptyState(false);
+
+    const messageDiv = await buildMessageElement(role, content, filename, searchTypeUsed, resumeAnalysis, false);
     messagesDiv.appendChild(messageDiv);
     messagesDiv.scrollTop = messagesDiv.scrollHeight;
     updateScrollBottomBtn();
@@ -1069,6 +1189,9 @@ async function sendMessage() {
             await addMessageToChat('assistant', streamErrorMsg ? `\u26a0\ufe0f ${streamErrorMsg}` : (fullAnswer || 'No response generated.'));
         }
 
+        // Invalidate cached messages for this session so switching back reflects the saved turn
+        if (targetSessionId) sessionMessagesCache.delete(String(targetSessionId));
+
         // Keep current session at the top of the sidebar list smoothly
         if (allSessions && allSessions.length > 0) {
             const sIdx = allSessions.findIndex(s => s.id === targetSessionId);
@@ -1077,6 +1200,7 @@ async function sendMessage() {
                 sObj.updated_at = new Date().toISOString();
                 allSessions.unshift(sObj);
                 renderSessionList(allSessions);
+                writeCachedSessionsList(allSessions);
             }
         }
     } catch (err) {
@@ -1101,17 +1225,78 @@ async function sendMessage() {
 // ============================================================================
 // SESSION MANAGEMENT (With In-App Modals)
 // ============================================================================
+async function renderMessagesBatch(messages) {
+    if (!messagesDiv) return;
+    if (!messages || messages.length === 0) {
+        messagesDiv.innerHTML = '';
+        syncEmptyState(true);
+        return;
+    }
+    syncEmptyState(false);
+    const builtNodes = await Promise.all(
+        messages.map(msg => {
+            const searchType = msg.metadata?.search_type_used || null;
+            const rawContent = msg.content || msg.answer || msg.response || '';
+            const msgFiles = (Array.isArray(msg.metadata?.filenames) && msg.metadata.filenames.length)
+                ? msg.metadata.filenames
+                : msg.metadata?.filename;
+            return buildMessageElement(msg.role, rawContent, msgFiles, searchType, null, true);
+        })
+    );
+    const frag = document.createDocumentFragment();
+    for (const node of builtNodes) {
+        frag.appendChild(node);
+    }
+    messagesDiv.innerHTML = '';
+    messagesDiv.appendChild(frag);
+    addCopyButtonsToCodeBlocks();
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    updateScrollBottomBtn();
+}
+
+function scheduleSessionPrefetch(sessionId) {
+    if (!sessionId || isIncognito || token === 'demo_token') return;
+    if (getCachedSessionData(sessionId)) return;
+    if (prefetchTimer) clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(async () => {
+        prefetchTimer = null;
+        if (!token || token === 'demo_token' || isIncognito || currentSessionId === sessionId) return;
+        if (getCachedSessionData(sessionId)) return;
+        try {
+            const res = await authFetch(`${API_URL}/chat/sessions/${sessionId}/messages?include_documents=true`);
+            if (!res.ok) return;
+            const data = await res.json();
+            if (Array.isArray(data.messages)) {
+                setCachedSessionData(sessionId, data.messages, data.documents || []);
+            }
+        } catch {
+            // Silent best-effort prefetch
+        }
+    }, 90);
+}
+
 async function loadSession(sessionId) {
     if (sessionId === currentSessionId) return;
+    if (activeSessionAbort) {
+        activeSessionAbort.abort();
+        activeSessionAbort = null;
+    }
+    const loadSeq = ++activeSessionLoadSeq;
     currentSessionId = sessionId;
     if (!isIncognito && token !== 'demo_token') {
         localStorage.setItem('dm_active_session_id', String(sessionId));
     }
 
+    // Immediately show title and highlight active sidebar row (0ms)
+    const sessionInfo = allSessions.find(s => s.id === sessionId);
+    if (sessionInfo && chatTitleSpan) {
+        chatTitleSpan.innerText = sessionInfo.title;
+    }
+    renderSessionList(allSessions);
+    closeMobileSidebar();
+
     try {
         if (token === 'demo_token') {
-            const sessionInfo = allSessions.find(s => s.id === sessionId);
-            if (sessionInfo && chatTitleSpan) chatTitleSpan.innerText = sessionInfo.title;
             if (messagesDiv) {
                 messagesDiv.innerHTML = '';
                 if (sessionId === 'sess_1') {
@@ -1123,15 +1308,32 @@ async function loadSession(sessionId) {
                 }
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
             }
-            renderSessionList(allSessions);
             return;
         }
 
-        await loadSessionDocuments(sessionId);
-        const res = await authFetch(`${API_URL}/chat/sessions/${sessionId}/messages`);
+        // Instant cached render (SWR) when valid user-scoped entry exists
+        const cachedEntry = getCachedSessionData(sessionId);
+        let renderedCachedCount = -1;
+        if (cachedEntry) {
+            currentSessionDocuments = cachedEntry.documents || [];
+            await renderMessagesBatch(cachedEntry.messages);
+            if (loadSeq !== activeSessionLoadSeq || currentSessionId !== sessionId) return;
+            renderedCachedCount = cachedEntry.messages.length;
+        } else if (messagesDiv) {
+            messagesDiv.innerHTML = '';
+        }
+
+        const controller = new AbortController();
+        activeSessionAbort = controller;
+        const res = await authFetch(
+            `${API_URL}/chat/sessions/${sessionId}/messages?include_documents=true`,
+            { signal: controller.signal }
+        );
+        if (loadSeq !== activeSessionLoadSeq || currentSessionId !== sessionId) return;
         if (res.status === 401) { doLogout(); return; }
         if (!res.ok) {
             if (res.status === 404) {
+                sessionMessagesCache.delete(String(sessionId));
                 localStorage.removeItem('dm_active_session_id');
                 currentSessionId = null;
             }
@@ -1139,34 +1341,24 @@ async function loadSession(sessionId) {
             return;
         }
         const data = await res.json();
+        if (loadSeq !== activeSessionLoadSeq || currentSessionId !== sessionId) return;
 
-        const sessionInfo = allSessions.find(s => s.id === sessionId);
-        if (sessionInfo && chatTitleSpan) {
-            chatTitleSpan.innerText = sessionInfo.title;
-        }
+        const freshMsgs = Array.isArray(data.messages) ? data.messages : [];
+        const freshDocs = Array.isArray(data.documents) ? data.documents : [];
+        currentSessionDocuments = freshDocs;
+        setCachedSessionData(sessionId, freshMsgs, freshDocs);
 
-        if (messagesDiv) {
-            if (!data.messages || data.messages.length === 0) {
-                messagesDiv.innerHTML = '';
-                syncEmptyState(true);
-            } else {
-                syncEmptyState(false);
-                messagesDiv.innerHTML = '';
-                for (const msg of data.messages) {
-                    const searchType = msg.metadata?.search_type_used || null;
-                    const rawContent = msg.content || msg.answer || msg.response || '';
-                    const msgFiles = (Array.isArray(msg.metadata?.filenames) && msg.metadata.filenames.length)
-                        ? msg.metadata.filenames
-                        : msg.metadata?.filename;
-                    await addMessageToChat(msg.role, rawContent, msgFiles, searchType);
-                }
-                messagesDiv.scrollTop = messagesDiv.scrollHeight;
-            }
+        // Only re-render DOM if there wasn't a cache hit or message count changed
+        if (renderedCachedCount === -1 || freshMsgs.length !== renderedCachedCount) {
+            await renderMessagesBatch(freshMsgs);
         }
-        renderSessionList(allSessions);
-        closeMobileSidebar();
     } catch (err) {
+        if (err && err.name === 'AbortError') return;
         console.error('Error loading session:', err);
+    } finally {
+        if (activeSessionAbort && loadSeq === activeSessionLoadSeq) {
+            activeSessionAbort = null;
+        }
     }
 }
 
@@ -1245,13 +1437,18 @@ function renderSessionSkeletons(count = 6) {
 
 async function loadSessions(shouldSelectFirst = false) {
     if (!sessionListDiv) return;
-    if (!allSessions || allSessions.length === 0) {
+    const cachedList = readCachedSessionsList();
+    if (cachedList && cachedList.length > 0 && (!allSessions || allSessions.length === 0)) {
+        allSessions = cachedList;
+        renderSessionList(allSessions);
+    } else if (!allSessions || allSessions.length === 0) {
         sessionListDiv.innerHTML = renderSessionSkeletons(6);
     }
+
     try {
         let res = await authFetch(`${API_URL}/chat/sessions`);
         if (!res.ok && res.status !== 401) {
-            await new Promise(r => setTimeout(r, 600));
+            await new Promise(r => setTimeout(r, 350));
             res = await authFetch(`${API_URL}/chat/sessions`);
         }
         if (res.status === 401) { doLogout(); return; }
@@ -1264,6 +1461,7 @@ async function loadSessions(shouldSelectFirst = false) {
         const data = await res.json();
         if (data && Array.isArray(data.sessions) && data.sessions.length > 0) {
             allSessions = data.sessions;
+            writeCachedSessionsList(allSessions);
             renderSessionList(allSessions);
             const savedActiveId = localStorage.getItem('dm_active_session_id');
             if (!currentSessionId && savedActiveId) {
@@ -1279,6 +1477,7 @@ async function loadSessions(shouldSelectFirst = false) {
             }
         } else {
             allSessions = [];
+            writeCachedSessionsList([]);
             localStorage.removeItem('dm_active_session_id');
             sessionListDiv.innerHTML = '<div class="session-empty-state">No chats yet</div>';
         }
@@ -1366,6 +1565,10 @@ function renderSessionList(sessions) {
                 </div>
             `;
 
+            div.addEventListener('mouseenter', () => {
+                scheduleSessionPrefetch(s.id);
+            });
+
             div.addEventListener('click', (e) => {
                 if (e.target.closest('.session-actions')) return;
                 loadSession(s.id);
@@ -1422,6 +1625,9 @@ async function renameSessionFromSidebar(sessionId, currentTitle) {
         await authFetch(`${API_URL}/chat/sessions/${sessionId}?title=${encodeURIComponent(newName)}`, {
             method: 'PUT'
         });
+        const match = allSessions.find(s => String(s.id) === String(sessionId));
+        if (match) match.title = newName;
+        writeCachedSessionsList(allSessions);
         if (currentSessionId === sessionId && chatTitleSpan) {
             chatTitleSpan.innerText = newName;
         }
@@ -1446,6 +1652,9 @@ async function deleteSessionFromSidebar(sessionId) {
         await authFetch(`${API_URL}/chat/sessions/${sessionId}`, {
             method: 'DELETE'
         });
+        sessionMessagesCache.delete(String(sessionId));
+        allSessions = (allSessions || []).filter(s => String(s.id) !== String(sessionId));
+        writeCachedSessionsList(allSessions);
         const pinned = getPinnedSessionIds();
         pinned.delete(String(sessionId));
         savePinnedSessionIds(pinned);
@@ -1460,6 +1669,11 @@ async function deleteSessionFromSidebar(sessionId) {
 }
 
 function startNewChat() {
+    if (activeSessionAbort) {
+        activeSessionAbort.abort();
+        activeSessionAbort = null;
+    }
+    activeSessionLoadSeq++;
     currentSessionId = null;
     localStorage.removeItem('dm_active_session_id');
     currentSessionDocuments = [];
@@ -2053,6 +2267,7 @@ async function doRegister() {
 }
 
 function doLogout() {
+    clearAllSessionCaches();
     token = null;
     refreshToken = null;
     refreshInFlight = null;
