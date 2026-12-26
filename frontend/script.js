@@ -532,6 +532,18 @@ function cleanDualMindResponse(rawText) {
 }
 
 function setupMarked() {
+    if (typeof DOMPurify !== 'undefined' && !setupMarked._hookedPurify) {
+        setupMarked._hookedPurify = true;
+        DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+            if (node.tagName === 'A') {
+                const href = node.getAttribute('href') || '';
+                if (/^https?:/i.test(href)) {
+                    node.setAttribute('target', '_blank');
+                    node.setAttribute('rel', 'noopener noreferrer');
+                }
+            }
+        });
+    }
     if (typeof marked === 'undefined') return;
 
     const renderer = new marked.Renderer();
@@ -556,33 +568,32 @@ function setupMarked() {
 async function renderMarkdown(text) {
     if (!text) return '<div class="md-body"></div>';
     try {
-        if (typeof marked === 'undefined' || typeof marked.parse !== 'function') {
-            return `<div class="md-body">${text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}</div>`;
+        // Fail closed to HTML-escaped plain text if DOMPurify or marked failed to load
+        if (typeof marked === 'undefined' || typeof marked.parse !== 'function' || typeof DOMPurify === 'undefined') {
+            return `<div class="md-body">${escapeHtml(String(text)).replace(/\n/g, '<br>')}</div>`;
         }
         const rawHtml = marked.parse(text);
         if (!rawHtml || typeof rawHtml !== 'string') {
-            return `<div class="md-body">${text.replace(/\n/g, '<br>')}</div>`;
+            return `<div class="md-body">${escapeHtml(String(text)).replace(/\n/g, '<br>')}</div>`;
         }
-        
-        const safeHtml = typeof DOMPurify !== 'undefined'
-            ? DOMPurify.sanitize(rawHtml, {
-                ALLOWED_TAGS: [
-                    'p', 'strong', 'em', 'b', 'i', 'u', 's',
-                    'code', 'pre', 'blockquote',
-                    'ul', 'ol', 'li',
-                    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-                    'a', 'br', 'hr', 'span', 'div',
-                    'table', 'thead', 'tbody', 'tr', 'th', 'td'
-                ],
-                ALLOWED_ATTR: ['href', 'class', 'data-highlighted', 'target', 'rel'],
-                ALLOWED_URI_REGEXP: /^(https?|mailto):/i
-            })
-            : rawHtml;
-        
+
+        const safeHtml = DOMPurify.sanitize(rawHtml, {
+            ALLOWED_TAGS: [
+                'p', 'strong', 'em', 'b', 'i', 'u', 's',
+                'code', 'pre', 'blockquote',
+                'ul', 'ol', 'li',
+                'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+                'a', 'br', 'hr', 'span', 'div',
+                'table', 'thead', 'tbody', 'tr', 'th', 'td'
+            ],
+            ALLOWED_ATTR: ['href', 'class', 'data-highlighted', 'target', 'rel'],
+            ALLOWED_URI_REGEXP: /^(https?|mailto):/i
+        });
+
         return `<div class="md-body">${safeHtml}</div>`;
-    } catch(e) {
+    } catch (e) {
         console.error('renderMarkdown error:', e);
-        return `<div class="md-body">${(text||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}</div>`;
+        return `<div class="md-body">${escapeHtml(String(text || '')).replace(/\n/g, '<br>')}</div>`;
     }
 }
 
@@ -2322,6 +2333,121 @@ async function doRegister() {
     }
 }
 
+let googleAuthClientId = null;
+let googleGsiInitialized = false;
+
+function renderGoogleSignInButton() {
+    const host = document.getElementById('googleSignInBtnHost');
+    if (!host || !googleGsiInitialized || !window.google?.accounts?.id) return;
+    host.innerHTML = '';
+    const targetWidth = Math.min(340, Math.max(240, Math.floor(host.clientWidth || 328)));
+    window.google.accounts.id.renderButton(host, {
+        theme: 'filled_black',
+        size: 'large',
+        type: 'standard',
+        shape: 'rectangular',
+        text: 'continue_with',
+        logo_alignment: 'left',
+        width: targetWidth
+    });
+}
+
+async function handleGoogleCredentialResponse(response) {
+    const idToken = response?.credential;
+    const errorEl = document.getElementById('loginError');
+    const btn = document.getElementById('loginBtn');
+    const btnText = btn?.querySelector('.btn-text');
+    const btnLoader = btn?.querySelector('.btn-loader');
+
+    setAuthAlert(errorEl, null);
+    if (!idToken) {
+        setAuthAlert(errorEl, 'Google did not return a valid credential.');
+        return;
+    }
+
+    if (btn) {
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+    }
+    btnText?.classList.add('hidden');
+    btnLoader?.classList.remove('hidden');
+
+    try {
+        const res = await fetch(`${API_URL}/auth/google`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id_token: idToken })
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok) {
+            token = data.access_token;
+            refreshToken = data.refresh_token || null;
+            user = { id: data.user_id, email: data.email };
+            localStorage.setItem('dm_token', token);
+            if (refreshToken) localStorage.setItem('dm_refresh_token', refreshToken);
+            localStorage.setItem('dm_user', JSON.stringify(user));
+            showToast('Workspace unlocked', 'success');
+            showChatUI();
+            await loadSessions();
+        } else {
+            const errMsg = typeof data.detail === 'string'
+                ? data.detail
+                : 'Google sign-in failed. Only existing workspace emails are allowed.';
+            setAuthAlert(errorEl, errMsg);
+        }
+    } catch (err) {
+        setAuthAlert(errorEl, 'Unable to verify Google sign-in right now. Try again shortly.');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+        }
+        btnText?.classList.remove('hidden');
+        btnLoader?.classList.add('hidden');
+    }
+}
+
+async function initGoogleSignIn() {
+    const section = document.getElementById('googleSignInSection');
+    if (!section) return;
+
+    if (!googleAuthClientId) {
+        try {
+            const res = await fetch(`${API_URL}/auth/google/config`);
+            if (!res.ok) return;
+            const cfg = await res.json().catch(() => ({}));
+            if (!cfg.enabled || !cfg.client_id) return;
+            googleAuthClientId = cfg.client_id;
+        } catch (err) {
+            return;
+        }
+    }
+
+    const trySetup = (attemptsLeft = 60) => {
+        if (window.google?.accounts?.id) {
+            if (!googleGsiInitialized) {
+                window.google.accounts.id.initialize({
+                    client_id: googleAuthClientId,
+                    callback: handleGoogleCredentialResponse,
+                    auto_select: false,
+                    cancel_on_tap_outside: true,
+                    use_fedcm_for_prompt: true
+                });
+                googleGsiInitialized = true;
+            }
+            section.classList.remove('hidden');
+            renderGoogleSignInButton();
+            return;
+        }
+        if (attemptsLeft > 0) {
+            setTimeout(() => trySetup(attemptsLeft - 1), 150);
+        }
+    };
+
+    trySetup();
+}
+
 function doLogout() {
     clearAllSessionCaches();
     token = null;
@@ -2333,6 +2459,9 @@ function doLogout() {
     pendingSignupEmail = null;
     allSessions = [];
     localStorage.clear();
+    try {
+        window.google?.accounts?.id?.disableAutoSelect?.();
+    } catch (_) {}
     showLoginUI();
     showToast('Signed out', 'info');
 }
@@ -2377,6 +2506,7 @@ function showLoginUI() {
         chatPage.classList.add('hidden');
         chatPage.classList.remove('active');
     }
+    initGoogleSignIn();
     setTimeout(() => document.getElementById('loginEmail')?.focus(), 50);
 }
 
@@ -2564,9 +2694,44 @@ function updateScrollBottomBtn() {
 // ============================================================================
 // INITIALIZATION
 // ============================================================================
+function syncMobileViewportHeight() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    if (h > 200) {
+        document.documentElement.style.setProperty('--app-dvh', `${Math.round(h)}px`);
+    }
+}
+
+function initMobileViewportAndGestures() {
+    syncMobileViewportHeight();
+    window.visualViewport?.addEventListener('resize', syncMobileViewportHeight, { passive: true });
+    window.addEventListener('resize', syncMobileViewportHeight, { passive: true });
+
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    document.addEventListener('touchstart', (e) => {
+        if (window.innerWidth >= 768 || e.touches.length !== 1) return;
+        swipeStartX = e.touches[0].clientX;
+        swipeStartY = e.touches[0].clientY;
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+        if (window.innerWidth >= 768 || !sidebar || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - swipeStartX;
+        const dy = Math.abs(e.changedTouches[0].clientY - swipeStartY);
+        if (dy > 48) return;
+        if (sidebar.classList.contains('open') && dx < -56) {
+            closeMobileSidebar();
+        } else if (!sidebar.classList.contains('open') && swipeStartX < 28 && dx > 56) {
+            toggleSidebar();
+        }
+    }, { passive: true });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     setupMarked();
     initCustomModals();
+    initMobileViewportAndGestures();
 
     // Cache DOM
     loginPage = document.getElementById('loginPage');
@@ -2745,10 +2910,12 @@ function toggleIncognitoState() {
     isIncognito = !isIncognito;
     const incognitoBtn = document.getElementById('incognitoToggleBtn');
     const mobileLabel = document.getElementById('mobileIncognitoLabel');
+    const mobilePill = document.getElementById('mobileIncognitoPill');
     incognitoBtn?.setAttribute('aria-pressed', String(isIncognito));
     if (mobileLabel) {
         mobileLabel.textContent = isIncognito ? 'Turn off Incognito' : 'Turn on Incognito';
     }
+    mobilePill?.classList.toggle('hidden', !isIncognito);
     showToast(
         isIncognito ? 'Incognito is on' : 'Incognito is off',
         'info',

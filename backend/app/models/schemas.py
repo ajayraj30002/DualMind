@@ -33,6 +33,10 @@ class SignInRequest(BaseModel):
     email: EmailStr
     password: str
 
+
+class GoogleSignInRequest(BaseModel):
+    id_token: str
+
 class SignInResponse(BaseModel):
     message: str
     access_token: str

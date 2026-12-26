@@ -22,7 +22,7 @@ import bcrypt
 from .config import Config, sanitize_error_message
 from .models.schemas import (
     SignUpRequest, SignUpResponse, 
-    SignInRequest, SignInResponse,
+    SignInRequest, SignInResponse, GoogleSignInRequest,
     VerifyOTPRequest, VerifyOTPResponse,
     ResendOTPRequest,
     RefreshTokenRequest, RefreshTokenResponse,
@@ -34,6 +34,7 @@ from .auth import (
     create_access_token, create_refresh_token, get_current_user, supabase,
     generate_otp, send_otp_email, store_otp, verify_otp, verify_refresh_token,
     check_signin_rate_limit, record_signin_failure, clear_signin_failures, revoke_refresh_token,
+    verify_google_id_token,
 )
 from .services.model_service import model_service
 from .services.groq_service import groq_service
@@ -313,6 +314,76 @@ async def signin(request: SignInRequest, http_request: Request):
         user_id=user["id"],
         email=user["email"]
     )
+
+@app.get("/auth/google/config")
+async def get_google_auth_config():
+    """Return public OIDC Client ID when Google Sign-In is configured on the server."""
+    client_id = Config.get_google_client_id()
+    return {
+        "enabled": bool(client_id),
+        "client_id": client_id or None,
+    }
+
+
+@app.post("/auth/google", response_model=SignInResponse)
+async def google_signin(request: GoogleSignInRequest, http_request: Request):
+    """
+    Sign in an existing DualMind user using a Google OIDC ID token.
+    Strictly sign-in only: unknown emails are rejected with 403 (no auto-signup).
+    """
+    client_host = http_request.client.host if http_request.client else "unknown"
+    ip_rate_key = f"google:{client_host}"
+    check_signin_rate_limit(ip_rate_key)
+
+    try:
+        verified = verify_google_id_token(request.id_token)
+    except HTTPException:
+        record_signin_failure(ip_rate_key)
+        raise
+
+    verified_email = verified["email"]
+    rate_key = f"google:{verified_email}:{client_host}"
+    check_signin_rate_limit(rate_key)
+
+    # Read-only lookup in existing users table (supports case-insensitive Supabase matches + mocks)
+    users_query = supabase.table("users").select("id,email,is_verified")
+    if hasattr(users_query, "ilike"):
+        response = users_query.ilike("email", verified_email).execute()
+    else:
+        response = users_query.eq("email", verified_email).execute()
+
+    matched_user = None
+    for row in (response.data or []):
+        if str(row.get("email") or "").strip().lower() == verified_email:
+            matched_user = row
+            break
+
+    if not matched_user:
+        record_signin_failure(rate_key)
+        record_signin_failure(ip_rate_key)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This Google account is not registered in DualMind. Sign-up is disabled.",
+        )
+
+    if matched_user.get("is_verified") is False:
+        record_signin_failure(rate_key)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is not verified. Please contact support.",
+        )
+
+    clear_signin_failures(rate_key)
+    clear_signin_failures(ip_rate_key)
+    payload = {"sub": matched_user["id"], "email": matched_user["email"]}
+    return SignInResponse(
+        message="Login successful",
+        access_token=create_access_token(data=payload),
+        refresh_token=create_refresh_token(data=payload),
+        user_id=matched_user["id"],
+        email=matched_user["email"],
+    )
+
 
 @app.post("/auth/refresh", response_model=RefreshTokenResponse)
 async def refresh_session_token(request: RefreshTokenRequest):

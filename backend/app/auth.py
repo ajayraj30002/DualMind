@@ -391,3 +391,113 @@ def delete_otp_record(email: str) -> bool:
     except Exception as e:
         print(f"Delete OTP error: {e}")
         return False
+
+
+# ========== GOOGLE OIDC ID TOKEN VERIFICATION ==========
+
+_GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+_GOOGLE_ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
+_google_jwk_client = None
+
+
+def verify_google_id_token(raw_token: str) -> dict:
+    """
+    Cryptographically verify a Google OIDC ID token against Google's public certs,
+    enforcing issuer, audience, expiration, and verified email claims.
+    """
+    client_id = Config.get_google_client_id()
+    if not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google Sign-In is not configured on the server.",
+        )
+
+    token = (raw_token or "").strip()
+    if not token or token.count(".") != 2 or len(token) > 8192:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Google ID token format.",
+        )
+
+    claims = None
+    try:
+        from google.oauth2 import id_token as google_id_token
+        from google.auth.transport import requests as google_requests
+
+        claims = google_id_token.verify_oauth2_token(
+            token,
+            google_requests.Request(),
+            audience=client_id,
+            clock_skew_in_seconds=10,
+        )
+    except ImportError:
+        # Cryptographic JWKS fallback when google-auth is unavailable
+        try:
+            global _google_jwk_client
+            if _google_jwk_client is None:
+                _google_jwk_client = jwt.PyJWKClient(_GOOGLE_JWKS_URL)
+            signing_key = _google_jwk_client.get_signing_key_from_jwt(token)
+            claims = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=client_id,
+                leeway=10,
+            )
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired Google ID token.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Google ID token.",
+        )
+
+    if not isinstance(claims, dict):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Malformed Google ID token claims.",
+        )
+
+    if claims.get("iss") not in _GOOGLE_ISSUERS:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Untrusted Google ID token issuer.",
+        )
+
+    aud = claims.get("aud")
+    if aud != client_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google ID token audience mismatch.",
+        )
+
+    azp = claims.get("azp")
+    if azp and azp != client_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google ID token authorized party mismatch.",
+        )
+
+    if claims.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Google email address is not verified.",
+        )
+
+    email = str(claims.get("email") or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google ID token did not include a valid email address.",
+        )
+
+    return {
+        "email": email,
+        "sub": str(claims.get("sub") or ""),
+        "name": str(claims.get("name") or ""),
+    }

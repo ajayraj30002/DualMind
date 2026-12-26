@@ -72,6 +72,7 @@ class Config:
     COHERE_API_KEY = _clean_env(os.getenv("COHERE_API_KEY"))
     GROQ_API_KEY = _clean_env(os.getenv("GROQ_API_KEY"))
     GROQ_MODEL = _clean_env(os.getenv("GROQ_MODEL"))
+    GOOGLE_CLIENT_ID = _clean_env(os.getenv("GOOGLE_CLIENT_ID"))
     
     # Supabase
     SUPABASE_URL = _clean_env(os.getenv("SUPABASE_URL"))
@@ -154,6 +155,10 @@ class Config:
     RETRIEVAL_CACHE_MAX_SIZE = int(os.getenv("RETRIEVAL_CACHE_MAX_SIZE", "512"))
     EMBEDDING_CACHE_TTL_SECONDS = int(os.getenv("EMBEDDING_CACHE_TTL_SECONDS", "3600"))
     EMBEDDING_CACHE_MAX_SIZE = int(os.getenv("EMBEDDING_CACHE_MAX_SIZE", "2048"))
+
+    @classmethod
+    def get_google_client_id(cls) -> str:
+        return cls.GOOGLE_CLIENT_ID or _clean_env(os.getenv("GOOGLE_CLIENT_ID"))
 
     @classmethod
     def is_neo4j_configured(cls) -> bool:

@@ -177,3 +177,128 @@ def test_generate_otp_format_and_missing_jwt_secret(monkeypatch):
     with pytest.raises(HTTPException) as exc_info:
         auth.create_access_token({"sub": "u1", "email": "u1@example.com"})
     assert exc_info.value.status_code == 500
+
+
+def test_google_oidc_signin_only_and_security_guards(monkeypatch):
+    from google.oauth2 import id_token as google_id_token
+
+    fake_db = _FakeSupabase()
+    fake_db.tables["users"] = [
+        {"id": "usr_existing_1", "email": "ajay@company.com", "is_verified": True},
+        {"id": "usr_unverified_2", "email": "locked@company.com", "is_verified": False},
+    ]
+    monkeypatch.setattr(main, "supabase", fake_db)
+    monkeypatch.setattr(auth, "supabase", fake_db)
+    with auth._AUTH_LOCK:
+        auth._SIGNIN_FAILURES.clear()
+
+    client = TestClient(main.app)
+
+    # 1. Config endpoint disabled when GOOGLE_CLIENT_ID is missing
+    monkeypatch.setattr(auth.Config, "GOOGLE_CLIENT_ID", None)
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    cfg_off = client.get("/auth/google/config")
+    assert cfg_off.status_code == 200
+    assert cfg_off.json() == {"enabled": False, "client_id": None}
+
+    # 2. Config endpoint enabled when GOOGLE_CLIENT_ID is set
+    monkeypatch.setattr(auth.Config, "GOOGLE_CLIENT_ID", "123456-test.apps.googleusercontent.com")
+    cfg_on = client.get("/auth/google/config")
+    assert cfg_on.status_code == 200
+    assert cfg_on.json() == {
+        "enabled": True,
+        "client_id": "123456-test.apps.googleusercontent.com",
+    }
+
+    fake_claims = {}
+
+    def fake_verify_oauth2(token, req, audience=None, clock_skew_in_seconds=10):
+        assert audience == "123456-test.apps.googleusercontent.com"
+        return dict(fake_claims)
+
+    monkeypatch.setattr(google_id_token, "verify_oauth2_token", fake_verify_oauth2)
+
+    # 3. Malformed token rejected before verifier call
+    bad_fmt = client.post("/auth/google", json={"id_token": "not-a-jwt"})
+    assert bad_fmt.status_code == 401
+
+    # 4. Untrusted issuer rejected
+    fake_claims = {
+        "iss": "https://evil.example.com",
+        "aud": "123456-test.apps.googleusercontent.com",
+        "email": "ajay@company.com",
+        "email_verified": True,
+        "sub": "g-1",
+    }
+    bad_iss = client.post("/auth/google", json={"id_token": "hdr.pay.sig"})
+    assert bad_iss.status_code == 401
+
+    # 5. Unverified Google email rejected
+    fake_claims = {
+        "iss": "https://accounts.google.com",
+        "aud": "123456-test.apps.googleusercontent.com",
+        "email": "ajay@company.com",
+        "email_verified": False,
+        "sub": "g-1",
+    }
+    bad_verified = client.post("/auth/google", json={"id_token": "hdr.pay.sig"})
+    assert bad_verified.status_code == 403
+
+    # 6. Unknown email strictly rejected (sign-in only, NO auto user creation)
+    fake_claims = {
+        "iss": "https://accounts.google.com",
+        "aud": "123456-test.apps.googleusercontent.com",
+        "email": "outsider@gmail.com",
+        "email_verified": True,
+        "sub": "g-unknown",
+    }
+    unknown_res = client.post("/auth/google", json={"id_token": "hdr.pay.sig"})
+    assert unknown_res.status_code == 403
+    assert "sign-up is disabled" in unknown_res.json()["detail"].lower()
+    assert len(fake_db.tables["users"]) == 2
+
+    # 7. Existing disabled/unverified DB user rejected
+    fake_claims = {
+        "iss": "accounts.google.com",
+        "aud": "123456-test.apps.googleusercontent.com",
+        "email": "locked@company.com",
+        "email_verified": True,
+        "sub": "g-2",
+    }
+    locked_res = client.post("/auth/google", json={"id_token": "hdr.pay.sig"})
+    assert locked_res.status_code == 403
+
+    # 8. Valid existing workspace user succeeds and receives DualMind JWTs (normal auth continues)
+    fake_claims = {
+        "iss": "https://accounts.google.com",
+        "aud": "123456-test.apps.googleusercontent.com",
+        "azp": "123456-test.apps.googleusercontent.com",
+        "email": "Ajay@Company.com",
+        "email_verified": True,
+        "sub": "g-1",
+        "name": "Ajay",
+    }
+    ok_res = client.post("/auth/google", json={"id_token": "hdr.pay.sig"})
+    assert ok_res.status_code == 200
+    body = ok_res.json()
+    assert body["user_id"] == "usr_existing_1"
+    assert body["email"] == "ajay@company.com"
+    assert body["access_token"]
+    assert body["refresh_token"]
+    assert len(fake_db.tables["users"]) == 2
+
+    # Issued access token authenticates /auth/me cleanly (handle offline PyJWT stub if PyJWT is absent locally)
+    if getattr(auth.jwt, "__file__", None) is None:
+        monkeypatch.setattr(
+            auth.jwt,
+            "decode",
+            lambda token, *a, **kw: (
+                {"sub": "usr_existing_1", "email": "ajay@company.com", "type": "access"}
+                if token == body["access_token"]
+                else {}
+            ),
+        )
+    me_res = client.get("/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
+    assert me_res.status_code == 200
+    assert me_res.json() == {"user_id": "usr_existing_1", "email": "ajay@company.com"}
+
