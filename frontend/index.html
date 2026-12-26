@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
-    <link rel="stylesheet" href="styles.css?v=6.4.1">
+    <link rel="stylesheet" href="styles.css?v=6.4.3">
     <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -169,12 +169,11 @@
             <section class="auth-form" aria-label="Sign in">
                 <form id="loginForm" class="auth-card" novalidate>
                     <h2>Sign in to DualMind</h2>
-                    <p class="muted">Use your workspace email.</p>
+                    <p class="muted">Use your registered workspace account.</p>
 
                     <div id="googleSignInSection" class="google-auth-section hidden">
                         <div id="googleSignInBtnHost" class="google-btn-host" aria-label="Continue with Google"></div>
-                        <p class="google-auth-hint">Existing workspace accounts only</p>
-                        <div class="auth-divider" aria-hidden="true"><span>or</span></div>
+                        <div class="auth-divider" aria-hidden="true"><span>or continue with email</span></div>
                     </div>
 
                     <div class="field">
@@ -432,40 +431,27 @@
                         </div>
                     </div>
 
-                    <!-- Compact Try Prompts -->
+                    <!-- Centered Quick Actions -->
                     <div class="home-shell home-tasks-wrap" id="emptyPrompts">
-                        <p class="mono start-label">Try</p>
-                        <div class="tasks" aria-label="Suggested prompts">
-                            <button type="button" class="task starter-tall-card" data-src="doc" data-prompt="Summarize the risks, key terms, and dates in my uploaded document.">
-                                <div class="task-top">
-                                    <span class="task-kicker doc"><span class="kicker-dot" aria-hidden="true"></span>Documents</span>
-                                </div>
-                                <h3>Summarize the risks in my document</h3>
-                                <p>Pull key terms, dates, and open items from your PDF.</p>
+                        <div class="tasks quick-actions-row" aria-label="Quick actions">
+                            <button type="button" class="quick-action-chip starter-tall-card" data-src="doc" data-prompt="Summarize the risks, key terms, and dates in my uploaded document." title="Summarize risks, key terms, and dates from your uploaded document">
+                                <svg class="ui-icon qa-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8M16 13H8M16 17H8"/></svg>
+                                <span>Summarize document risks</span>
                             </button>
 
-                            <button type="button" class="task starter-tall-card" data-src="web" data-prompt="Check current web news and sources on this topic.">
-                                <div class="task-top">
-                                    <span class="task-kicker web"><span class="kicker-dot" aria-hidden="true"></span>Web</span>
-                                </div>
-                                <h3>Check recent news on a topic</h3>
-                                <p>Search live web pages and return current facts with links.</p>
+                            <button type="button" class="quick-action-chip starter-tall-card" data-src="web" data-prompt="Check current web news and sources on this topic." title="Search live web sources and current updates">
+                                <svg class="ui-icon qa-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+                                <span>Search recent news</span>
                             </button>
 
-                            <button type="button" class="task starter-tall-card" data-src="both" data-prompt="Compare the main claims in my uploaded document against public web sources.">
-                                <div class="task-top">
-                                    <span class="task-kicker dual"><span class="kicker-dot" aria-hidden="true"></span>Documents &amp; web</span>
-                                </div>
-                                <h3>Compare my document to web sources</h3>
-                                <p>Line up numbers in your PDF against public benchmarks.</p>
+                            <button type="button" class="quick-action-chip starter-tall-card" data-src="both" data-prompt="Compare the main claims in my uploaded document against public web sources." title="Cross-check document claims against live web benchmarks">
+                                <svg class="ui-icon qa-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="14" x="3" y="5" rx="1.5"/><rect width="8" height="14" x="13" y="5" rx="1.5"/></svg>
+                                <span>Compare doc vs web</span>
                             </button>
 
-                            <button type="button" class="task starter-tall-card" data-src="both" data-prompt="What do you remember about my active projects and preferences from our past chats?">
-                                <div class="task-top">
-                                    <span class="task-kicker dual"><span class="kicker-dot" aria-hidden="true"></span>Memory</span>
-                                </div>
-                                <h3>Recall notes from our past chats</h3>
-                                <p>Pull your saved preferences and active project notes.</p>
+                            <button type="button" class="quick-action-chip starter-tall-card" data-src="both" data-prompt="What do you remember about my active projects and preferences from our past chats?" title="Recall saved project notes and preferences from memory">
+                                <svg class="ui-icon qa-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+                                <span>Recall past chats</span>
                             </button>
                         </div>
                     </div>
@@ -475,6 +461,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=6.4.1"></script>
+    <script src="script.js?v=6.4.3"></script>
 </body>
 </html>

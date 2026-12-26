@@ -2177,6 +2177,10 @@ function bindStarterChips() {
     document.querySelectorAll('.starter-tall-card, .starter-card').forEach(card => {
         card.addEventListener('click', () => {
             const prompt = card.dataset.prompt;
+            const src = card.dataset.src;
+            if (src) {
+                document.getElementById('searchModeMenu')?.querySelector(`[data-src="${src}"]`)?.click();
+            }
             if (prompt && messageInput) {
                 messageInput.value = prompt;
                 messageInput.focus();
@@ -2335,19 +2339,24 @@ async function doRegister() {
 
 let googleAuthClientId = null;
 let googleGsiInitialized = false;
+let googleBtnLastWidth = 0;
+let googleBtnResizeObserver = null;
 
-function renderGoogleSignInButton() {
+function renderGoogleSignInButton(force = false) {
     const host = document.getElementById('googleSignInBtnHost');
     if (!host || !googleGsiInitialized || !window.google?.accounts?.id) return;
+    const rectWidth = host.getBoundingClientRect().width || host.clientWidth || 346;
+    const targetWidth = Math.min(400, Math.max(220, Math.floor(rectWidth)));
+    if (!force && googleBtnLastWidth === targetWidth && host.childElementCount > 0) return;
+    googleBtnLastWidth = targetWidth;
     host.innerHTML = '';
-    const targetWidth = Math.min(340, Math.max(240, Math.floor(host.clientWidth || 328)));
     window.google.accounts.id.renderButton(host, {
-        theme: 'filled_black',
+        theme: 'outline',
         size: 'large',
         type: 'standard',
         shape: 'rectangular',
         text: 'continue_with',
-        logo_alignment: 'left',
+        logo_alignment: 'center',
         width: targetWidth
     });
 }
@@ -2437,7 +2446,15 @@ async function initGoogleSignIn() {
                 googleGsiInitialized = true;
             }
             section.classList.remove('hidden');
-            renderGoogleSignInButton();
+            renderGoogleSignInButton(true);
+            requestAnimationFrame(() => renderGoogleSignInButton());
+            const host = document.getElementById('googleSignInBtnHost');
+            if (host && typeof ResizeObserver !== 'undefined' && !googleBtnResizeObserver) {
+                googleBtnResizeObserver = new ResizeObserver(() => {
+                    renderGoogleSignInButton();
+                });
+                googleBtnResizeObserver.observe(host);
+            }
             return;
         }
         if (attemptsLeft > 0) {
