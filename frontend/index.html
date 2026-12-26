@@ -9,11 +9,18 @@
     <link rel="icon" type="image/png" href="favicon.png">
     <script>
     window.__ENV__ = {
-        BACKEND_URL: '${BACKEND_URL}'
+        BACKEND_URL: '${BACKEND_URL}',
+        GOOGLE_CLIENT_ID: '${GOOGLE_CLIENT_ID}'
     };
     (function () {
         try {
             if (localStorage.getItem('dm_token')) return;
+            var envClientId = window.__ENV__ && window.__ENV__.GOOGLE_CLIENT_ID;
+            if (envClientId && envClientId.indexOf('GOOGLE_CLIENT_ID') === -1) {
+                window.__preloadedGoogleClientId = envClientId.trim();
+                try { localStorage.setItem('dm_google_client_id', window.__preloadedGoogleClientId); } catch (_) {}
+                return;
+            }
             var base = window.__ENV__ && window.__ENV__.BACKEND_URL;
             if (!base || base.indexOf('BACKEND_URL') !== -1) {
                 base = (location.origin.indexOf(':5173') !== -1 || location.origin.indexOf(':5174') !== -1 || location.origin.indexOf(':5175') !== -1 || location.origin.indexOf(':5500') !== -1)
@@ -33,7 +40,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
-    <link rel="stylesheet" href="styles.css?v=6.4.4">
+    <link rel="stylesheet" href="styles.css?v=6.4.5">
     <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -188,7 +195,7 @@
                     <h2>Sign in to DualMind</h2>
                     <p class="muted">Use your registered workspace account.</p>
 
-                    <div id="googleSignInSection" class="google-auth-section hidden">
+                    <div id="googleSignInSection" class="google-auth-section">
                         <div id="googleSignInBtnHost" class="google-btn-host" aria-label="Continue with Google"></div>
                         <div class="auth-divider" aria-hidden="true"><span>or continue with email</span></div>
                     </div>
@@ -478,6 +485,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=6.4.4"></script>
+    <script src="script.js?v=6.4.5"></script>
 </body>
 </html>

@@ -2417,7 +2417,17 @@ async function handleGoogleCredentialResponse(response) {
     }
 }
 
+function getEnvGoogleClientId() {
+    const raw = window.__preloadedGoogleClientId || window.__ENV__?.GOOGLE_CLIENT_ID;
+    if (!raw || typeof raw !== 'string') return null;
+    const cleaned = raw.trim();
+    if (!cleaned || cleaned.includes('GOOGLE_CLIENT_ID') || /\s|[<>]/.test(cleaned)) return null;
+    return cleaned;
+}
+
 function getCachedGoogleClientId() {
+    const envId = getEnvGoogleClientId();
+    if (envId) return envId;
     try {
         const cached = localStorage.getItem('dm_google_client_id');
         if (cached && !/\s|[<>]/.test(cached)) return cached;
@@ -2429,7 +2439,8 @@ async function initGoogleSignIn() {
     const section = document.getElementById('googleSignInSection');
     if (!section) return;
 
-    const cachedId = googleAuthClientId || getCachedGoogleClientId();
+    const envClientId = getEnvGoogleClientId();
+    const cachedId = envClientId || googleAuthClientId || getCachedGoogleClientId();
     if (cachedId) {
         googleAuthClientId = cachedId;
         section.classList.remove('hidden');
@@ -2474,18 +2485,22 @@ async function initGoogleSignIn() {
         trySetup();
     }
 
+    // If GOOGLE_CLIENT_ID was injected at build time on Vercel, skip waiting on backend roundtrip
+    if (envClientId) return;
+
     try {
         const cfg = window.__googleConfigPromise
             ? await window.__googleConfigPromise
             : await fetch(`${API_URL}/auth/google/config`).then(r => (r.ok ? r.json().catch(() => null) : null));
         window.__googleConfigPromise = null;
-        if (!cfg) return;
 
-        if (!cfg.enabled || !cfg.client_id) {
-            googleAuthClientId = null;
-            googleGsiInitialized = false;
-            try { localStorage.removeItem('dm_google_client_id'); } catch (_) {}
-            section.classList.add('hidden');
+        if (!cfg || !cfg.enabled || !cfg.client_id) {
+            if (!googleAuthClientId || (cfg && cfg.enabled === false)) {
+                googleAuthClientId = null;
+                googleGsiInitialized = false;
+                try { localStorage.removeItem('dm_google_client_id'); } catch (_) {}
+                section.classList.add('hidden');
+            }
             return;
         }
 
@@ -2501,7 +2516,11 @@ async function initGoogleSignIn() {
                 trySetup();
             }
         }
-    } catch (_) {}
+    } catch (_) {
+        if (!googleAuthClientId) {
+            section.classList.add('hidden');
+        }
+    }
 }
 
 function doLogout() {

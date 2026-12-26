@@ -977,5 +977,48 @@ def test_compound_query_decomposition_recalls_all_subquestions_and_entities(monk
     assert "2,117 GCCs" in captured["prompt"]
 
 
+def test_unified_persona_and_intent_driven_style_preserve_zone_prefix_cache():
+    from app.memory.context_assembler import ContextAssembler, ZONE_A_PERSONA
+    from app.memory.store import InMemoryMemoryStore
+    from app.rag.prompts import DUALMIND_CORE_PERSONA, resolve_intent_style
+
+    # 1. Unified core character shared across conversational, full-doc, RAG, and Zone A
+    sys_conv, prompt_smalltalk, t_small, _ = hybrid.get_conversational_prompts("thanks haha", intent="DIRECT")
+    _, prompt_teach, t_teach, _ = hybrid.get_conversational_prompts("explain why transformers use attention", intent="DIRECT")
+    sys_full, _, _, _ = hybrid.get_full_document_prompts("summarize", "doc body", "spec.pdf", "SUMMARIZE")
+    sys_rag, _, t_rag, _ = hybrid.get_rag_prompts(
+        "compare SLA guarantees",
+        [{"source_type": "PDF Document", "filename": "spec.pdf", "content": "99.9% uptime"}],
+        intent="GRAPH_RAG",
+    )
+
+    assert sys_conv == DUALMIND_CORE_PERSONA
+    assert sys_full == DUALMIND_CORE_PERSONA
+    assert sys_rag == DUALMIND_CORE_PERSONA
+    assert ZONE_A_PERSONA == DUALMIND_CORE_PERSONA
+
+    # 2. Intent-driven talking style & formatting differentiation
+    k_small, _ = resolve_intent_style("DIRECT", "how are you doing today?")
+    k_teach, _ = resolve_intent_style("DIRECT", "teach me how attention works")
+    k_code, _ = resolve_intent_style("CODE_AGENT", "write a binary search in python")
+    assert k_small == "small_talk"
+    assert k_teach == "teacher"
+    assert k_code == "code_agent"
+    assert "relaxed companion" in prompt_smalltalk.lower()
+    assert "patient, engaging teacher" in prompt_teach.lower()
+    assert t_small > t_teach > t_rag
+
+    # 3. Zone D style hint preserves Zone A + B + C prefix cache hash stability
+    store = InMemoryMemoryStore()
+    conv = store.create_or_get_conversation("t_style", "u_style", title="Style Cache Test")
+    assembler = ContextAssembler(store=store)
+    c1 = assembler.assemble("t_style", "u_style", conv.conversation_id, "hey how are you", intent="direct")
+    c2 = assembler.assemble("t_style", "u_style", conv.conversation_id, "explain transformers", intent="direct")
+    assert c1.cache_prefix_hash == c2.cache_prefix_hash
+    assert "[Response Style Profile]" not in c1.system_instruction
+    assert "STYLE & FORMATTING:" in c2.volatile_user_prompt
+
+
+
 
 
