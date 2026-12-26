@@ -11,16 +11,33 @@
     window.__ENV__ = {
         BACKEND_URL: '${BACKEND_URL}'
     };
+    (function () {
+        try {
+            if (localStorage.getItem('dm_token')) return;
+            var base = window.__ENV__ && window.__ENV__.BACKEND_URL;
+            if (!base || base.indexOf('BACKEND_URL') !== -1) {
+                base = (location.origin.indexOf(':5173') !== -1 || location.origin.indexOf(':5174') !== -1 || location.origin.indexOf(':5175') !== -1 || location.origin.indexOf(':5500') !== -1)
+                    ? 'http://localhost:8000'
+                    : location.origin;
+            }
+            window.__googleConfigPromise = fetch(base + '/auth/google/config', { credentials: 'omit' })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .catch(function () { return null; });
+        } catch (_) {}
+    })();
     </script>
+    <link rel="dns-prefetch" href="https://accounts.google.com">
+    <link rel="preconnect" href="https://accounts.google.com">
+    <link rel="preload" as="script" href="https://accounts.google.com/gsi/client">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
-    <link rel="stylesheet" href="styles.css?v=6.4.3">
+    <link rel="stylesheet" href="styles.css?v=6.4.4">
     <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script id="googleGsiScript" src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
     <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
@@ -461,6 +478,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=6.4.3"></script>
+    <script src="script.js?v=6.4.4"></script>
 </body>
 </html>

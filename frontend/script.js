@@ -2417,56 +2417,96 @@ async function handleGoogleCredentialResponse(response) {
     }
 }
 
+function getCachedGoogleClientId() {
+    try {
+        const cached = localStorage.getItem('dm_google_client_id');
+        if (cached && !/\s|[<>]/.test(cached)) return cached;
+    } catch (_) {}
+    return null;
+}
+
 async function initGoogleSignIn() {
     const section = document.getElementById('googleSignInSection');
     if (!section) return;
 
-    if (!googleAuthClientId) {
-        try {
-            const res = await fetch(`${API_URL}/auth/google/config`);
-            if (!res.ok) return;
-            const cfg = await res.json().catch(() => ({}));
-            if (!cfg.enabled || !cfg.client_id) return;
-            googleAuthClientId = cfg.client_id;
-        } catch (err) {
-            return;
-        }
+    const cachedId = googleAuthClientId || getCachedGoogleClientId();
+    if (cachedId) {
+        googleAuthClientId = cachedId;
+        section.classList.remove('hidden');
     }
 
-    const trySetup = (attemptsLeft = 60) => {
-        if (window.google?.accounts?.id) {
-            if (!googleGsiInitialized) {
-                window.google.accounts.id.initialize({
-                    client_id: googleAuthClientId,
-                    callback: handleGoogleCredentialResponse,
-                    auto_select: false,
-                    cancel_on_tap_outside: true,
-                    use_fedcm_for_prompt: true
-                });
-                googleGsiInitialized = true;
-            }
-            section.classList.remove('hidden');
-            renderGoogleSignInButton(true);
-            requestAnimationFrame(() => renderGoogleSignInButton());
-            const host = document.getElementById('googleSignInBtnHost');
-            if (host && typeof ResizeObserver !== 'undefined' && !googleBtnResizeObserver) {
-                googleBtnResizeObserver = new ResizeObserver(() => {
-                    renderGoogleSignInButton();
-                });
-                googleBtnResizeObserver.observe(host);
-            }
-            return;
+    const mountGsi = () => {
+        if (!googleAuthClientId) return false;
+        if (!window.google?.accounts?.id) return false;
+        if (!googleGsiInitialized) {
+            window.google.accounts.id.initialize({
+                client_id: googleAuthClientId,
+                callback: handleGoogleCredentialResponse,
+                auto_select: false,
+                cancel_on_tap_outside: true,
+                use_fedcm_for_prompt: true
+            });
+            googleGsiInitialized = true;
         }
+        section.classList.remove('hidden');
+        renderGoogleSignInButton();
+        requestAnimationFrame(() => renderGoogleSignInButton());
+        const host = document.getElementById('googleSignInBtnHost');
+        if (host && typeof ResizeObserver !== 'undefined' && !googleBtnResizeObserver) {
+            googleBtnResizeObserver = new ResizeObserver(() => {
+                renderGoogleSignInButton();
+            });
+            googleBtnResizeObserver.observe(host);
+        }
+        return true;
+    };
+
+    const trySetup = (attemptsLeft = 180) => {
+        if (mountGsi()) return;
         if (attemptsLeft > 0) {
-            setTimeout(() => trySetup(attemptsLeft - 1), 150);
+            setTimeout(() => trySetup(attemptsLeft - 1), 40);
         }
     };
 
-    trySetup();
+    if (googleAuthClientId && !mountGsi()) {
+        const gsiScript = document.getElementById('googleGsiScript');
+        gsiScript?.addEventListener('load', () => mountGsi(), { once: true });
+        trySetup();
+    }
+
+    try {
+        const cfg = window.__googleConfigPromise
+            ? await window.__googleConfigPromise
+            : await fetch(`${API_URL}/auth/google/config`).then(r => (r.ok ? r.json().catch(() => null) : null));
+        window.__googleConfigPromise = null;
+        if (!cfg) return;
+
+        if (!cfg.enabled || !cfg.client_id) {
+            googleAuthClientId = null;
+            googleGsiInitialized = false;
+            try { localStorage.removeItem('dm_google_client_id'); } catch (_) {}
+            section.classList.add('hidden');
+            return;
+        }
+
+        try { localStorage.setItem('dm_google_client_id', cfg.client_id); } catch (_) {}
+        if (googleAuthClientId !== cfg.client_id) {
+            googleAuthClientId = cfg.client_id;
+            googleGsiInitialized = false;
+            googleBtnLastWidth = 0;
+            section.classList.remove('hidden');
+            if (!mountGsi()) {
+                const gsiScript = document.getElementById('googleGsiScript');
+                gsiScript?.addEventListener('load', () => mountGsi(), { once: true });
+                trySetup();
+            }
+        }
+    } catch (_) {}
 }
 
 function doLogout() {
     clearAllSessionCaches();
+    const savedClientId = googleAuthClientId || getCachedGoogleClientId();
     token = null;
     refreshToken = null;
     refreshInFlight = null;
@@ -2476,6 +2516,9 @@ function doLogout() {
     pendingSignupEmail = null;
     allSessions = [];
     localStorage.clear();
+    if (savedClientId) {
+        try { localStorage.setItem('dm_google_client_id', savedClientId); } catch (_) {}
+    }
     try {
         window.google?.accounts?.id?.disableAutoSelect?.();
     } catch (_) {}
