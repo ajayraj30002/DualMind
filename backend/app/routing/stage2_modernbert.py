@@ -97,6 +97,11 @@ _SINGULAR_DOC_REF_RE = re.compile(
     re.IGNORECASE,
 )
 
+_CONCEPT_TEACH_RE = re.compile(
+    r"\b(?:explain|teach|how\s+does|how\s+do|what\s+is|what\s+are|intuition|analogy|eli5|walk\s+me\s+through)\b",
+    re.IGNORECASE,
+)
+
 _TIER_LABELS = [
     ModelTier.FAST_WORKHORSE.value,
     ModelTier.BALANCED_FLAGSHIP.value,
@@ -401,7 +406,19 @@ class Stage2ModernBERTClassifier:
             # Without any document, suppress local_rag & graph_rag unless explicitly referencing docs
             probs["local_rag"] = min(probs["local_rag"], 0.35 if not has_local_rag else 0.62)
             probs["graph_rag"] = min(probs["graph_rag"], 0.40 if not has_graph else 0.65)
-            if (
+            is_concept_teach = (
+                bool(_CONCEPT_TEACH_RE.search(q))
+                and not has_temporal
+                and not has_graph
+                and not has_deep
+                and not has_code
+                and not stage0.force_web
+                and request.search_type != "open"
+            )
+            if is_concept_teach:
+                probs["direct"] = max(probs["direct"], 0.84)
+                probs["web_search"] = min(probs.get("web_search", 0.2), 0.30)
+            elif (
                 not is_chitchat
                 and probs.get("direct", 0.0) < 0.45
                 and not has_code

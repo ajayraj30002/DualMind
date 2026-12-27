@@ -1054,7 +1054,29 @@ def test_web_rag_prompts_include_urls_date_entity_guards_and_compare_table_style
     assert "published 2025-07-01" in cmp_prompt
     assert "Markdown comparison table" in cmp_prompt
     assert "never guess or backfill career timelines" in cmp_prompt
-    assert "[Domain](url)" in cmp_prompt
+    assert "[1]" in cmp_prompt
+
+    # Local web authority ranking filters AI-aggregator spam domains and promotes authoritative docs
+    ranked = hybrid._rank_web_sources_locally(
+        "Andrej Karpathy current work",
+        [
+            {"title": "Spam Blog", "url": "https://askfuzz.ai/karpathy", "score": 0.99, "content": "karpathy bio"},
+            {"title": "Eureka Labs", "url": "https://karpathy.ai/", "score": 0.72, "content": "Andrej Karpathy Eureka Labs"},
+        ],
+        top_n=4,
+    )
+    assert len(ranked) == 1
+    assert ranked[0]["url"] == "https://karpathy.ai/"
+
+    # Evergreen conceptual "explain how..." routes cleanly to Teacher Mode (DIRECT) instead of Web Search
+    from app.routing.pipeline import IntentPipeline
+    from app.routing.taxonomy import IntentClass, PipelineRequest
+
+    pipe = IntentPipeline()
+    teach_dec = pipe.classify_and_plan(
+        PipelineRequest(question="explain how self-attention works in transformers with an everyday analogy first")
+    )
+    assert teach_dec.intent == IntentClass.DIRECT
 
 
 

@@ -521,8 +521,6 @@ function cleanDualMindResponse(rawText) {
     cleaned = cleaned.replace(/^##([^ #])/gm, '## $1');
     cleaned = cleaned.replace(/^#([^ #])/gm, '# $1');
     cleaned = cleaned.replace(/^•\s*/gm, '- ');
-    cleaned = cleaned.replace(/\*\*([^\S\r\n]+)([^\n*][^\n]*?)\*\*/g, '**$2**');
-    cleaned = cleaned.replace(/\*\*([^\n*]+?)([^\S\r\n]+)\*\*/g, '**$1**');
     cleaned = cleaned.replace(/\n{4,}/g, '\n\n');
     cleaned = cleaned.replace(/\[object Object\]/gi, '');
     
@@ -624,24 +622,164 @@ function extractDomainLabel(rawUrl) {
     }
 }
 
-function buildSourceLinksHtml(sources) {
+function getSourceDisplayMeta(src, fallbackIdx = 0) {
+    const isPdf = String(src?.type || src?.source_type || '').toLowerCase().includes('pdf');
+    const parsed = src?.url ? extractDomainLabel(String(src.url).trim()) : null;
+    const rawTitle = String(src?.title || src?.filename || '').trim();
+    const label = parsed ? parsed.domain : (isPdf ? (rawTitle || `Doc ${fallbackIdx + 1}`).slice(0, 22) : `Source ${fallbackIdx + 1}`);
+    const title = rawTitle || label;
+    const snippet = String(src?.content || '').trim();
+    return {
+        isPdf,
+        href: parsed ? parsed.href : null,
+        domain: label,
+        initial: (label.replace(/^[^a-z0-9]/i, '')[0] || (isPdf ? 'D' : 'W')).toUpperCase(),
+        title,
+        snippet,
+    };
+}
+
+function buildSourcesDrawerBtnHtml(sources) {
     if (!Array.isArray(sources) || sources.length === 0) return '';
-    const seen = new Set();
-    const pills = [];
-    for (const src of sources) {
-        if (!src || typeof src !== 'object') continue;
-        const parsed = src.url ? extractDomainLabel(String(src.url).trim()) : null;
-        if (!parsed || seen.has(parsed.href)) continue;
-        seen.add(parsed.href);
-        const label = escapeHtml(parsed.domain);
-        const title = escapeHtml((src.title || parsed.domain).trim());
-        const href = escapeHtml(parsed.href);
-        pills.push(
-            `<a class="source-link-pill" href="${href}" target="_blank" rel="noopener noreferrer" title="${title}">${label}</a>`
-        );
-        if (pills.length >= 4) break;
+    const valid = sources.filter(s => s && typeof s === 'object');
+    if (valid.length === 0) return '';
+    const dots = valid.slice(0, 3).map((s, idx) => {
+        const meta = getSourceDisplayMeta(s, idx);
+        const cls = meta.isPdf ? 'doc' : 'web';
+        return `<span class="src-mini-avatar ${cls}" aria-hidden="true">${escapeHtml(meta.initial)}</span>`;
+    }).join('');
+    const countLabel = valid.length === 1 ? '1 source' : `${valid.length} sources`;
+    return `<button type="button" class="sources-summary-btn" aria-expanded="false"><span class="src-avatar-stack">${dots}</span><span>${countLabel}</span></button>`;
+}
+
+function renderSourcesDrawer(messageEl, sources, highlightIndices = null) {
+    const col = messageEl.querySelector('.assistant-content-col');
+    if (!col || !Array.isArray(sources) || sources.length === 0) return;
+
+    const existing = col.querySelector('.sources-drawer-panel');
+    const prevKey = existing?.dataset.filterKey || '';
+    const nextKey = Array.isArray(highlightIndices) ? highlightIndices.join(',') : 'all';
+    if (existing) {
+        existing.remove();
+        messageEl.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'false');
+        if (prevKey === nextKey) return;
     }
-    return pills.join('');
+
+    const indices = Array.isArray(highlightIndices) && highlightIndices.length
+        ? highlightIndices.filter(i => i >= 0 && i < sources.length)
+        : sources.map((_, idx) => idx);
+    if (indices.length === 0) return;
+
+    const cardsHtml = indices.map((idx) => {
+        const s = sources[idx];
+        const meta = getSourceDisplayMeta(s, idx);
+        const num = idx + 1;
+        const badgeCls = meta.isPdf ? 'doc' : 'web';
+        const titleNode = meta.href
+            ? `<a class="source-drawer-title" href="${escapeHtml(meta.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(meta.title)}</a>`
+            : `<span class="source-drawer-title">${escapeHtml(meta.title)}</span>`;
+        const snippetHtml = meta.snippet
+            ? `<p class="source-drawer-snippet">${escapeHtml(meta.snippet)}</p>`
+            : '';
+        return `
+            <div class="source-drawer-item">
+                <div class="source-drawer-head">
+                    <span class="source-drawer-num ${badgeCls}">${num}</span>
+                    <span class="source-drawer-domain">${escapeHtml(meta.domain)}</span>
+                </div>
+                ${titleNode}
+                ${snippetHtml}
+            </div>
+        `;
+    }).join('');
+
+    const panel = document.createElement('div');
+    panel.className = 'sources-drawer-panel';
+    panel.dataset.filterKey = nextKey;
+    panel.innerHTML = `
+        <div class="sources-drawer-bar">
+            <span>${indices.length === 1 ? 'Cited source' : `Sources (${indices.length})`}</span>
+            <button type="button" class="sources-drawer-close" aria-label="Close sources">${uiIcon('x', 'ui-icon-sm')}</button>
+        </div>
+        <div class="sources-drawer-list">${cardsHtml}</div>
+    `;
+    panel.querySelector('.sources-drawer-close')?.addEventListener('click', () => {
+        panel.remove();
+        messageEl.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'false');
+    });
+    col.appendChild(panel);
+    if (!highlightIndices) {
+        messageEl.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'true');
+    }
+}
+
+function hydrateInlineCitations(containerEl, sources) {
+    if (!containerEl || !Array.isArray(sources) || sources.length === 0) return;
+    const mdRoot = containerEl.querySelector('.md-body') || containerEl;
+    const walker = document.createTreeWalker(mdRoot, NodeFilter.SHOW_TEXT, null);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+        const parentTag = node.parentElement?.tagName;
+        if (!node.nodeValue || !/\[\d/.test(node.nodeValue)) continue;
+        if (parentTag === 'PRE' || parentTag === 'CODE' || parentTag === 'A' || parentTag === 'BUTTON') continue;
+        if (node.parentElement?.closest('pre, code, a, button, .cite-pill')) continue;
+        textNodes.push(node);
+    }
+
+    const groupRe = /((?:\[\s*\d+(?:\s*,\s*\d+)*\s*\](?:\s*(?=\[\s*\d))?)+)/g;
+    for (const txtNode of textNodes) {
+        const val = txtNode.nodeValue;
+        groupRe.lastIndex = 0;
+        let match;
+        let lastIdx = 0;
+        const frag = document.createDocumentFragment();
+        let replacedAny = false;
+
+        while ((match = groupRe.exec(val)) !== null) {
+            const nums = [];
+            const numMatches = match[0].match(/\d+/g) || [];
+            for (const rawNum of numMatches) {
+                const idx = parseInt(rawNum, 10) - 1;
+                if (idx >= 0 && idx < sources.length && !nums.includes(idx)) {
+                    nums.push(idx);
+                }
+            }
+            if (nums.length === 0) continue;
+
+            if (match.index > lastIdx) {
+                frag.appendChild(document.createTextNode(val.slice(lastIdx, match.index)));
+            }
+            const primary = getSourceDisplayMeta(sources[nums[0]], nums[0]);
+            if (nums.length === 1 && primary.href) {
+                const link = document.createElement('a');
+                link.className = 'cite-pill';
+                link.href = primary.href;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.title = primary.title;
+                link.innerHTML = `<span class="cite-pill-domain">${escapeHtml(primary.domain)}</span>`;
+                frag.appendChild(link);
+            } else {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'cite-pill cite-pill-group';
+                btn.dataset.citeIndices = nums.join(',');
+                btn.title = nums.map(i => getSourceDisplayMeta(sources[i], i).title).join(' · ');
+                const extra = nums.length > 1 ? `<span class="cite-pill-more">+${nums.length - 1}</span>` : '';
+                btn.innerHTML = `<span class="cite-pill-domain">${escapeHtml(primary.domain)}</span>${extra}`;
+                frag.appendChild(btn);
+            }
+            lastIdx = match.index + match[0].length;
+            replacedAny = true;
+        }
+        if (replacedAny) {
+            if (lastIdx < val.length) {
+                frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+            }
+            txtNode.parentNode?.replaceChild(frag, txtNode);
+        }
+    }
 }
 
 function inferSearchTypeFromSources(sources) {
@@ -675,8 +813,8 @@ function buildSourceBadge(searchTypeUsed, routingMeta = null, sources = null) {
             baseBadges = '';
         }
     }
-    const sourceLinks = buildSourceLinksHtml(sources);
-    return `${baseBadges}${sourceLinks}${buildTelemetryChips(routingMeta)}`;
+    const sourcesBtn = buildSourcesDrawerBtnHtml(sources);
+    return `${baseBadges}${sourcesBtn}${buildTelemetryChips(routingMeta)}`;
 }
 
 function buildAssistantActionBar() {
@@ -744,6 +882,7 @@ async function buildMessageElement(role, content, filename = null, searchTypeUse
             const sourceBadge = buildSourceBadge(resolvedType, null, sources);
             const actionBar = buildAssistantActionBar();
 
+            messageDiv._sourcesList = Array.isArray(sources) ? sources : [];
             messageDiv.innerHTML = `
                 <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
                 <div class="message-content assistant-content-col">
@@ -754,6 +893,9 @@ async function buildMessageElement(role, content, filename = null, searchTypeUse
                     </div>
                 </div>
             `;
+            if (!isCasual) {
+                hydrateInlineCitations(messageDiv, messageDiv._sourcesList);
+            }
         }
 
         bindAssistantActions(messageDiv, finalContent);
@@ -774,6 +916,20 @@ async function addMessageToChat(role, content, filename = null, searchTypeUsed =
 
 function bindAssistantActions(messageEl, rawText) {
     const footerRow = messageEl.querySelector('.assistant-footer-row');
+    messageEl.querySelector('.sources-summary-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        renderSourcesDrawer(messageEl, messageEl._sourcesList || []);
+    });
+    messageEl.querySelectorAll('.cite-pill-group').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idxs = (btn.dataset.citeIndices || '')
+                .split(',')
+                .map(n => parseInt(n, 10))
+                .filter(n => !Number.isNaN(n));
+            renderSourcesDrawer(messageEl, messageEl._sourcesList || [], idxs.length ? idxs : null);
+        });
+    });
     const copyBtn = messageEl.querySelector('.copy-msg-btn');
     if (copyBtn) {
         copyBtn.onclick = async () => {
@@ -930,7 +1086,8 @@ function createStreamingAssistantMessage(initialMode = null) {
     return {
         messageEl: messageDiv,
         updateSourceBadge(searchType, routingMeta = null, sources = null) {
-            badgeContainer.innerHTML = buildSourceBadge(searchType, routingMeta, sources);
+            if (Array.isArray(sources)) messageDiv._sourcesList = sources;
+            badgeContainer.innerHTML = buildSourceBadge(searchType, routingMeta, messageDiv._sourcesList || sources);
         },
         appendToken(token) {
             if (renderedAts || !token) return;
@@ -973,7 +1130,12 @@ function createStreamingAssistantMessage(initialMode = null) {
                     bodyDiv.innerHTML = await renderMarkdown(displayClean);
                     setTimeout(() => addCopyButtonsToCodeBlocks(), 80);
                 }
-                badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta, sources);
+                if (Array.isArray(sources)) messageDiv._sourcesList = sources;
+                const effectiveSources = messageDiv._sourcesList || sources || [];
+                if (!isCasual) {
+                    hydrateInlineCitations(bodyDiv, effectiveSources);
+                }
+                badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta, effectiveSources);
                 actionContainer.innerHTML = buildAssistantActionBar();
                 bindAssistantActions(messageDiv, effectiveText);
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;

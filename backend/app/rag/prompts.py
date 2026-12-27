@@ -159,8 +159,9 @@ INTENT_STYLE_PROFILES: Dict[str, Dict[str, object]] = {
         ),
         "formatting": (
             "Lead directly with a crisp 2–3 sentence answer. Vary structure naturally—use clean prose, compact "
-            "bullets, or numbered points rather than repeating '**Label:** paragraph' on every bullet, cite key "
-            "claims inline with markdown links [Source](url) when source URLs exist, and never use single # headings."
+            "bullets, or numbered points rather than repeating '**Label:** paragraph' on every bullet. Cite facts "
+            "inline using ONLY short bracket markers matching the numbered web sources (e.g. `[1]` or `[1][2]`) "
+            "instead of raw URLs or domain names, and never use single # headings."
         ),
     },
     "web_compare": {
@@ -170,9 +171,9 @@ INTENT_STYLE_PROFILES: Dict[str, Dict[str, object]] = {
             "Crisp, objective research analyst highlighting real distinctions cleanly from verified sources."
         ),
         "formatting": (
-            "Open with a 2-sentence overview, present a clean Markdown comparison table "
-            "(| Dimension | Option A | Option B |), follow with 2–3 concise takeaways or nuances, and cite "
-            "key facts inline with markdown links [Source](url) when URLs are provided. Never use single # headings."
+            "Open with a 2-sentence overview, immediately present a clean Markdown comparison table "
+            "(| Feature | Option A | Option B |), follow with 2–3 concise takeaways or caveats, and cite "
+            "facts inline using ONLY short bracket markers like `[1]` or `[1][2]`. Never use single # headings."
         ),
     },
     "hybrid_rag_web": {
@@ -509,9 +510,11 @@ Answer:"""
             if pdf_sources else f"FROM WEB SEARCH (Retrieved UTC {today_utc}):"
         )
         context_parts.append(label)
+        base_idx = len(pdf_sources[:3]) if pdf_sources else 0
         for i, s in enumerate(web_sources[:4], 1):
+            cite_num = base_idx + i
             content = (s.get("content") or "")[:1600]
-            title = (s.get("title") or f"Source {i}").strip()
+            title = (s.get("title") or f"Source {cite_num}").strip()
             url = (s.get("url") or "").strip()
             pub = (s.get("published_date") or "").strip()
             domain = ""
@@ -520,14 +523,10 @@ Answer:"""
                     domain = urlparse(url).netloc.removeprefix("www.")
                 except Exception:
                     domain = ""
-            header_bits = [title]
-            if domain:
-                header_bits.append(domain)
-            if pub:
-                header_bits.append(f"published {pub}")
-            if url:
-                header_bits.append(url)
-            context_parts.append(f"[Web {i}: {' | '.join(header_bits)}]\n{content}")
+            meta_bits = [b for b in (domain, f"published {pub}" if pub else "") if b]
+            meta_str = f" ({', '.join(meta_bits)})" if meta_bits else ""
+            url_line = f"\nURL: {url}" if url else ""
+            context_parts.append(f"[{cite_num}] {title}{meta_str}{url_line}\n{content}")
 
     doc_context = "\n\n---\n\n".join(context_parts)
     style_key, profile = resolve_intent_style(
@@ -578,6 +577,13 @@ Answer:"""
             if (pdf_sources and web_sources)
             else "3. If both document and web sources are present, clearly integrate internal evidence with external findings"
         )
+        is_compare = bool(_COMPARE_CUE_RE.search(question or ""))
+        compare_structure = (
+            "Start with a crisp 2-sentence overview, place a clear Markdown comparison table near the top, "
+            "and follow with brief Trade-offs & Key Takeaways (avoid long multi-page headings). "
+            if is_compare
+            else "Organize cleanly with concise ## sections, trade-offs, and key takeaways. "
+        )
         prompt = f"""{context_section}RESEARCH EVIDENCE:
 
 {doc_context}
@@ -585,8 +591,8 @@ Answer:"""
 Research Question: "{question}"
 
 INSTRUCTIONS:
-1. Conduct a thorough, structured synthesis across all evidence above
-2. Evaluate trade-offs, nuances, supporting metrics, and potential gaps or caveats
+1. Conduct a clear, accurate synthesis grounded strictly in the retrieved sources above—never guess career transitions, employers, dates, or stats not supported by the sources
+2. {compare_structure}Cite web sources inline using short bracket numbers (`[1]` or `[1][2]`) matching the numbered sources above—never invent URLs or domain names in prose
 {hybrid_rule}
 4. Do NOT fabricate facts or citations beyond the provided sources
 
@@ -649,7 +655,7 @@ User asked: "{question}"
 INSTRUCTIONS:
 1. Answer thoroughly and accurately using the sources above—anchor every job title, organization, founder/employer claim, date, and statistic strictly in the retrieved evidence (never guess or backfill career timelines from memory)
 2. Synthesize and paraphrase facts naturally in your own original wording — NEVER copy source or web snippets verbatim
-3. When web source URLs are listed above, cite key facts inline with clean markdown links like `[Domain](url)` — never invent or alter URLs
+3. When numbered web sources (`[1]`, `[2]`, ...) are provided above, cite key facts inline with short bracket markers like `[1]` or `[1][2]` right at the end of claims — never output raw URLs or standalone domain strings in prose, and never invent source numbers
 4. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
 5. Resolve pronouns and follow-up references from conversation context without repeating earlier small-talk/mood callbacks
 6. Only add a brief 1-sentence follow-up question if there is a genuinely useful next direction

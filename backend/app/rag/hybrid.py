@@ -1,10 +1,12 @@
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import re
 import time
 from typing import Any, Dict, List, Optional, AsyncGenerator
+from urllib.parse import urlparse
 
 import httpx
 
@@ -1312,6 +1314,7 @@ def _make_cached_retrievers(
     *,
     incognito: bool,
     retrieval_hits: List[str],
+    web_search_depth: str = "basic",
 ):
     """Build SHA-256 RetrievalCache-backed wrappers for RAG, GraphRAG, Full-Doc, and Web."""
     mgr = get_cache_manager()
@@ -1344,13 +1347,22 @@ def _make_cached_retrievers(
             retrieval_hits.append("graph_rag")
         return res
 
-    def _web(query: str, top_k: int = 3):
+    def _fetch_web(query: str, top_k: int):
+        try:
+            params = inspect.signature(search_open_domain).parameters
+            if "search_depth" in params and web_search_depth == "advanced":
+                return search_open_domain(query, top_k=top_k, search_depth="advanced")
+        except Exception:
+            pass
+        return search_open_domain(query, top_k=top_k)
+
+    def _web(query: str, top_k: int = 5):
         res, hit = mgr.cached_retrieve(
             retriever="open_web",
             query=query,
             top_k=top_k,
             incognito=incognito,
-            fetch_fn=lambda: search_open_domain(query, top_k=top_k),
+            fetch_fn=lambda: _fetch_web(query, top_k),
         )
         if hit:
             retrieval_hits.append("open_web")
@@ -1779,6 +1791,81 @@ def _dedupe_sources(sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return unique
 
 
+_LOW_SIGNAL_WEB_DOMAINS = frozenset({
+    "askfuzz.ai",
+    "veoaifree.com",
+    "edgepedia.org",
+    "layer3labs.io",
+    "metadesignsolutions.com",
+})
+
+_HIGH_AUTHORITY_DOMAINS = (
+    "wikipedia.org",
+    "arxiv.org",
+    "github.com",
+    "huggingface.co",
+    "openai.com",
+    "anthropic.com",
+    "reuters.com",
+    "techcrunch.com",
+    "bloomberg.com",
+    "apnews.com",
+    "bbc.com",
+    "nytimes.com",
+    "karpathy.ai",
+    "eurekalabs.ai",
+    "ssi.inc",
+    "pytorch.org",
+    "python.org",
+    "stanford.edu",
+    "mit.edu",
+)
+
+_ADVANCED_WEB_QUERY_RE = re.compile(
+    r"\b(?:who\s+is|currently|current|compare|comparison|versus|vs\.?|difference\s+between|benchmark)\b",
+    re.IGNORECASE,
+)
+
+
+def _rank_web_sources_locally(query: str, sources: List[Dict[str, Any]], top_n: int = 4) -> List[Dict[str, Any]]:
+    """
+    Fast local ranking for Tavily web snippets (avoids an extra Cohere network hop on web search)
+    while filtering low-credibility AI-aggregator domains and boosting authoritative sources.
+    """
+    if not sources:
+        return []
+    q_terms = {w for w in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
+    scored: List[tuple[float, Dict[str, Any]]] = []
+    for idx, src in enumerate(sources):
+        url = str(src.get("url") or "").strip()
+        host = ""
+        if url:
+            try:
+                host = urlparse(url).netloc.lower().removeprefix("www.")
+            except Exception:
+                host = ""
+        if host and any(host == bad or host.endswith(f".{bad}") for bad in _LOW_SIGNAL_WEB_DOMAINS):
+            continue
+
+        base_score = float(src.get("score") or src.get("similarity") or max(0.2, 0.9 - idx * 0.08))
+        authority_bonus = 0.0
+        if host.endswith(".edu") or host.endswith(".gov"):
+            authority_bonus += 0.25
+        elif any(host == auth or host.endswith(f".{auth}") for auth in _HIGH_AUTHORITY_DOMAINS):
+            authority_bonus += 0.20
+
+        txt = f"{src.get('title') or ''} {src.get('content') or ''}".lower()
+        overlap = sum(1 for t in q_terms if t in txt)
+        lexical_bonus = min(0.20, overlap * 0.03)
+        scored.append((base_score + authority_bonus + lexical_bonus, src))
+
+    # If all results were filtered out, preserve original slice safely
+    if not scored:
+        return sources[:top_n]
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in scored[:top_n]]
+
+
 def rerank_with_cohere(query: str, sources: List[Dict[str, Any]], top_n: int = 5) -> List[Dict[str, Any]]:
     api_key = getattr(Config, "COHERE_API_KEY", None) or os.getenv("COHERE_API_KEY")
     if not api_key or len(sources) <= 1:
@@ -1954,9 +2041,15 @@ async def hybrid_search_stream(
     # ── Step 1c: SHA-256 Direct & Semantic Cache Lookup (skipped in incognito & identity/ATS) ──
     cache_mgr = get_cache_manager()
     retrieval_cache_hits: List[str] = []
+    web_depth = (
+        "advanced"
+        if (decision.intent == IntentClass.DEEP_RESEARCH or _ADVANCED_WEB_QUERY_RE.search(rewritten_query or question))
+        else "basic"
+    )
     cached_closed_search, cached_graph_search, cached_open_search, cached_full_doc = _make_cached_retrievers(
         incognito=decision.incognito,
         retrieval_hits=retrieval_cache_hits,
+        web_search_depth=web_depth,
     )
 
     cached, hit_type, cache_key = cache_mgr.lookup_response(
@@ -2335,22 +2428,20 @@ async def hybrid_search_stream(
             expand_chunk_neighbors, closed_sources, user_id, max_expand_chunks=5, window=1, max_chars_per_chunk=2200
         )
 
-    if len(open_sources) > 1:
+    if open_sources:
         open_sources = _dedupe_sources(open_sources)
-        open_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, open_sources, top_n=min(4, len(open_sources)))
-    else:
-        open_sources = open_sources[:4]
+        open_sources = _rank_web_sources_locally(rewritten_query, open_sources, top_n=4)
 
     # Build UI response sources preserving document citations alongside web citations
     response_sources = []
-    ui_pick = (closed_sources[:3] + open_sources[:3]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:5])
+    ui_pick = (closed_sources[:3] + open_sources[:4]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:5])
     for s in ui_pick[:6]:
         is_pdf = s.get("source_type") == "PDF Document"
         name = (s.get("filename") or "PDF")[:64] if is_pdf else (s.get("title") or "Web")[:72]
         response_sources.append({
             "type": s.get("source_type"),
             "title": name,
-            "content": (s.get("content") or "")[:200],
+            "content": (s.get("content") or "")[:240],
             "url": s.get("url", ""),
         })
 
