@@ -223,7 +223,9 @@ const UI_ICONS = {
     'x': '<path d="M18 6 6 18M6 6l12 12"/>',
     'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
-    'moon': '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+    'moon': '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+    'file-plus': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 18v-6"/><path d="M9 15h6"/>'
 };
 
 function uiIcon(name, extraClass = '') {
@@ -862,8 +864,9 @@ function buildSourceBadge(searchTypeUsed, routingMeta = null, sources = null) {
 function buildAssistantActionBar() {
     return `
         <div class="msg-actions-group">
-            <button type="button" class="msg-action-icon-btn copy-msg-btn" aria-label="Copy response">${uiIcon('copy')}</button>
-            <button type="button" class="msg-action-icon-btn tts-msg-btn" aria-label="Read aloud">${uiIcon('volume')}</button>
+            <button type="button" class="msg-action-icon-btn copy-msg-btn" aria-label="Copy response" title="Copy response">${uiIcon('copy')}</button>
+            <button type="button" class="msg-action-icon-btn tts-msg-btn" aria-label="Read aloud" title="Read aloud">${uiIcon('volume')}</button>
+            <button type="button" class="msg-action-icon-btn save-report-btn" aria-label="Save as PDF or DOCX report" title="Save as report">${uiIcon('file-plus')}</button>
             <button type="button" class="msg-action-icon-btn thumbs-up-btn" aria-label="Helpful" aria-pressed="false">${uiIcon('thumbs-up')}</button>
             <button type="button" class="msg-action-icon-btn thumbs-down-btn" aria-label="Not helpful" aria-pressed="false">${uiIcon('thumbs-down')}</button>
         </div>
@@ -1009,6 +1012,22 @@ function bindAssistantActions(messageEl, rawText) {
         };
     }
 
+    const saveReportBtn = messageEl.querySelector('.save-report-btn');
+    if (saveReportBtn) {
+        saveReportBtn.onclick = () => {
+            const firstHeading = (rawText || '').match(/^#{1,3}\s+(.+)$/m)?.[1];
+            const chatTitle = chatTitleSpan?.innerText && chatTitleSpan.innerText !== 'New chat' && chatTitleSpan.innerText !== 'Library'
+                ? chatTitleSpan.innerText
+                : '';
+            openCreateReportModal({
+                title: (firstHeading || chatTitle || 'DualMind Report').replace(/[*_`]/g, '').trim(),
+                content: rawText,
+                sources: messageEl._sourcesList || [],
+                sessionId: currentSessionId,
+            });
+        };
+    }
+
     const upBtn = messageEl.querySelector('.thumbs-up-btn');
     const downBtn = messageEl.querySelector('.thumbs-down-btn');
     const syncFeedbackRow = () => {
@@ -1146,7 +1165,7 @@ function createStreamingAssistantMessage(initialMode = null) {
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         },
-        async finalize(finalText, searchTypeUsed, resumeData, routingMeta = null, sources = null) {
+        async finalize(finalText, searchTypeUsed, resumeData, routingMeta = null, sources = null, artifact = null) {
             if (rafTimer !== null) { cancelAnimationFrame(rafTimer); rafTimer = null; }
             if (pendingQueue) {
                 accumulatedText += pendingQueue;
@@ -1180,6 +1199,9 @@ function createStreamingAssistantMessage(initialMode = null) {
                 badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta, effectiveSources);
                 actionContainer.innerHTML = buildAssistantActionBar();
                 bindAssistantActions(messageDiv, effectiveText);
+                if (artifact && artifact.id) {
+                    appendArtifactBanner(messageDiv, artifact);
+                }
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
                 updateScrollBottomBtn();
                 return;
@@ -1187,6 +1209,9 @@ function createStreamingAssistantMessage(initialMode = null) {
 
             actionContainer.innerHTML = buildAssistantActionBar();
             bindAssistantActions(messageDiv, textToUse);
+            if (artifact && artifact.id) {
+                appendArtifactBanner(messageDiv, artifact);
+            }
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         }
@@ -1369,6 +1394,7 @@ async function sendMessage() {
         let streamStarted = false;
         let lastMetadata = null;
         let atsResult = null;
+        let createdArtifact = null;
         let fullAnswer = '';
         let streamErrorMsg = '';
         let receivedDone = false;
@@ -1439,6 +1465,7 @@ async function sendMessage() {
                         receivedDone = true;
                         if (event.full_answer) fullAnswer = event.full_answer;
                         if (event.resume_analysis) atsResult = event.resume_analysis;
+                        if (event.artifact) createdArtifact = event.artifact;
                         if (event.routing_metadata || event.sources || event.search_type_used) {
                             lastMetadata = {
                                 ...(lastMetadata || {}),
@@ -1493,7 +1520,8 @@ async function sendMessage() {
                 finalSearchType,
                 atsResult,
                 lastMetadata?.routing_metadata || null,
-                lastMetadata?.sources || null
+                lastMetadata?.sources || null,
+                createdArtifact
             );
         } else if (!streamStarted && currentSessionId === targetSessionId) {
             await addMessageToChat(
@@ -1594,6 +1622,7 @@ function scheduleSessionPrefetch(sessionId) {
 }
 
 async function loadSession(sessionId) {
+    closeLibraryView({ restoreTitle: false });
     if (sessionId === currentSessionId) return;
     if (activeSessionAbort) {
         activeSessionAbort.abort();
@@ -1996,6 +2025,7 @@ async function deleteSessionFromSidebar(sessionId) {
 }
 
 function startNewChat() {
+    closeLibraryView({ restoreTitle: false });
     if (activeSessionAbort) {
         activeSessionAbort.abort();
         activeSessionAbort = null;
@@ -2799,7 +2829,7 @@ function renderGoogleSignInButton(force = false) {
     googleBtnLastWidth = targetWidth;
     host.innerHTML = '';
     window.google.accounts.id.renderButton(host, {
-        theme: 'outline',
+        theme: getCurrentTheme() === 'dark' ? 'filled_black' : 'outline',
         size: 'large',
         type: 'standard',
         shape: 'rectangular',
@@ -2920,16 +2950,28 @@ async function initGoogleSignIn() {
         return true;
     };
 
-    const trySetup = (attemptsLeft = 180) => {
+    const trySetup = (attemptsLeft = 100) => {
         if (mountGsi()) return;
         if (attemptsLeft > 0) {
-            setTimeout(() => trySetup(attemptsLeft - 1), 40);
+            setTimeout(() => trySetup(attemptsLeft - 1), 50);
+        } else if (!window.google?.accounts?.id) {
+            // GSI script blocked or unreachable; hide placeholder instead of stalling on shimmer
+            section.classList.add('hidden');
         }
     };
 
+    const gsiScript = document.getElementById('googleGsiScript');
+    if (gsiScript && !gsiScript._dmBound) {
+        gsiScript._dmBound = true;
+        gsiScript.addEventListener('load', () => {
+            if (googleAuthClientId) mountGsi();
+        });
+        gsiScript.addEventListener('error', () => {
+            section.classList.add('hidden');
+        });
+    }
+
     if (googleAuthClientId && !mountGsi()) {
-        const gsiScript = document.getElementById('googleGsiScript');
-        gsiScript?.addEventListener('load', () => mountGsi(), { once: true });
         trySetup();
     }
 
@@ -2943,7 +2985,7 @@ async function initGoogleSignIn() {
         window.__googleConfigPromise = null;
 
         if (!cfg || !cfg.enabled || !cfg.client_id) {
-            if (!googleAuthClientId || (cfg && cfg.enabled === false)) {
+            if (!googleAuthClientId || !cfg || cfg.enabled === false) {
                 googleAuthClientId = null;
                 googleGsiInitialized = false;
                 try { localStorage.removeItem('dm_google_client_id'); } catch (_) {}
@@ -2953,19 +2995,20 @@ async function initGoogleSignIn() {
         }
 
         try { localStorage.setItem('dm_google_client_id', cfg.client_id); } catch (_) {}
-        if (googleAuthClientId !== cfg.client_id) {
-            googleAuthClientId = cfg.client_id;
-            googleGsiInitialized = false;
-            googleBtnLastWidth = 0;
+        const host = document.getElementById('googleSignInBtnHost');
+        if (googleAuthClientId !== cfg.client_id || (host && host.childElementCount === 0)) {
+            if (googleAuthClientId !== cfg.client_id) {
+                googleAuthClientId = cfg.client_id;
+                googleGsiInitialized = false;
+                googleBtnLastWidth = 0;
+            }
             section.classList.remove('hidden');
             if (!mountGsi()) {
-                const gsiScript = document.getElementById('googleGsiScript');
-                gsiScript?.addEventListener('load', () => mountGsi(), { once: true });
                 trySetup();
             }
         }
     } catch (_) {
-        if (!googleAuthClientId) {
+        if (!googleAuthClientId || !window.google?.accounts?.id) {
             section.classList.add('hidden');
         }
     }
@@ -2974,6 +3017,7 @@ async function initGoogleSignIn() {
 function doLogout() {
     clearAllSessionCaches();
     const savedClientId = googleAuthClientId || getCachedGoogleClientId();
+    const savedThemePref = getThemePreference();
     token = null;
     refreshToken = null;
     refreshInFlight = null;
@@ -2985,6 +3029,9 @@ function doLogout() {
     localStorage.clear();
     if (savedClientId) {
         try { localStorage.setItem('dm_google_client_id', savedClientId); } catch (_) {}
+    }
+    if (savedThemePref) {
+        try { localStorage.setItem('dm_theme', savedThemePref); } catch (_) {}
     }
     try {
         window.google?.accounts?.id?.disableAutoSelect?.();
@@ -3503,6 +3550,9 @@ function applyTheme(preference, { animate = true, persist = true } = {}) {
         try { localStorage.setItem('dm_theme', pref); } catch (_) {}
     }
     syncThemeControls(resolved, pref);
+    if (googleGsiInitialized && document.getElementById('loginPage')?.classList.contains('active')) {
+        renderGoogleSignInButton(true);
+    }
 }
 
 function toggleTheme() {
@@ -3626,6 +3676,7 @@ function setupEventListeners() {
 
     document.getElementById('railNewThreadBtn')?.addEventListener('click', startNewChat);
     document.getElementById('railHomeBtn')?.addEventListener('click', startNewChat);
+    document.getElementById('railLibraryBtn')?.addEventListener('click', openLibraryView);
 
     logoutBtn?.addEventListener('click', async () => {
         const confirmed = await showConfirmDialog('Sign out?', 'Are you sure you want to sign out of DualMind?', 'Sign Out', false);
@@ -3724,11 +3775,6 @@ function setupEventListeners() {
         exportBtn.setAttribute('aria-expanded', String(opening));
         if (opening) exportDropdown.querySelector('.dropdown-menu-item')?.focus();
     });
-    document.getElementById('exportMarkdownOption')?.addEventListener('click', () => {
-        exportDropdown?.classList.add('hidden');
-        exportBtn?.setAttribute('aria-expanded', 'false');
-        exportConversation();
-    });
     document.getElementById('exportCopyOption')?.addEventListener('click', () => {
         exportDropdown?.classList.add('hidden');
         exportBtn?.setAttribute('aria-expanded', 'false');
@@ -3761,11 +3807,6 @@ function setupEventListeners() {
         overflowBtn?.setAttribute('aria-expanded', 'false');
         document.getElementById('memoryConsoleBtn')?.click();
     });
-    document.getElementById('mobileExportMdBtn')?.addEventListener('click', () => {
-        overflowMenu?.classList.add('hidden');
-        overflowBtn?.setAttribute('aria-expanded', 'false');
-        exportConversation();
-    });
     document.getElementById('mobileExportCopyBtn')?.addEventListener('click', () => {
         overflowMenu?.classList.add('hidden');
         overflowBtn?.setAttribute('aria-expanded', 'false');
@@ -3777,7 +3818,8 @@ function setupEventListeners() {
         window.print();
     });
 
-    // Settings Modal & Enterprise Memory Diary, Telemetry & Privacy Console
+    // Library, Settings Modal & Enterprise Memory Diary, Telemetry & Privacy Console
+    initLibraryWorkspace();
     initSettingsModal();
     initEnterpriseConsole();
 
@@ -3856,6 +3898,11 @@ function setupEventListeners() {
             const settingsModal = document.getElementById('settingsModal');
             if (settingsModal && !settingsModal.classList.contains('hidden')) {
                 settingsModal.classList.add('hidden');
+                restoreFocusAfterModal();
+            }
+            const reportModal = document.getElementById('createReportModal');
+            if (reportModal && !reportModal.classList.contains('hidden')) {
+                reportModal.classList.add('hidden');
                 restoreFocusAfterModal();
             }
             modelMenu?.classList.add('hidden');
@@ -4019,6 +4066,479 @@ function initEnterpriseConsole() {
             }
         } catch (err) {
             showToast('Unable to reach server', 'error');
+        }
+    });
+}
+
+
+// ============================================================================
+// LIBRARY WORKSPACE (Artifacts + Your Files) & REPORT CREATION
+// ============================================================================
+let libraryState = {
+    files: [],
+    artifacts: [],
+    filter: 'all',
+    search: '',
+    loading: false,
+};
+let pendingReportDraft = null;
+let selectedReportFormat = 'pdf';
+
+function formatBytes(bytes) {
+    if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '';
+    const n = Number(bytes);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatLibraryDate(isoStr) {
+    if (!isoStr) return '';
+    try {
+        const dt = new Date(isoStr);
+        if (Number.isNaN(dt.getTime())) return '';
+        return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    } catch (_) {
+        return '';
+    }
+}
+
+async function downloadAuthenticatedResource(url, fallbackFilename = 'download') {
+    if (!token || token === 'demo_token') {
+        showToast('Sign in to download files', 'info');
+        return;
+    }
+    try {
+        const res = await authFetch(url);
+        if (res.status === 401) { doLogout(); return; }
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.detail || 'Download failed', 'error');
+            return;
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get('Content-Disposition') || '';
+        const match = disp.match(/filename\*?=(?:UTF-8''|")?([^";\n]+)"?/i);
+        const filename = match && match[1] ? decodeURIComponent(match[1].trim()) : fallbackFilename;
+
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+        showToast(`Downloading ${filename}`, 'success', 2000);
+    } catch (err) {
+        console.error('Download error:', err);
+        showToast('Unable to download file right now', 'error');
+    }
+}
+
+function appendArtifactBanner(messageEl, artifact) {
+    if (!messageEl || !artifact || !artifact.id) return;
+    const col = messageEl.querySelector('.assistant-content-col');
+    const footer = messageEl.querySelector('.assistant-footer-row');
+    if (!col) return;
+    col.querySelector('.artifact-inline-banner')?.remove();
+
+    const fmt = String(artifact.format || 'pdf').toUpperCase();
+    const banner = document.createElement('div');
+    banner.className = 'artifact-inline-banner';
+    banner.innerHTML = `
+        <div class="artifact-inline-info">
+            <span class="lib-ext-badge ext-${escapeHtml(fmt.toLowerCase())}">${escapeHtml(fmt)}</span>
+            <div class="artifact-inline-text">
+                <strong>${escapeHtml(artifact.title || 'DualMind Report')}</strong>
+                <span>Saved to Library &rsaquo; Artifacts${artifact.size_bytes ? ` · ${escapeHtml(formatBytes(artifact.size_bytes))}` : ''}</span>
+            </div>
+        </div>
+        <div class="artifact-inline-actions">
+            <button type="button" class="library-dl-btn inline-art-dl">${uiIcon('download', 'ui-icon-sm')}<span>Download</span></button>
+            <button type="button" class="btn-secondary inline-art-lib">Library</button>
+        </div>
+    `;
+    banner.querySelector('.inline-art-dl')?.addEventListener('click', () => {
+        downloadAuthenticatedResource(
+            `${API_URL}/library/artifacts/${encodeURIComponent(artifact.id)}/download`,
+            artifact.filename || `report.${fmt.toLowerCase()}`
+        );
+    });
+    banner.querySelector('.inline-art-lib')?.addEventListener('click', () => {
+        openLibraryView();
+    });
+    if (footer) {
+        col.insertBefore(banner, footer);
+    } else {
+        col.appendChild(banner);
+    }
+}
+
+function syncNavRailActiveState(mode) {
+    document.getElementById('railHomeBtn')?.classList.toggle('active', mode === 'home');
+    document.getElementById('railLibraryBtn')?.classList.toggle('active', mode === 'library');
+}
+
+function openLibraryView() {
+    const libraryView = document.getElementById('libraryView');
+    const chatStage = document.getElementById('chatStageScroll');
+    if (!libraryView || !chatStage) return;
+
+    chatStage.classList.add('hidden');
+    libraryView.classList.remove('hidden');
+    if (chatTitleSpan) chatTitleSpan.innerText = 'Library';
+    syncNavRailActiveState('library');
+    document.querySelectorAll('.session-item.active').forEach(el => el.classList.remove('active'));
+    closeMobileSidebar();
+    loadLibraryData();
+}
+
+function closeLibraryView({ restoreTitle = true } = {}) {
+    const libraryView = document.getElementById('libraryView');
+    const chatStage = document.getElementById('chatStageScroll');
+    if (!libraryView || !chatStage) return;
+    const wasOpen = !libraryView.classList.contains('hidden');
+    libraryView.classList.add('hidden');
+    chatStage.classList.remove('hidden');
+
+    if (currentSessionId) {
+        syncNavRailActiveState('chat');
+        if (wasOpen && restoreTitle && chatTitleSpan) {
+            const activeSess = (allSessions || []).find(s => s.id === currentSessionId);
+            chatTitleSpan.innerText = activeSess?.title || 'Chat';
+        }
+    } else {
+        syncNavRailActiveState('home');
+        if (wasOpen && restoreTitle && chatTitleSpan) {
+            chatTitleSpan.innerText = 'New chat';
+        }
+    }
+}
+
+async function loadLibraryData() {
+    if (!token) return;
+    if (token === 'demo_token') {
+        libraryState.files = [
+            { id: 'demo_1', filename: 'virat_kohli_bio.pdf', extension: 'PDF', chunk_count: 14, size_bytes: 245760, has_original: false, uploaded_at: new Date().toISOString() }
+        ];
+        libraryState.artifacts = [];
+        renderLibraryView();
+        return;
+    }
+
+    libraryState.loading = true;
+    renderLibraryView();
+    try {
+        const res = await authFetch(`${API_URL}/library`);
+        if (res.status === 401) { doLogout(); return; }
+        if (!res.ok) throw new Error('Failed to load library');
+        const data = await res.json();
+        libraryState.files = Array.isArray(data.files) ? data.files : [];
+        libraryState.artifacts = Array.isArray(data.artifacts) ? data.artifacts : [];
+    } catch (err) {
+        console.error('Library load error:', err);
+        showToast('Could not load Library items', 'error');
+    } finally {
+        libraryState.loading = false;
+        renderLibraryView();
+    }
+}
+
+function renderLibraryView() {
+    const artifactsList = document.getElementById('libraryArtifactsList');
+    const filesList = document.getElementById('libraryFilesList');
+    const artifactsSec = document.getElementById('libraryArtifactsSection');
+    const filesSec = document.getElementById('libraryFilesSection');
+    if (!artifactsList || !filesList) return;
+
+    const query = libraryState.search.trim().toLowerCase();
+    const filteredArtifacts = libraryState.artifacts.filter(item => {
+        if (!query) return true;
+        return String(item.title || '').toLowerCase().includes(query)
+            || String(item.filename || '').toLowerCase().includes(query)
+            || String(item.format || '').toLowerCase().includes(query);
+    });
+    const filteredFiles = libraryState.files.filter(item => {
+        if (!query) return true;
+        return String(item.filename || '').toLowerCase().includes(query)
+            || String(item.extension || '').toLowerCase().includes(query);
+    });
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setTxt('libCountArtifacts', filteredArtifacts.length);
+    setTxt('libCountFiles', filteredFiles.length);
+    setTxt('libCountAll', filteredArtifacts.length + filteredFiles.length);
+    setTxt('libArtifactsMeta', `${filteredArtifacts.length} ${filteredArtifacts.length === 1 ? 'report' : 'reports'}`);
+    setTxt('libFilesMeta', `${filteredFiles.length} ${filteredFiles.length === 1 ? 'file' : 'files'}`);
+
+    artifactsSec?.classList.toggle('hidden', libraryState.filter === 'files');
+    filesSec?.classList.toggle('hidden', libraryState.filter === 'artifacts');
+
+    if (libraryState.loading && libraryState.artifacts.length === 0 && libraryState.files.length === 0) {
+        const skel = '<div class="library-empty-card">Loading workspace library…</div>';
+        artifactsList.innerHTML = skel;
+        filesList.innerHTML = skel;
+        return;
+    }
+
+    if (filteredArtifacts.length === 0) {
+        artifactsList.innerHTML = `<div class="library-empty-card">${
+            query
+                ? 'No artifacts match your search.'
+                : 'No artifacts yet. Ask DualMind to create a PDF or DOCX report, or click the report button on any response.'
+        }</div>`;
+    } else {
+        artifactsList.innerHTML = filteredArtifacts.map(art => {
+            const fmt = String(art.format || 'pdf').toUpperCase();
+            const extCls = `ext-${fmt.toLowerCase()}`;
+            const sizeTxt = formatBytes(art.size_bytes);
+            const dateTxt = formatLibraryDate(art.created_at);
+            const metaParts = [
+                `<span class="library-meta-pill">${escapeHtml(fmt)} Report</span>`,
+                sizeTxt ? `<span>${escapeHtml(sizeTxt)}</span>` : '',
+                dateTxt ? `<span>${escapeHtml(dateTxt)}</span>` : '',
+            ].filter(Boolean).join('');
+
+            return `
+                <article class="library-card" data-artifact-id="${escapeHtml(art.id)}">
+                    <div class="library-card-main">
+                        <span class="lib-ext-badge ${escapeHtml(extCls)}">${escapeHtml(fmt)}</span>
+                        <div class="library-card-body">
+                            <div class="library-card-title">${escapeHtml(art.title || art.filename || 'Report')}</div>
+                            ${art.preview ? `<p class="library-card-preview">${escapeHtml(art.preview)}</p>` : ''}
+                            <div class="library-card-meta">${metaParts}</div>
+                        </div>
+                    </div>
+                    <div class="library-card-actions">
+                        <button type="button" class="library-dl-btn" data-dl-artifact="${escapeHtml(art.id)}" data-dl-name="${escapeHtml(art.filename || 'report')}">
+                            ${uiIcon('download', 'ui-icon-sm')}<span>Download</span>
+                        </button>
+                        <button type="button" class="library-del-btn" data-del-artifact="${escapeHtml(art.id)}" aria-label="Delete artifact" title="Delete artifact">
+                            ${uiIcon('trash', 'ui-icon-sm')}
+                        </button>
+                    </div>
+                </article>
+            `;
+        }).join('');
+    }
+
+    if (filteredFiles.length === 0) {
+        filesList.innerHTML = `<div class="library-empty-card">${
+            query
+                ? 'No uploaded files match your search.'
+                : 'No uploaded files yet. Attach a PDF, Office document, or text file in any chat to see it here.'
+        }</div>`;
+    } else {
+        filesList.innerHTML = filteredFiles.map(file => {
+            const ext = String(file.extension || 'FILE').toUpperCase();
+            const extCls = `ext-${ext.toLowerCase()}`;
+            const sizeTxt = formatBytes(file.size_bytes);
+            const dateTxt = formatLibraryDate(file.uploaded_at);
+            const chunksTxt = file.chunk_count ? `${file.chunk_count} chunks` : '';
+            const availabilityTag = file.has_original
+                ? '<span class="library-meta-pill">Original</span>'
+                : '<span class="library-meta-pill">Extracted text</span>';
+            const metaParts = [
+                availabilityTag,
+                sizeTxt ? `<span>${escapeHtml(sizeTxt)}</span>` : '',
+                chunksTxt ? `<span>${escapeHtml(chunksTxt)}</span>` : '',
+                dateTxt ? `<span>${escapeHtml(dateTxt)}</span>` : '',
+            ].filter(Boolean).join('');
+
+            return `
+                <article class="library-card" data-file-id="${escapeHtml(file.id)}">
+                    <div class="library-card-main">
+                        <span class="lib-ext-badge ${escapeHtml(extCls)}">${escapeHtml(ext.slice(0, 5))}</span>
+                        <div class="library-card-body">
+                            <div class="library-card-title">${escapeHtml(file.filename)}</div>
+                            <div class="library-card-meta">${metaParts}</div>
+                        </div>
+                    </div>
+                    <div class="library-card-actions">
+                        <button type="button" class="library-dl-btn" data-dl-file="${escapeHtml(file.id)}" data-dl-name="${escapeHtml(file.filename)}">
+                            ${uiIcon('download', 'ui-icon-sm')}<span>Download</span>
+                        </button>
+                        <button type="button" class="library-del-btn" data-del-file="${escapeHtml(file.filename)}" aria-label="Delete uploaded file" title="Delete file">
+                            ${uiIcon('trash', 'ui-icon-sm')}
+                        </button>
+                    </div>
+                </article>
+            `;
+        }).join('');
+    }
+
+    artifactsList.querySelectorAll('[data-dl-artifact]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const artId = btn.dataset.dlArtifact;
+            const fname = btn.dataset.dlName || 'report';
+            downloadAuthenticatedResource(`${API_URL}/library/artifacts/${encodeURIComponent(artId)}/download`, fname);
+        });
+    });
+
+    artifactsList.querySelectorAll('[data-del-artifact]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const artId = btn.dataset.delArtifact;
+            const confirmed = await showConfirmDialog('Delete artifact?', 'Remove this generated report from your Library?', 'Delete', true);
+            if (!confirmed) return;
+            try {
+                const res = await authFetch(`${API_URL}/library/artifacts/${encodeURIComponent(artId)}`, { method: 'DELETE' });
+                if (res.ok) {
+                    libraryState.artifacts = libraryState.artifacts.filter(a => a.id !== artId);
+                    renderLibraryView();
+                    showToast('Artifact deleted', 'success', 2000);
+                } else {
+                    showToast('Could not delete artifact', 'error');
+                }
+            } catch (_) {
+                showToast('Unable to reach server', 'error');
+            }
+        });
+    });
+
+    filesList.querySelectorAll('[data-dl-file]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const docId = btn.dataset.dlFile;
+            const fname = btn.dataset.dlName || 'document';
+            downloadAuthenticatedResource(`${API_URL}/library/files/${encodeURIComponent(docId)}/download`, fname);
+        });
+    });
+
+    filesList.querySelectorAll('[data-del-file]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const fname = btn.dataset.delFile;
+            const confirmed = await showConfirmDialog('Delete uploaded file?', `Permanently delete "${fname}" and its indexed chunks?`, 'Delete', true);
+            if (!confirmed) return;
+            try {
+                const res = await authFetch(`${API_URL}/documents/${encodeURIComponent(fname)}`, { method: 'DELETE' });
+                if (res.ok) {
+                    libraryState.files = libraryState.files.filter(f => f.filename !== fname);
+                    currentSessionDocuments = (currentSessionDocuments || []).filter(n => n !== fname);
+                    renderLibraryView();
+                    showToast('File deleted', 'success', 2000);
+                } else {
+                    showToast('Could not delete file', 'error');
+                }
+            } catch (_) {
+                showToast('Unable to reach server', 'error');
+            }
+        });
+    });
+}
+
+function openCreateReportModal(draft) {
+    const modal = document.getElementById('createReportModal');
+    const titleInput = document.getElementById('reportTitleInput');
+    if (!modal || !draft || !draft.content || !draft.content.trim()) {
+        showToast('Open a chat response first to save it as a PDF or DOCX report', 'info', 2800);
+        return;
+    }
+    pendingReportDraft = draft;
+    selectedReportFormat = 'pdf';
+    if (titleInput) titleInput.value = (draft.title || 'DualMind Report').slice(0, 140);
+    modal.querySelectorAll('[data-report-format]').forEach(card => {
+        const active = card.dataset.reportFormat === selectedReportFormat;
+        card.classList.toggle('active', active);
+        card.setAttribute('aria-checked', String(active));
+    });
+    modal.classList.remove('hidden');
+    activateModalFocusTrap(modal, titleInput);
+}
+
+function initLibraryWorkspace() {
+    document.getElementById('libraryRefreshBtn')?.addEventListener('click', loadLibraryData);
+    document.getElementById('librarySearchInput')?.addEventListener('input', (e) => {
+        libraryState.search = e.target.value || '';
+        renderLibraryView();
+    });
+    document.querySelectorAll('#libraryFilterBar [data-lib-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            libraryState.filter = btn.dataset.libFilter || 'all';
+            document.querySelectorAll('#libraryFilterBar [data-lib-filter]').forEach(b => {
+                const active = b === btn;
+                b.classList.toggle('active', active);
+                b.setAttribute('aria-selected', String(active));
+            });
+            renderLibraryView();
+        });
+    });
+
+    document.getElementById('libraryCreateReportBtn')?.addEventListener('click', () => {
+        const assistantNodes = [...(messagesDiv?.querySelectorAll('.message-row.assistant .md-body') || [])];
+        const combined = assistantNodes
+            .map(el => (el.innerText || '').trim())
+            .filter(Boolean)
+            .join('\n\n---\n\n');
+        if (!combined) {
+            showToast('Generate a chat response first or ask DualMind to create a PDF/DOCX report in chat', 'info', 3000);
+            return;
+        }
+        const activeSess = (allSessions || []).find(s => s.id === currentSessionId);
+        openCreateReportModal({
+            title: activeSess?.title || 'DualMind Chat Report',
+            content: combined,
+            sources: [],
+            sessionId: currentSessionId,
+        });
+    });
+
+    const reportModal = document.getElementById('createReportModal');
+    const closeReportModal = () => {
+        reportModal?.classList.add('hidden');
+        pendingReportDraft = null;
+        restoreFocusAfterModal();
+    };
+    document.getElementById('closeReportModalBtn')?.addEventListener('click', closeReportModal);
+    document.getElementById('cancelReportModalBtn')?.addEventListener('click', closeReportModal);
+    reportModal?.addEventListener('click', (e) => { if (e.target === reportModal) closeReportModal(); });
+
+    reportModal?.querySelectorAll('[data-report-format]').forEach(card => {
+        card.addEventListener('click', () => {
+            selectedReportFormat = card.dataset.reportFormat === 'docx' ? 'docx' : 'pdf';
+            reportModal.querySelectorAll('[data-report-format]').forEach(c => {
+                const active = c === card;
+                c.classList.toggle('active', active);
+                c.setAttribute('aria-checked', String(active));
+            });
+        });
+    });
+
+    document.getElementById('submitReportModalBtn')?.addEventListener('click', async () => {
+        if (!pendingReportDraft || !token) return;
+        const submitBtn = document.getElementById('submitReportModalBtn');
+        const title = (document.getElementById('reportTitleInput')?.value || '').trim() || 'DualMind Report';
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+            const res = await authFetch(`${API_URL}/library/artifacts`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    title,
+                    content: pendingReportDraft.content,
+                    format: selectedReportFormat,
+                    session_id: pendingReportDraft.sessionId || null,
+                    sources: pendingReportDraft.sources || [],
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.artifact) {
+                libraryState.artifacts = [data.artifact, ...libraryState.artifacts];
+                if (!document.getElementById('libraryView')?.classList.contains('hidden')) {
+                    renderLibraryView();
+                }
+                closeReportModal();
+                showToast(`Saved ${selectedReportFormat.toUpperCase()} report to Library`, 'success', 2500);
+                await downloadAuthenticatedResource(
+                    `${API_URL}/library/artifacts/${encodeURIComponent(data.artifact.id)}/download`,
+                    data.artifact.filename
+                );
+            } else {
+                showToast(data.detail || 'Could not create report', 'error');
+            }
+        } catch (err) {
+            showToast('Unable to reach server', 'error');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
         }
     });
 }

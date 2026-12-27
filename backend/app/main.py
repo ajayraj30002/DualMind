@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Optional, List, Dict, Any
 from fastapi import BackgroundTasks, FastAPI, Request, UploadFile, File, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from .rag.hybrid import hybrid_search, hybrid_search_stream
 import asyncio
 from datetime import datetime, timezone
@@ -28,6 +28,7 @@ from .models.schemas import (
     RefreshTokenRequest, RefreshTokenResponse,
     QueryRequest, QueryResponse,  
     UploadResponse, CreateSessionRequest,
+    CreateArtifactRequest,
     DiaryUpdateRequest, MemorySearchRequest, BranchSwitchRequest,
 )
 from .auth import (
@@ -38,6 +39,18 @@ from .auth import (
 )
 from .services.model_service import model_service
 from .services.groq_service import groq_service
+from .services.library_service import (
+    create_artifact as create_library_artifact,
+    delete_artifact as delete_library_artifact,
+    detect_requested_artifact_format,
+    erase_user_library_storage,
+    get_user_file_path,
+    list_artifacts as list_library_artifacts,
+    list_user_files_enriched,
+    remove_persisted_user_file,
+    resolve_artifact_download,
+    resolve_user_file_download,
+)
 
 # Email validation regex (RFC 5322 simplified)
 EMAIL_REGEX = re.compile(
@@ -1224,6 +1237,28 @@ async def send_message_stream(
                             except Exception as e:
                                 print(f"Error saving user streamed message: {e}")
                         await asyncio.to_thread(_persist_turn_sync)
+                        requested_fmt = detect_requested_artifact_format(query_request.question)
+                        if requested_fmt and final_answer and final_answer.strip():
+                            try:
+                                art_title = (
+                                    (session.data[0].get("title") if (session and getattr(session, "data", None)) else None)
+                                    or query_request.question[:80]
+                                    or "DualMind Report"
+                                )
+                                if str(art_title).strip().lower() in ("new chat", ""):
+                                    art_title = query_request.question[:80]
+                                created_artifact = await asyncio.to_thread(
+                                    create_library_artifact,
+                                    current_user["user_id"],
+                                    str(art_title),
+                                    final_answer,
+                                    requested_fmt,
+                                    session_id,
+                                    final_sources,
+                                )
+                                event["artifact"] = created_artifact
+                            except Exception as art_err:
+                                print(f"Auto-artifact generation warning: {art_err}")
                         if session and getattr(session, "data", None):
                             cur_t = session.data[0].get("title")
                             if cur_t:
@@ -1431,9 +1466,7 @@ async def upload_pdf(
             "Unsupported file type. Supported formats: PDF, DOCX, PPTX, XLSX, ODT/ODS/ODP, CSV/TSV, TXT/MD/RTF, JSON/YAML/XML/HTML, EPUB/XPS, and PNG/JPG/WEBP/TIFF images.",
         )
 
-    user_folder = os.path.join(Config.UPLOAD_DIR, current_user["user_id"])
-    os.makedirs(user_folder, exist_ok=True)
-    file_path = os.path.join(user_folder, safe_filename)
+    file_path = str(get_user_file_path(current_user["user_id"], safe_filename))
 
     max_bytes = 25 * 1024 * 1024
     written = 0
@@ -1454,15 +1487,22 @@ async def upload_pdf(
             pass
         raise
 
-    chunk_count = await asyncio.to_thread(
-        process_and_store_pdf, file_path, current_user["user_id"], safe_filename, False
-    )
     try:
-        os.remove(file_path)
-    except OSError:
-        pass
+        chunk_count = await asyncio.to_thread(
+            process_and_store_pdf, file_path, current_user["user_id"], safe_filename, False
+        )
+    except Exception:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        raise
 
     if chunk_count <= 0:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
         raise HTTPException(
             status_code=422,
             detail="Could not extract readable text from this file (it may be empty, binary-only, or corrupted).",
@@ -1555,6 +1595,7 @@ async def delete_document(filename: str, current_user: dict = Depends(get_curren
     try:
         supabase.table("document_chunks").delete().eq("user_id", current_user["user_id"]).eq("filename", filename).execute()
         supabase.table("user_documents").delete().eq("user_id", current_user["user_id"]).eq("filename", filename).execute()
+        remove_persisted_user_file(current_user["user_id"], filename)
         try:
             from .rag.neo4j_graph import delete_document_graph
 
@@ -1568,6 +1609,92 @@ async def delete_document(filename: str, current_user: dict = Depends(get_curren
         return {"message": f"Document {filename} deleted"}
     except Exception as e:
         raise HTTPException(500, f"Failed to delete: {str(e)}")
+
+
+@app.get("/library")
+async def get_user_library(current_user: dict = Depends(get_current_user)):
+    """List the user's uploaded files and DualMind-generated artifacts."""
+    files, artifacts = await asyncio.gather(
+        asyncio.to_thread(list_user_files_enriched, current_user["user_id"], supabase),
+        asyncio.to_thread(list_library_artifacts, current_user["user_id"]),
+    )
+    return {"files": files, "artifacts": artifacts}
+
+
+@app.post("/library/artifacts")
+async def create_user_artifact(req: CreateArtifactRequest, current_user: dict = Depends(get_current_user)):
+    """Generate a PDF or DOCX report artifact from DualMind content."""
+    try:
+        artifact = await asyncio.to_thread(
+            create_library_artifact,
+            current_user["user_id"],
+            req.title,
+            req.content,
+            req.format,
+            req.session_id,
+            req.sources,
+        )
+        return {"artifact": artifact}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to generate artifact: {sanitize_error_message(exc)}")
+
+
+@app.get("/library/files/{doc_identifier}/download")
+async def download_user_file(doc_identifier: str, current_user: dict = Depends(get_current_user)):
+    """Download an uploaded file (or extracted indexed text if original bytes are unavailable)."""
+    try:
+        disk_path, download_name, media_type, fallback_bytes = await asyncio.to_thread(
+            resolve_user_file_download, current_user["user_id"], doc_identifier, supabase
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    if disk_path is not None:
+        return FileResponse(
+            path=str(disk_path),
+            media_type=media_type,
+            filename=download_name,
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+    from urllib.parse import quote
+
+    ascii_fallback = re.sub(r"[^\x20-\x7e]+", "_", download_name).replace('"', "_")
+    return Response(
+        content=fallback_bytes or b"",
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(download_name)}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.get("/library/artifacts/{artifact_id}/download")
+async def download_user_artifact(artifact_id: str, current_user: dict = Depends(get_current_user)):
+    """Download a DualMind-generated PDF or DOCX artifact."""
+    try:
+        disk_path, download_name, media_type = await asyncio.to_thread(
+            resolve_artifact_download, current_user["user_id"], artifact_id
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    return FileResponse(
+        path=str(disk_path),
+        media_type=media_type,
+        filename=download_name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.delete("/library/artifacts/{artifact_id}")
+async def remove_user_artifact(artifact_id: str, current_user: dict = Depends(get_current_user)):
+    removed = await asyncio.to_thread(delete_library_artifact, current_user["user_id"], artifact_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    return {"deleted": True, "id": artifact_id}
 
 
 @app.get("/ontology")
@@ -1697,6 +1824,7 @@ async def gdpr_erase_user_memory(current_user: dict = Depends(get_current_user))
 
     store_counts = get_memory_store().erase_all_user_memory(tenant_id, user_id)
     neo4j_erased = erase_user_memory_graph(tenant_id, user_id)
+    erase_user_library_storage(user_id)
 
     # Also clean legacy chat_sessions / chat_messages in Supabase if configured
     try:
