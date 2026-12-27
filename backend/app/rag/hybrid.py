@@ -1934,6 +1934,11 @@ def sanitize_verbose_response(answer: str) -> str:
 # MAIN STREAMING AND BATCH ENTRY POINTS
 # ─────────────────────────────────────────────
 
+def _status_event(stage: str, detail: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Build a lightweight SSE status event driven by actual backend pipeline stage transitions."""
+    return {"type": "status", "stage": stage, "detail": detail or {}}
+
+
 async def hybrid_search_stream(
     question: str,
     user_id: str,
@@ -1956,6 +1961,7 @@ async def hybrid_search_stream(
     """
     Streaming 4-Tier Agentic Hybrid RAG pipeline.
     Yields events:
+      - {"type": "status", "stage": ..., "detail": {...}}
       - {"type": "metadata", "search_type_used": ..., "sources": [...], "routing_metadata": {...}}
       - {"type": "token", "chunk": "..."}
       - {"type": "ats_card", "resume_analysis": {...}, "content": "..."}
@@ -2146,6 +2152,7 @@ async def hybrid_search_stream(
     ats_target = target_filenames[0] if target_filenames else filename
     if decision.sub_intent == "ats_resume" and ats_target:
         sources = [{"type": "PDF Document", "title": ats_target[:40], "content": "ATS Resume Analysis", "url": ""}]
+        yield _status_event("ats_analysis", {"files": [ats_target[:40]]})
         yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
         full_text = await asyncio.to_thread(cached_full_doc, user_id, ats_target)
         if full_text:
@@ -2174,10 +2181,6 @@ async def hybrid_search_stream(
 
     # ── Step 2c: No Retrieval (direct / creative_chat / code_agent without file) ──
     if scope == RetrievalScope.NONE:
-        yield {"type": "metadata", "search_type_used": "Conversation", "sources": [], "routing_metadata": routing_meta}
-        emitted_tool_msgs = []
-        accumulated = ""
-
         # Run 4-zone ContextAssembler + memory tool loop only when query signals personal memory,
         # diary updates, or past-thread recall; otherwise stream immediately token-by-token.
         import re as _re_mem
@@ -2188,13 +2191,23 @@ async def hybrid_search_stream(
                 _re_mem.IGNORECASE,
             )
         )
-        if (
+        _will_run_memory = bool(
             conversation_id
             and not decision.incognito
             and decision.intent.value in ("direct", "creative_chat")
             and decision.sub_intent not in ("greeting", "meta_identity")
             and _needs_memory_tools
-        ):
+        )
+        if _will_run_memory:
+            yield _status_event("recalling_memory")
+        elif decision.intent == IntentClass.CODE_AGENT:
+            yield _status_event("writing_code")
+
+        yield {"type": "metadata", "search_type_used": "Conversation", "sources": [], "routing_metadata": routing_meta}
+        emitted_tool_msgs = []
+        accumulated = ""
+
+        if _will_run_memory:
             try:
                 eff_tenant = tenant_id or user_id
                 loop_res = await run_memory_tool_loop(
@@ -2265,6 +2278,7 @@ async def hybrid_search_stream(
 
     # ── Step 2d: Full Document Mode (summarize / notes / small doc & multi-doc compare) ──
     if scope == RetrievalScope.FULL_DOCUMENT and target_filenames:
+        yield _status_event("reading_documents", {"files": [fn[:40] for fn in target_filenames[:3]]})
         full_texts = await asyncio.gather(
             *(asyncio.to_thread(cached_full_doc, user_id, fn) for fn in target_filenames)
         )
@@ -2322,6 +2336,22 @@ async def hybrid_search_stream(
         print("Full document fetch failed — falling back to DAG RAG")
 
     # ── Step 2e: Parallel DAG Retrieval (local_rag / graph_rag / web_search / deep_research) ──
+    if scope == RetrievalScope.LIVE_WEB:
+        yield _status_event("web_search", {"query": (rewritten_query or question)[:90]})
+    elif scope == RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG:
+        yield _status_event("graph_search", {"files": [fn[:40] for fn in session_or_attached_filenames[:3]]})
+    elif scope == RetrievalScope.HYBRID_RAG_WEB:
+        _hybrid_stage = "deep_research" if decision.intent == IntentClass.DEEP_RESEARCH else "hybrid_search"
+        yield _status_event(
+            _hybrid_stage,
+            {
+                "query": (rewritten_query or question)[:90],
+                "files": [fn[:40] for fn in session_or_attached_filenames[:3]],
+            },
+        )
+    else:
+        yield _status_event("doc_search", {"files": [fn[:40] for fn in session_or_attached_filenames[:3]]})
+
     try:
         dag_exec = await asyncio.wait_for(
             execute_dag_retrieval(
@@ -2378,6 +2408,7 @@ async def hybrid_search_stream(
         and (not closed_results or not has_useful or max_score < MIN_USEFUL_PDF_SCORE)
     ):
         print("📄 No useful PDF results — falling back to web search")
+        yield _status_event("web_fallback", {"query": (rewritten_query or question)[:90]})
         try:
             open_results = await asyncio.wait_for(
                 asyncio.to_thread(cached_open_search, rewritten_query, top_k=3),
@@ -2430,6 +2461,7 @@ async def hybrid_search_stream(
         open_sources.append(item)
 
     if len(closed_sources) > 1:
+        yield _status_event("reranking", {"count": len(closed_sources)})
         # Reserve top anchor hits per decomposed sub-query so secondary entities aren't squeezed out by Cohere rerank
         anchors: List[Dict[str, Any]] = []
         subq_buckets: Dict[int, List[Dict[str, Any]]] = {}

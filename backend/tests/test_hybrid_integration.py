@@ -498,14 +498,19 @@ def test_sse_latency_and_progressive_word_streaming_for_greeting_and_web(monkeyp
     assert greet_events[-1][1]["type"] == "done"
 
     web_events = asyncio.run(measure("tell me about ilya sutskever"))
-    assert web_events[0][1]["type"] == "metadata"
+    assert web_events[0][1]["type"] == "status"
+    assert web_events[0][1]["stage"] == "web_search"
     assert web_events[0][0] * 1000.0 < 150.0
-    assert web_events[0][1]["search_type_used"] == "Web Search"
-    assert web_events[0][1]["routing_metadata"]["exit_stage"] < 3
+    web_meta_idx, (web_meta_t, web_meta) = next(
+        (idx, item) for idx, item in enumerate(web_events) if item[1]["type"] == "metadata"
+    )
+    assert web_meta_t * 1000.0 < 150.0
+    assert web_meta["search_type_used"] == "Web Search"
+    assert web_meta["routing_metadata"]["exit_stage"] < 3
     assert web_events[-1][1]["type"] == "done"
 
     # Verify large chunk splitting logic matches main.py SSE word-group emitter
-    big_chunk = web_events[1][1]["chunk"]
+    big_chunk = web_events[web_meta_idx + 1][1]["chunk"]
     words = re.findall(r"\S+\s*|\s+", big_chunk)
     emitted = ["".join(words[i : i + 2]) for i in range(0, len(words), 2)]
     assert len(emitted) >= 5
@@ -1077,6 +1082,58 @@ def test_web_rag_prompts_include_urls_date_entity_guards_and_compare_table_style
         PipelineRequest(question="explain how self-attention works in transformers with an everyday analogy first")
     )
     assert teach_dec.intent == IntentClass.DIRECT
+
+
+def test_status_events_emitted_for_backend_stages(monkeypatch):
+    async def fake_stream(*_args, **_kwargs):
+        yield "Here is the answer."
+
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+    hybrid._query_cache.clear()
+    hybrid.get_cache_manager().clear_all()
+
+    async def collect(question: str, **kwargs):
+        out = []
+        async for ev in hybrid.hybrid_search_stream(question=question, user_id="u_status", **kwargs):
+            out.append(ev)
+        return out
+
+    # 1. Coding query emits writing_code, never web_search
+    code_evs = asyncio.run(collect("write a python function for fibonacci sequence", search_type="hybrid"))
+    code_stages = [ev["stage"] for ev in code_evs if ev["type"] == "status"]
+    assert code_stages == ["writing_code"]
+
+    # 2. Hybrid document query with 0 doc chunks falls back to web search -> emits doc_search then web_fallback
+    monkeypatch.setattr(hybrid, "search_closed_domain", lambda *a, **kw: [])
+    monkeypatch.setattr(hybrid, "search_graph_rag", lambda *a, **kw: [])
+    monkeypatch.setattr(hybrid, "fetch_document_chunks_preview", lambda *a, **kw: [])
+    monkeypatch.setattr(
+        hybrid,
+        "search_open_domain",
+        lambda q, top_k=4: [{"title": "Live Result", "content": "Fallback content", "url": "https://example.org", "score": 0.9}],
+    )
+    fallback_evs = asyncio.run(collect("summarize the section on quarterly revenue", search_type="hybrid", available_documents=["notes.pdf"]))
+    fallback_stages = [ev["stage"] for ev in fallback_evs if ev["type"] == "status"]
+    assert "doc_search" in fallback_stages
+    assert "web_fallback" in fallback_stages
+    assert fallback_stages.index("doc_search") < fallback_stages.index("web_fallback")
+
+    # 3. Multi-chunk PDF retrieval emits doc_search + reranking before metadata
+    hybrid.get_cache_manager().clear_all()
+    monkeypatch.setattr(
+        hybrid,
+        "search_closed_domain",
+        lambda *a, **kw: [
+            {"filename": "tax.pdf", "content": "Tax clause A details and thresholds.", "score": 0.85, "similarity": 0.85, "chunk_index": 0},
+            {"filename": "tax.pdf", "content": "Tax clause B exemptions and filings.", "score": 0.80, "similarity": 0.80, "chunk_index": 1},
+        ],
+    )
+    monkeypatch.setattr(hybrid, "rerank_with_cohere", lambda q, docs, top_n=4: docs[:top_n])
+    monkeypatch.setattr(hybrid, "expand_chunk_neighbors", lambda docs, *a, **kw: docs)
+    doc_evs = asyncio.run(collect("what does the attached tax file say about clause B?", search_type="hybrid", filename="tax.pdf"))
+    doc_stages = [ev["stage"] for ev in doc_evs if ev["type"] == "status"]
+    assert doc_stages == ["doc_search", "reranking"]
+
 
 
 

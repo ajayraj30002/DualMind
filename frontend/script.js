@@ -1238,10 +1238,9 @@ async function sendMessage() {
     if (sendBtn) sendBtn.disabled = true;
 
     await addMessageToChat('user', text, displayNames.length ? displayNames : null);
+    const hasPendingUpload = queuedAttachments.some(item => item.status !== 'ready' && item.status !== 'error');
     showTyping({
-        mode: currentMode,
-        hasDocs: hasFiles || currentSessionDocuments.length > 0,
-        query: text,
+        uploadingFiles: hasPendingUpload ? queuedAttachments.length : 0,
     });
 
     // 2. Prepare title for new thread
@@ -1424,7 +1423,11 @@ async function sendMessage() {
                     // If user navigated away to another session during stream, avoid polluting view
                     if (currentSessionId !== targetSessionId) break;
 
-                    if (event.type === 'metadata') {
+                    if (event.type === 'status') {
+                        if (!streamStarted) {
+                            updateTypingFromStatus(event);
+                        }
+                    } else if (event.type === 'metadata') {
                         lastMetadata = event;
                         if (streamingMsg) {
                             streamingMsg.updateSourceBadge(
@@ -2072,55 +2075,125 @@ function clearTypingStepTimers() {
     }
 }
 
-function inferInitialStatusKind(opts = {}) {
-    const mode = String(opts.mode || currentMode || 'hybrid').toLowerCase();
-    const hasDocs = Boolean(opts.hasDocs);
-    const q = String(opts.query || '').trim();
-    const hasFreshWebSignal = /\b(?:today|latest|news|2025|2026|current|price|stock|weather|who\s+is)\b/i.test(q);
-    const isCodeQuery = /\b(?:code|write\s+(?:a\s+)?program|coding\s+(?:problem|question|exercise|challenge|interview|task)|python|javascript|typescript|java|rust|sql|postgres|react|fastapi|docker|regex|debug|refactor|function|algorithm|script|traceback|loop|pattern|recursion|complexity|leetcode|dsa|array|sorting)\b|(?:^|\s)c\+\+(?=\s|$)/i.test(q);
-    const lastAssistant = messagesDiv?.querySelector('.message-row.assistant:last-of-type');
-    const lastWasCode = Boolean(lastAssistant?.querySelector('pre code'));
-    const isEllipticalFollowup = /^(?:now\s+(?:for|do|try|make|write|use|show|about|with)|what\s+about|how\s+about|same\s+(?:for|with|using)|invert|optimize|simplify|modify|try\s+with)\b/i.test(q);
-    const isSimpleChat = /^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|how\s+are\s+you|what'?s\s+up|explain\b|teach\b|why\b)/i.test(q)
-        && !hasFreshWebSignal;
+function buildStatusStepsForStage(stage, detail = {}) {
+    const cleanStage = String(stage || '').toLowerCase();
+    const files = Array.isArray(detail.files) ? detail.files.filter(Boolean) : [];
+    const fileLabel = files.length === 1
+        ? files[0]
+        : (files.length > 1 ? `${files.length} documents` : 'your documents');
+    const rawQuery = typeof detail.query === 'string' ? detail.query.trim() : '';
+    const shortQuery = rawQuery ? (rawQuery.length > 48 ? `${rawQuery.slice(0, 48)}…` : rawQuery) : '';
+    const docCount = Number.isFinite(Number(detail.count)) ? Number(detail.count) : 0;
 
-    if (mode === 'closed' || (hasDocs && mode !== 'open')) {
-        return hasDocs && mode === 'hybrid' ? 'hybrid' : 'doc';
+    switch (cleanStage) {
+        case 'uploading_docs':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'file', text: 'Uploading & indexing attached files…' },
+                    { icon: 'search', text: 'Extracting document text…' },
+                    { icon: 'file', text: 'Preparing workspace chunks…' },
+                ],
+            };
+        case 'web_search':
+            return {
+                kind: 'web',
+                steps: [
+                    { icon: 'globe', text: shortQuery ? `Searching the web for "${shortQuery}"…` : 'Searching the web…' },
+                    { icon: 'search', text: 'Crawling top pages…' },
+                    { icon: 'globe', text: 'Filtering reliable sources…' },
+                    { icon: 'search', text: 'Cross-checking facts…' },
+                ],
+            };
+        case 'web_fallback':
+            return {
+                kind: 'web',
+                steps: [
+                    { icon: 'globe', text: 'No exact match in documents — searching the web…' },
+                    { icon: 'search', text: 'Scanning live web sources…' },
+                    { icon: 'globe', text: 'Filtering relevant results…' },
+                ],
+            };
+        case 'doc_search':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'file', text: `Searching ${fileLabel}…` },
+                    { icon: 'search', text: 'Extracting relevant passages…' },
+                    { icon: 'file', text: 'Matching key sections…' },
+                ],
+            };
+        case 'reading_documents':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'file', text: `Reading ${fileLabel}…` },
+                    { icon: 'search', text: 'Reviewing full document context…' },
+                    { icon: 'file', text: 'Organizing key takeaways…' },
+                ],
+            };
+        case 'graph_search':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'search', text: 'Traversing document knowledge graph…' },
+                    { icon: 'file', text: 'Connecting related entities & sections…' },
+                    { icon: 'search', text: 'Synthesizing cross-document links…' },
+                ],
+            };
+        case 'hybrid_search':
+            return {
+                kind: 'hybrid',
+                steps: [
+                    { icon: 'file', text: `Searching ${fileLabel} & live web…` },
+                    { icon: 'globe', text: 'Checking live web evidence…' },
+                    { icon: 'search', text: 'Cross-referencing document & web facts…' },
+                ],
+            };
+        case 'deep_research':
+            return {
+                kind: 'hybrid',
+                steps: [
+                    { icon: 'search', text: 'Planning multi-step research queries…' },
+                    { icon: 'globe', text: 'Gathering deep web & document evidence…' },
+                    { icon: 'search', text: 'Synthesizing findings across sources…' },
+                ],
+            };
+        case 'reranking':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'search', text: docCount ? `Reranking ${docCount} candidate passages…` : 'Reranking retrieved passages…' },
+                    { icon: 'file', text: 'Expanding surrounding context…' },
+                ],
+            };
+        case 'recalling_memory':
+            return {
+                kind: 'chat',
+                steps: [
+                    { icon: 'search', text: 'Checking workspace memory…' },
+                    { icon: 'search', text: 'Recalling relevant context…' },
+                ],
+            };
+        case 'writing_code':
+            return {
+                kind: 'chat',
+                steps: [
+                    { icon: 'search', text: 'Structuring code logic…' },
+                    { icon: 'search', text: 'Drafting implementation…' },
+                ],
+            };
+        case 'ats_analysis':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'file', text: `Evaluating ${fileLabel} against ATS rubric…` },
+                    { icon: 'search', text: 'Scoring skills, impact & formatting…' },
+                ],
+            };
+        default:
+            return null;
     }
-    if (mode === 'open') return 'web';
-    if (!hasDocs && !hasFreshWebSignal && (isCodeQuery || (lastWasCode && (isEllipticalFollowup || q.split(/\s+/).length <= 9)))) {
-        return 'chat';
-    }
-    if (!hasDocs && !isSimpleChat && q.split(/\s+/).length >= 4) return 'web';
-    return 'chat';
-}
-
-function getStatusStepsForKind(kind) {
-    if (kind === 'web') {
-        return [
-            { icon: 'globe', text: 'Searching the web…' },
-            { icon: 'search', text: 'Crawling top pages…' },
-            { icon: 'globe', text: 'Filtering reliable sources…' },
-            { icon: 'search', text: 'Cross-checking facts…' },
-        ];
-    }
-    if (kind === 'doc') {
-        return [
-            { icon: 'file', text: 'Searching your documents…' },
-            { icon: 'search', text: 'Extracting relevant passages…' },
-            { icon: 'file', text: 'Reviewing key sections…' },
-            { icon: 'search', text: 'Synthesizing findings…' },
-        ];
-    }
-    if (kind === 'hybrid') {
-        return [
-            { icon: 'file', text: 'Searching your documents…' },
-            { icon: 'globe', text: 'Checking live web sources…' },
-            { icon: 'search', text: 'Cross-referencing evidence…' },
-            { icon: 'file', text: 'Drafting response…' },
-        ];
-    }
-    return [];
 }
 
 function applyLiveTypingStep(pillEl, step, kind) {
@@ -2132,65 +2205,88 @@ function applyLiveTypingStep(pillEl, step, kind) {
     `;
 }
 
+function runTypingStatusCycle(stage, detail = {}) {
+    const typing = document.getElementById('typingIndicator');
+    if (!typing) return;
+    const spec = buildStatusStepsForStage(stage, detail);
+    if (!spec || !Array.isArray(spec.steps) || spec.steps.length === 0) return;
+
+    const stageSig = `${stage}:${JSON.stringify(detail || {})}`;
+    if (typing.dataset.stageSig === stageSig) return;
+    typing.dataset.stageSig = stageSig;
+    typing.dataset.stage = String(stage || '');
+
+    clearTypingStepTimers();
+    const col = typing.querySelector('.assistant-content-col');
+    if (!col) return;
+
+    let pillEl = col.querySelector('.live-status-pill');
+    if (!pillEl) {
+        col.innerHTML = '<div class="live-status-pill" aria-live="polite"></div>';
+        pillEl = col.querySelector('.live-status-pill');
+    }
+
+    applyLiveTypingStep(pillEl, spec.steps[0], spec.kind);
+    // Non-looping staggered delays advance naturally while this backend stage remains active
+    const stepDelays = [1800, 4000, 6500];
+    for (let i = 1; i < spec.steps.length; i++) {
+        const delay = stepDelays[i - 1] ?? (1800 + (i - 1) * 2400);
+        const timerId = setTimeout(() => {
+            const currentPill = document.getElementById('typingIndicator')?.querySelector('.live-status-pill');
+            if (!currentPill) return;
+            applyLiveTypingStep(currentPill, spec.steps[i], spec.kind);
+        }, delay);
+        typingStepTimers.push(timerId);
+    }
+}
+
 function showTyping(opts = {}) {
     if (!messagesDiv) return;
     hideTyping();
     syncEmptyState(false);
 
-    const kind = inferInitialStatusKind(opts);
-    const steps = getStatusStepsForKind(kind);
-
     const typing = document.createElement('div');
     typing.className = 'message message-row assistant';
     typing.id = 'typingIndicator';
-
-    if (steps.length === 0) {
-        typing.innerHTML = `
-            <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
-            <div class="message-content assistant-content-col">
-                <div class="typing-indicator" aria-label="DualMind is thinking">
-                    <span class="typing-dot"></span>
-                    <span class="typing-dot"></span>
-                    <span class="typing-dot"></span>
-                </div>
+    typing.innerHTML = `
+        <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
+        <div class="message-content assistant-content-col">
+            <div class="typing-indicator" aria-label="DualMind is thinking">
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
             </div>
-        `;
-    } else {
-        typing.innerHTML = `
-            <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
-            <div class="message-content assistant-content-col">
-                <div class="live-status-pill" aria-live="polite"></div>
-            </div>
-        `;
-        const pillEl = typing.querySelector('.live-status-pill');
-        applyLiveTypingStep(pillEl, steps[0], kind);
-        // Non-looping staggered delays: progress naturally forward and hold on final step
-        const stepDelays = [1800, 4000, 6500];
-        for (let i = 1; i < steps.length; i++) {
-            const delay = stepDelays[i - 1] ?? (1800 + (i - 1) * 2400);
-            const timerId = setTimeout(() => {
-                const currentPill = document.getElementById('typingIndicator')?.querySelector('.live-status-pill');
-                if (!currentPill) return;
-                applyLiveTypingStep(currentPill, steps[i], kind);
-            }, delay);
-            typingStepTimers.push(timerId);
-        }
-    }
+        </div>
+    `;
 
     messagesDiv.appendChild(typing);
     messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+    if (Number(opts.uploadingFiles || 0) > 0) {
+        runTypingStatusCycle('uploading_docs', {});
+    }
+}
+
+function updateTypingFromStatus(statusEvent) {
+    if (!statusEvent || !statusEvent.stage) return;
+    runTypingStatusCycle(statusEvent.stage, statusEvent.detail || {});
 }
 
 function updateTypingFromMetadata(metaEvent) {
     const typing = document.getElementById('typingIndicator');
     if (!typing || !metaEvent) return;
-    clearTypingStepTimers();
 
     const searchUsed = String(metaEvent.search_type_used || '').toLowerCase();
     const sources = Array.isArray(metaEvent.sources) ? metaEvent.sources : [];
     const col = typing.querySelector('.assistant-content-col');
     if (!col) return;
 
+    // For conversational/code responses, preserve clean dots or active writing_code/recalling_memory cycle
+    if (!searchUsed.includes('hybrid') && !searchUsed.includes('web') && !searchUsed.includes('pdf') && !searchUsed.includes('document')) {
+        return;
+    }
+
+    clearTypingStepTimers();
     let pill = col.querySelector('.live-status-pill');
     if (!pill) {
         col.innerHTML = '<div class="live-status-pill" aria-live="polite"></div>';
@@ -2216,8 +2312,6 @@ function updateTypingFromMetadata(metaEvent) {
             icon: 'file',
             text: sources.length ? `Synthesizing ${sources.length} document passages…` : 'Reading document passages…',
         }, 'doc');
-    } else {
-        applyLiveTypingStep(pill, { icon: 'search', text: 'Writing response…' }, 'chat');
     }
 }
 
