@@ -2028,7 +2028,13 @@ function clearMessages() {
     updateScrollBottomBtn();
 }
 
-let typingCycleTimer = null;
+let typingStepTimers = [];
+
+function clearTypingStepTimers() {
+    while (typingStepTimers.length > 0) {
+        clearTimeout(typingStepTimers.pop());
+    }
+}
 
 function inferInitialStatusKind(opts = {}) {
     const mode = String(opts.mode || currentMode || 'hybrid').toLowerCase();
@@ -2113,19 +2119,18 @@ function showTyping(opts = {}) {
             </div>
         `;
         const pillEl = typing.querySelector('.live-status-pill');
-        let idx = 0;
         applyLiveTypingStep(pillEl, steps[0], kind);
-        typingCycleTimer = setInterval(() => {
-            const currentTyping = document.getElementById('typingIndicator');
-            const currentPill = currentTyping?.querySelector('.live-status-pill');
-            if (!currentPill) {
-                clearInterval(typingCycleTimer);
-                typingCycleTimer = null;
-                return;
-            }
-            idx = (idx + 1) % steps.length;
-            applyLiveTypingStep(currentPill, steps[idx], kind);
-        }, 1250);
+        // Non-looping staggered delays: progress naturally forward and hold on final step
+        const stepDelays = [1800, 4000, 6500];
+        for (let i = 1; i < steps.length; i++) {
+            const delay = stepDelays[i - 1] ?? (1800 + (i - 1) * 2400);
+            const timerId = setTimeout(() => {
+                const currentPill = document.getElementById('typingIndicator')?.querySelector('.live-status-pill');
+                if (!currentPill) return;
+                applyLiveTypingStep(currentPill, steps[i], kind);
+            }, delay);
+            typingStepTimers.push(timerId);
+        }
     }
 
     messagesDiv.appendChild(typing);
@@ -2135,10 +2140,7 @@ function showTyping(opts = {}) {
 function updateTypingFromMetadata(metaEvent) {
     const typing = document.getElementById('typingIndicator');
     if (!typing || !metaEvent) return;
-    if (typingCycleTimer) {
-        clearInterval(typingCycleTimer);
-        typingCycleTimer = null;
-    }
+    clearTypingStepTimers();
 
     const searchUsed = String(metaEvent.search_type_used || '').toLowerCase();
     const sources = Array.isArray(metaEvent.sources) ? metaEvent.sources : [];
@@ -2176,10 +2178,7 @@ function updateTypingFromMetadata(metaEvent) {
 }
 
 function hideTyping() {
-    if (typingCycleTimer) {
-        clearInterval(typingCycleTimer);
-        typingCycleTimer = null;
-    }
+    clearTypingStepTimers();
     const el = document.getElementById('typingIndicator');
     if (el) el.remove();
 }

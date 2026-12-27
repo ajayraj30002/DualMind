@@ -2143,7 +2143,7 @@ kbd {
 }
 
 .live-status-text {
-  animation: statusStepIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: statusStepIn 240ms ease-out;
 }
 
 @keyframes statusIconPulse {
@@ -2152,8 +2152,8 @@ kbd {
 }
 
 @keyframes statusStepIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0.35; }
+  to { opacity: 1; }
 }
 
 .streaming-cursor {
