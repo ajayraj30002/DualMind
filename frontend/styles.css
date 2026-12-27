@@ -1552,9 +1552,13 @@ kbd {
 }
 
 .app-sidebar.collapsed .user-popup-menu {
-  left: 68px;
+  position: fixed;
+  left: 72px;
   right: auto;
-  bottom: 10px;
+  bottom: 12px;
+  min-width: 220px;
+  max-width: 260px;
+  z-index: 950;
 }
 
 .popup-user-email {
@@ -3653,6 +3657,14 @@ a.source-popup-card:hover .source-popup-ext {
     display: block;
   }
 
+  .app-sidebar.collapsed .sidebar-new-chat-btn,
+  .app-sidebar.collapsed .sidebar-nav-item {
+    width: 100%;
+    padding: 0 10px;
+    justify-content: flex-start;
+    margin: 0;
+  }
+
   .app-sidebar.collapsed .sidebar-user-btn {
     width: 100%;
     padding: 0 8px;
@@ -3660,9 +3672,17 @@ a.source-popup-card:hover .source-popup-ext {
   }
 
   .app-sidebar.collapsed .user-popup-menu {
+    position: absolute;
     left: 10px;
     right: 10px;
     bottom: calc(100% + 6px);
+    min-width: 0;
+    max-width: none;
+  }
+
+  .popup-menu-item,
+  .dropdown-menu-item {
+    min-height: 40px;
   }
 
   .session-item {
