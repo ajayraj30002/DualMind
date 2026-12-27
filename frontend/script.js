@@ -2305,6 +2305,9 @@ function startEagerUpload(uploadState) {
             if (data && data.filename) uploadState.safeFilename = data.filename;
             uploadState.statusLabel = 'Ready';
             renderAttachmentBadges();
+            if (!document.getElementById('libraryView')?.classList.contains('hidden')) {
+                loadLibraryData();
+            }
             return data;
         })
         .catch(err => {
@@ -3675,8 +3678,9 @@ function setupEventListeners() {
     });
 
     document.getElementById('railNewThreadBtn')?.addEventListener('click', startNewChat);
-    document.getElementById('railHomeBtn')?.addEventListener('click', startNewChat);
     document.getElementById('railLibraryBtn')?.addEventListener('click', openLibraryView);
+    document.getElementById('railProjectsBtn')?.addEventListener('click', openProjectsView);
+    document.getElementById('projectsBackToChatBtn')?.addEventListener('click', startNewChat);
 
     logoutBtn?.addEventListener('click', async () => {
         const confirmed = await showConfirmDialog('Sign out?', 'Are you sure you want to sign out of DualMind?', 'Sign Out', false);
@@ -4176,16 +4180,18 @@ function appendArtifactBanner(messageEl, artifact) {
 }
 
 function syncNavRailActiveState(mode) {
-    document.getElementById('railHomeBtn')?.classList.toggle('active', mode === 'home');
     document.getElementById('railLibraryBtn')?.classList.toggle('active', mode === 'library');
+    document.getElementById('railProjectsBtn')?.classList.toggle('active', mode === 'projects');
 }
 
 function openLibraryView() {
     const libraryView = document.getElementById('libraryView');
+    const projectsView = document.getElementById('projectsView');
     const chatStage = document.getElementById('chatStageScroll');
     if (!libraryView || !chatStage) return;
 
     chatStage.classList.add('hidden');
+    projectsView?.classList.add('hidden');
     libraryView.classList.remove('hidden');
     if (chatTitleSpan) chatTitleSpan.innerText = 'Library';
     syncNavRailActiveState('library');
@@ -4194,23 +4200,38 @@ function openLibraryView() {
     loadLibraryData();
 }
 
+function openProjectsView() {
+    const libraryView = document.getElementById('libraryView');
+    const projectsView = document.getElementById('projectsView');
+    const chatStage = document.getElementById('chatStageScroll');
+    if (!projectsView || !chatStage) return;
+
+    chatStage.classList.add('hidden');
+    libraryView?.classList.add('hidden');
+    projectsView.classList.remove('hidden');
+    if (chatTitleSpan) chatTitleSpan.innerText = 'Projects';
+    syncNavRailActiveState('projects');
+    document.querySelectorAll('.session-item.active').forEach(el => el.classList.remove('active'));
+    closeMobileSidebar();
+}
+
 function closeLibraryView({ restoreTitle = true } = {}) {
     const libraryView = document.getElementById('libraryView');
+    const projectsView = document.getElementById('projectsView');
     const chatStage = document.getElementById('chatStageScroll');
-    if (!libraryView || !chatStage) return;
-    const wasOpen = !libraryView.classList.contains('hidden');
-    libraryView.classList.add('hidden');
+    if (!chatStage) return;
+    const wasOpen = (libraryView && !libraryView.classList.contains('hidden'))
+        || (projectsView && !projectsView.classList.contains('hidden'));
+    libraryView?.classList.add('hidden');
+    projectsView?.classList.add('hidden');
     chatStage.classList.remove('hidden');
 
-    if (currentSessionId) {
-        syncNavRailActiveState('chat');
-        if (wasOpen && restoreTitle && chatTitleSpan) {
+    syncNavRailActiveState(currentSessionId ? 'chat' : 'home');
+    if (wasOpen && restoreTitle && chatTitleSpan) {
+        if (currentSessionId) {
             const activeSess = (allSessions || []).find(s => s.id === currentSessionId);
             chatTitleSpan.innerText = activeSess?.title || 'Chat';
-        }
-    } else {
-        syncNavRailActiveState('home');
-        if (wasOpen && restoreTitle && chatTitleSpan) {
+        } else {
             chatTitleSpan.innerText = 'New chat';
         }
     }
@@ -4335,12 +4356,9 @@ function renderLibraryView() {
             const extCls = `ext-${ext.toLowerCase()}`;
             const sizeTxt = formatBytes(file.size_bytes);
             const dateTxt = formatLibraryDate(file.uploaded_at);
-            const chunksTxt = file.chunk_count ? `${file.chunk_count} chunks` : '';
-            const availabilityTag = file.has_original
-                ? '<span class="library-meta-pill">Original</span>'
-                : '<span class="library-meta-pill">Extracted text</span>';
+            const chunkCount = Number(file.chunk_count || 0);
+            const chunksTxt = chunkCount ? `${chunkCount} ${chunkCount === 1 ? 'chunk' : 'chunks'}` : '';
             const metaParts = [
-                availabilityTag,
                 sizeTxt ? `<span>${escapeHtml(sizeTxt)}</span>` : '',
                 chunksTxt ? `<span>${escapeHtml(chunksTxt)}</span>` : '',
                 dateTxt ? `<span>${escapeHtml(dateTxt)}</span>` : '',
@@ -4446,7 +4464,11 @@ function openCreateReportModal(draft) {
 }
 
 function initLibraryWorkspace() {
-    document.getElementById('libraryRefreshBtn')?.addEventListener('click', loadLibraryData);
+    window.addEventListener('focus', () => {
+        if (!document.getElementById('libraryView')?.classList.contains('hidden')) {
+            loadLibraryData();
+        }
+    });
     document.getElementById('librarySearchInput')?.addEventListener('input', (e) => {
         libraryState.search = e.target.value || '';
         renderLibraryView();
@@ -4460,25 +4482,6 @@ function initLibraryWorkspace() {
                 b.setAttribute('aria-selected', String(active));
             });
             renderLibraryView();
-        });
-    });
-
-    document.getElementById('libraryCreateReportBtn')?.addEventListener('click', () => {
-        const assistantNodes = [...(messagesDiv?.querySelectorAll('.message-row.assistant .md-body') || [])];
-        const combined = assistantNodes
-            .map(el => (el.innerText || '').trim())
-            .filter(Boolean)
-            .join('\n\n---\n\n');
-        if (!combined) {
-            showToast('Generate a chat response first or ask DualMind to create a PDF/DOCX report in chat', 'info', 3000);
-            return;
-        }
-        const activeSess = (allSessions || []).find(s => s.id === currentSessionId);
-        openCreateReportModal({
-            title: activeSess?.title || 'DualMind Chat Report',
-            content: combined,
-            sources: [],
-            sessionId: currentSessionId,
         });
     });
 
