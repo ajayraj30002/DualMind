@@ -31,7 +31,8 @@ _MULTI_CLAUSE_RE = re.compile(
 )
 
 _UNRESOLVED_PRONOUN_RE = re.compile(
-    r"\b(it|its|this|that|those|these|they|their|them|earlier|above|previous|former|latter|there|same)\b",
+    r"\b(it|its|this|that|those|these|they|their|them|earlier|above|previous|former|latter|there|same)\b"
+    r"|^(?:now\s+(?:for|do|about|with)|what\s+about|how\s+about|same\s+(?:for|with))\b",
     re.IGNORECASE,
 )
 

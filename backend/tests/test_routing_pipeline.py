@@ -621,4 +621,26 @@ def test_free_tier_daily_quota_cooldown_preemptive_switch_and_gemma_fallback(mon
     assert cascade.index("gemma-3-27b-it") < cascade.index("gemini-3-flash-preview")
 
 
+def test_coding_followup_stays_in_code_agent_without_web_search():
+    from app.routing.pipeline import IntentPipeline
+    from app.routing.taxonomy import IntentClass, PipelineRequest, RetrievalScope
+
+    pipe = IntentPipeline()
+    coding_ctx = (
+        "USER: write python nested loop code to print a number pyramid pattern\n"
+        "ASSISTANT: ```python\nfor i in range(1, n + 1):\n    print(*range(1, i + 1))\n```"
+    )
+    dec = pipe.classify_and_plan(
+        PipelineRequest(
+            question="now for snake pattern of numbers",
+            conversation_context=coding_ctx,
+            search_type="hybrid",
+        )
+    )
+    assert dec.intent == IntentClass.CODE_AGENT
+    assert dec.retrieval_scope == RetrievalScope.NONE
+    assert dec.requires_fresh_web is False
+
+
+
 

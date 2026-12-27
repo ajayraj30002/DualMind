@@ -78,7 +78,16 @@ _FULL_DOC_RE = re.compile(
 )
 
 _CODE_SIGNAL_RE = re.compile(
-    r"\b(python|javascript|typescript|rust|sql|postgres|fastapi|react|docker|regex|debug|refactor|function|algorithm|script|error|traceback|pandas|pytest|api endpoint|git)\b",
+    r"\b(python|javascript|typescript|rust|sql|postgres|fastapi|react|docker|regex|debug|refactor|function|algorithm|script|error|traceback|pandas|pytest|api endpoint|git|"
+    r"nested\s+loop|for\s+loop|while\s+loop|pattern\s+of\s+numbers|star\s+pattern|pyramid\s+pattern|snake\s+pattern|"
+    r"recursion|time\s+complexity|space\s+complexity|linked\s+list|binary\s+tree|hash\s*map|leetcode|dsa|"
+    r"write\s+(?:a\s+)?(?:program|code)|coding\s+(?:problem|question|exercise|challenge|interview|task)|code\s+(?:for|to))\b",
+    re.IGNORECASE,
+)
+
+_ELLIPTICAL_FOLLOWUP_RE = re.compile(
+    r"^(?:now\s+(?:for|do|try|make|write|use|show|about|with)|what\s+about|how\s+about|"
+    r"same\s+(?:for|with|using)|invert\s+it|optimize\s+it|simplify\s+it|modify\s+it|try\s+with|and\s+(?:for|now|with))\b",
     re.IGNORECASE,
 )
 
@@ -366,6 +375,20 @@ class Stage2ModernBERTClassifier:
         has_code = bool(_CODE_SIGNAL_RE.search(q))
         has_creative = bool(_CREATIVE_SIGNAL_RE.search(q))
         has_local_rag = bool(_LOCAL_RAG_SIGNAL_RE.search(q))
+        ctx_tail = (request.conversation_context or "")[-1800:]
+        ctx_has_code = bool(ctx_tail) and ("```" in ctx_tail or bool(_CODE_SIGNAL_RE.search(ctx_tail)))
+        is_elliptical_followup = bool(_ELLIPTICAL_FOLLOWUP_RE.search(q))
+        is_code_followup = (
+            ctx_has_code
+            and (is_elliptical_followup or len(words) <= 9)
+            and not has_temporal
+            and not has_doc
+            and not has_workspace_docs
+            and not stage0.force_web
+            and request.search_type != "open"
+        )
+        if is_code_followup:
+            has_code = True
         is_chitchat = bool(_CONVERSATIONAL_CHITCHAT_RE.match(q)) and not (
             has_doc or has_code or has_graph or has_deep or has_local_rag
         )
@@ -380,7 +403,9 @@ class Stage2ModernBERTClassifier:
 
         # Boost/suppress capability probabilities cleanly with multi-label support
         if has_code:
-            probs["code_agent"] = max(probs["code_agent"], 0.84 if len(words) >= 4 else 0.72)
+            probs["code_agent"] = max(probs["code_agent"], 0.88 if is_code_followup else (0.84 if len(words) >= 4 else 0.72))
+            if is_code_followup:
+                probs["web_search"] = min(probs.get("web_search", 0.2), 0.20)
         if has_creative and not has_doc:
             probs["creative_chat"] = max(probs["creative_chat"], 0.83)
         if has_temporal:
@@ -425,6 +450,7 @@ class Stage2ModernBERTClassifier:
                 and not has_creative
                 and not has_deep
                 and not has_temporal
+                and not (bool(ctx_tail) and is_elliptical_followup)
                 and len(words) >= 5
             ):
                 # General knowledge / real-world query without file -> web_search candidate
@@ -540,7 +566,11 @@ class Stage2ModernBERTClassifier:
             escalation_reasons.append(f"low_confidence({top_conf:.2f}<{conf_threshold})")
         if len(active_caps) > 1 and (not stage1.single_clause or ranked[1][1] >= 0.72):
             escalation_reasons.append(f"multi_label_capabilities({','.join(active_caps)})")
-        if stage1.has_unresolved_pronoun and request.conversation_context:
+        if (
+            stage1.has_unresolved_pronoun
+            and request.conversation_context
+            and top_intent != IntentClass.CODE_AGENT
+        ):
             escalation_reasons.append("unresolved_coreference")
         if not stage1.single_clause:
             escalation_reasons.append("compound_multi_clause")

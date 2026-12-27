@@ -3,11 +3,27 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover, interactive-widget=resizes-content">
-    <meta name="theme-color" content="#08090b">
+    <meta name="theme-color" content="#191a1f">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>DualMind</title>
     <link rel="icon" type="image/png" href="favicon.png">
     <script>
+    (function () {
+        try {
+            var saved = localStorage.getItem('dm_theme');
+            var pref = (saved === 'light' || saved === 'dark' || saved === 'system') ? saved : 'dark';
+            var resolved = pref === 'system'
+                ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                : pref;
+            document.documentElement.dataset.themePref = pref;
+            document.documentElement.dataset.theme = resolved;
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', resolved === 'light' ? '#f7f8fa' : '#191a1f');
+        } catch (_) {
+            document.documentElement.dataset.themePref = 'dark';
+            document.documentElement.dataset.theme = 'dark';
+        }
+    })();
     window.__ENV__ = {
         BACKEND_URL: '${BACKEND_URL}',
         GOOGLE_CLIENT_ID: '${GOOGLE_CLIENT_ID}'
@@ -40,7 +56,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
-    <link rel="stylesheet" href="styles.css?v=6.5.1">
+    <link rel="stylesheet" href="styles.css?v=6.7.0">
     <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/lib/marked.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.9/dist/purify.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
@@ -70,6 +86,79 @@
             <div class="custom-modal-actions">
                 <button type="button" id="promptModalCancelBtn" class="btn-secondary">Cancel</button>
                 <button type="button" id="promptModalSaveBtn" class="btn-primary">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="custom-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalHeading">
+        <div class="custom-modal-card settings-modal-card">
+            <div class="console-header">
+                <div>
+                    <h3 id="settingsModalHeading">Settings</h3>
+                    <p class="console-subtitle">Customize appearance and workspace preferences.</p>
+                </div>
+                <button type="button" id="closeSettingsModalBtn" class="icon-btn" aria-label="Close settings">
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <div class="settings-section">
+                <div class="settings-section-head">
+                    <label class="settings-label">Theme</label>
+                    <span class="settings-hint">Choose how DualMind looks across your workspace</span>
+                </div>
+                <div class="theme-options-grid" role="radiogroup" aria-label="Theme selection">
+                    <button type="button" class="theme-option-card" data-theme-choice="dark" role="radio" aria-checked="true">
+                        <span class="theme-preview theme-preview-dark" aria-hidden="true">
+                            <span class="tp-sidebar"></span>
+                            <span class="tp-main">
+                                <span class="tp-line"></span>
+                                <span class="tp-composer"><span class="tp-rail"></span></span>
+                            </span>
+                        </span>
+                        <span class="theme-option-meta">
+                            <strong>Dark</strong>
+                            <small>Soft charcoal</small>
+                        </span>
+                        <svg class="ui-icon ui-icon-sm theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                    </button>
+
+                    <button type="button" class="theme-option-card" data-theme-choice="light" role="radio" aria-checked="false">
+                        <span class="theme-preview theme-preview-light" aria-hidden="true">
+                            <span class="tp-sidebar"></span>
+                            <span class="tp-main">
+                                <span class="tp-line"></span>
+                                <span class="tp-composer"><span class="tp-rail"></span></span>
+                            </span>
+                        </span>
+                        <span class="theme-option-meta">
+                            <strong>Light</strong>
+                            <small>Paper mist</small>
+                        </span>
+                        <svg class="ui-icon ui-icon-sm theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                    </button>
+
+                    <button type="button" class="theme-option-card" data-theme-choice="system" role="radio" aria-checked="false">
+                        <span class="theme-preview theme-preview-system" aria-hidden="true">
+                            <span class="tp-half-dark"></span>
+                            <span class="tp-half-light"></span>
+                        </span>
+                        <span class="theme-option-meta">
+                            <strong>System</strong>
+                            <small>Match device</small>
+                        </span>
+                        <svg class="ui-icon ui-icon-sm theme-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                    </button>
+                </div>
+            </div>
+
+            <div class="settings-section settings-account-row">
+                <div class="settings-account-info">
+                    <strong id="settingsAccountName">Workspace account</strong>
+                    <span id="settingsAccountEmail">user@example.com</span>
+                </div>
+                <button type="button" id="settingsOpenMemoryBtn" class="btn-secondary">Workspace memory</button>
             </div>
         </div>
     </div>
@@ -146,6 +235,9 @@
 
     <!-- LOGIN VIEW -->
     <div id="loginPage" class="page active">
+        <button type="button" id="authThemeToggleBtn" class="auth-theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
         <main class="auth">
             <section class="auth-art" aria-label="About DualMind">
                 <svg class="auth-motif" aria-hidden="true" viewBox="0 0 800 800">
@@ -161,7 +253,7 @@
                     <g mask="url(#dualMask)" fill="none" stroke-width="1.2">
                         <circle cx="300" cy="400" r="230" stroke="#ff9a3c" opacity=".55"/>
                         <circle cx="500" cy="400" r="230" stroke="#9b7bff" opacity=".55"/>
-                        <path d="M400 190a230 230 0 0 1 0 420a230 230 0 0 1 0-420z" fill="rgba(255,255,255,.045)" stroke="#fff" opacity=".55"/>
+                        <path class="auth-motif-intersect" d="M400 190a230 230 0 0 1 0 420a230 230 0 0 1 0-420z" opacity=".55"/>
                     </g>
                 </svg>
 
@@ -298,6 +390,10 @@
                     <div id="userPopupMenu" class="user-popup-menu hidden" role="menu">
                         <div class="popup-user-email" id="userEmailSidebar">user@example.com</div>
                         <div class="popup-divider"></div>
+                        <button type="button" id="openSettingsBtn" class="popup-menu-item" role="menuitem">
+                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <span>Settings</span>
+                        </button>
                         <button type="button" id="logoutSidebarBtn" class="popup-menu-item danger" role="menuitem">
                             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
                             <span>Sign out</span>
@@ -386,6 +482,10 @@
                                 <button type="button" id="mobileExportPrintBtn" class="dropdown-menu-item" role="menuitem">
                                     <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><rect width="12" height="8" x="6" y="14"/></svg>
                                     <span>Print or save PDF</span>
+                                </button>
+                                <button type="button" id="mobileSettingsBtn" class="dropdown-menu-item" role="menuitem">
+                                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    <span>Settings</span>
                                 </button>
                             </div>
                         </div>
@@ -485,6 +585,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=6.5.1"></script>
+    <script src="script.js?v=6.7.0"></script>
 </body>
 </html>
