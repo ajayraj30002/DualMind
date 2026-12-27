@@ -73,7 +73,8 @@ _DEEP_REASONING_RE = re.compile(
 )
 
 _FULL_DOC_RE = re.compile(
-    r"\b(summarize|summarise|overview|entire document|whole file|full text|generate notes|study notes|key takeaways|bullet points|whats this|what is this)\b",
+    r"\b(summari[sz]e|summarise|summary|summaey|sumary|summry|overview|entire document|whole file|full text|generate notes|study notes|key takeaways|bullet points|whats this|what is this|"
+    r"about\s+this\s+(?:doc|document|pdf|file)|explain\s+this\s+(?:doc|document|pdf|file)|what(?:'s|\s+is)\s+in\s+this\s+(?:doc|document|pdf|file))\b",
     re.IGNORECASE,
 )
 

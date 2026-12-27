@@ -640,60 +640,66 @@ async def get_messages(
     uid = current_user["user_id"]
 
     def _fetch_messages_sync() -> tuple:
-        from concurrent.futures import ThreadPoolExecutor
+        def _exec_with_retry(fn):
+            try:
+                return fn()
+            except Exception as first_err:
+                low_e = str(first_err).lower()
+                if any(k in low_e for k in ("protocol", "eof", "reset", "closed", "timeout", "broken pipe", "stream")):
+                    time.sleep(0.08)
+                    return fn()
+                raise
 
-        def _check_owner():
-            return (
-                supabase.table("chat_sessions")
-                .select("id,user_id,title")
-                .eq("id", session_id)
-                .eq("user_id", uid)
-                .execute()
-            )
+        session_res = _exec_with_retry(
+            lambda: supabase.table("chat_sessions")
+            .select("id,user_id,title")
+            .eq("id", session_id)
+            .eq("user_id", uid)
+            .execute()
+        )
+        # Strictly enforce ownership BEFORE reading or returning messages/docs
+        if not session_res.data:
+            return None, [], []
 
-        def _fetch_msgs():
-            return (
-                supabase.table("chat_messages")
+        try:
+            msg_res = _exec_with_retry(
+                lambda: supabase.table("chat_messages")
                 .select("id,session_id,role,content,sources,metadata,created_at")
                 .eq("session_id", session_id)
                 .execute()
             )
+        except Exception as msg_err:
+            if "metadata" in str(msg_err).lower() or "42703" in str(msg_err):
+                msg_res = _exec_with_retry(
+                    lambda: supabase.table("chat_messages")
+                    .select("id,session_id,role,content,sources,created_at")
+                    .eq("session_id", session_id)
+                    .execute()
+                )
+            else:
+                raise
 
-        def _fetch_docs():
-            if not include_documents:
-                return []
+        docs_list: List[Dict[str, Any]] = []
+        if include_documents:
             try:
-                doc_resp = (
-                    supabase.table("session_documents")
+                doc_resp = _exec_with_retry(
+                    lambda: supabase.table("session_documents")
                     .select("document_id, user_documents(filename, id)")
                     .eq("session_id", session_id)
                     .execute()
                 )
-                docs = []
                 for item in doc_resp.data or []:
                     if item.get("user_documents"):
-                        docs.append({
+                        docs_list.append({
                             "id": item["user_documents"]["id"],
                             "filename": item["user_documents"]["filename"],
                         })
-                return docs
             except Exception:
-                return []
+                docs_list = []
 
-        with ThreadPoolExecutor(max_workers=3 if include_documents else 2) as pool:
-            f_owner = pool.submit(_check_owner)
-            f_msgs = pool.submit(_fetch_msgs)
-            f_docs = pool.submit(_fetch_docs) if include_documents else None
-
-            session_res = f_owner.result()
-            # Strictly enforce ownership BEFORE reading or returning messages/docs
-            if not session_res.data:
-                return None, [], []
-            msg_res = f_msgs.result()
-            docs_list = f_docs.result() if f_docs is not None else []
-            msgs = msg_res.data if msg_res.data else []
-            msgs.sort(key=lambda x: x.get("created_at", ""))
-            return session_res.data[0], msgs, docs_list
+        msgs = msg_res.data if msg_res.data else []
+        msgs.sort(key=lambda x: x.get("created_at", ""))
+        return session_res.data[0], msgs, docs_list
 
     try:
         owner_row, messages, docs = await asyncio.to_thread(_fetch_messages_sync)
@@ -716,19 +722,17 @@ def _prepare_session_context(session_id: str, user_id: str) -> tuple:
     if cached is not None:
         return cached
 
-    from concurrent.futures import ThreadPoolExecutor
-
-    def _fetch_session():
-        return (
+    def _fetch_turn_context_sync():
+        sess_res = (
             supabase.table("chat_sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .execute()
         )
-
-    def _fetch_recent_messages():
-        return (
+        if not sess_res.data:
+            return None, None, None
+        msgs_res = (
             supabase.table("chat_messages")
             .select("role,content,created_at")
             .eq("session_id", session_id)
@@ -736,27 +740,20 @@ def _prepare_session_context(session_id: str, user_id: str) -> tuple:
             .limit(10)
             .execute()
         )
-
-    def _fetch_session_docs():
         try:
-            return (
+            d_resp = (
                 supabase.table("session_documents")
                 .select("user_documents(filename)")
                 .eq("session_id", session_id)
                 .execute()
             )
         except Exception:
-            return None
+            d_resp = None
+        return sess_res, msgs_res, d_resp
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        fut_sess = pool.submit(_fetch_session)
-        fut_msgs = pool.submit(_fetch_recent_messages)
-        fut_docs = pool.submit(_fetch_session_docs)
-        session = fut_sess.result()
-        if not session.data:
-            raise HTTPException(404, "Session not found")
-        previous = fut_msgs.result()
-        docs_resp = fut_docs.result()
+    session, previous, docs_resp = _fetch_turn_context_sync()
+    if session is None or not session.data:
+        raise HTTPException(404, "Session not found")
 
     prev_list = list(reversed(previous.data)) if (previous and previous.data) else []
     conversation_context = "\n".join(
@@ -1002,7 +999,14 @@ async def _prepare_turn_and_persist_user_msg(
             }
 
         def _persist_user_and_touch_session():
-            res = supabase.table("chat_messages").insert(user_message).execute()
+            try:
+                res = supabase.table("chat_messages").insert(user_message).execute()
+            except Exception as ins_err:
+                if "metadata" in user_message and ("metadata" in str(ins_err).lower() or "42703" in str(ins_err)):
+                    fallback_msg = {k: v for k, v in user_message.items() if k != "metadata"}
+                    res = supabase.table("chat_messages").insert(fallback_msg).execute()
+                else:
+                    raise
             try:
                 _update_session_title_if_default(session, session_id, query_request.question)
             except Exception as exc:

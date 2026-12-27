@@ -61,8 +61,13 @@ class Config:
     def get_gemini_key(cls) -> str | None:
         return _resolve_gemini_key()
 
+    @classmethod
+    def get_gemini_ocr_key(cls) -> str | None:
+        return cls.GEMINI_OCR_API_KEY or _clean_env(os.getenv("GEMINI_OCR_API_KEY")) or cls.get_gemini_key() or cls.GEMINI_API_KEY
+
     # Initial static resolution
     GEMINI_API_KEY = _resolve_gemini_key()
+    GEMINI_OCR_API_KEY = _clean_env(os.getenv("GEMINI_OCR_API_KEY"))
 
     # Active LLM Provider (Google Gemini only)
     LLM_PROVIDER = "gemini"
@@ -93,6 +98,7 @@ class Config:
     LOCAL_OCR_MAX_PAGES = int(os.getenv("LOCAL_OCR_MAX_PAGES", "8"))
     LOCAL_OCR_TIMEOUT_SECONDS = float(os.getenv("LOCAL_OCR_TIMEOUT_SECONDS", "20.0"))
     ENABLE_GEMINI_PDF_FALLBACK = os.getenv("ENABLE_GEMINI_PDF_FALLBACK", "auto").lower() in ("true", "1", "yes", "auto")
+    GEMINI_PDF_BATCH_PAGES = int(os.getenv("GEMINI_PDF_BATCH_PAGES", "12"))
     
     # Model settings
     EMBEDDING_MODEL = "embed-english-v3.0"

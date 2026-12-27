@@ -2437,7 +2437,7 @@ async function uploadFile(file, sessionId = null, opts = {}) {
     const fd = new FormData();
     fd.append('file', file);
     const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-    const timeoutMs = Number(opts.timeoutMs || 65000);
+    const timeoutMs = Number(opts.timeoutMs || 120000);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;

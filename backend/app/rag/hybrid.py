@@ -42,10 +42,13 @@ from .prompts import (
 )
 from ..config import Config, sanitize_error_message
 try:
-    from ..vector_store import expand_chunk_neighbors
+    from ..vector_store import expand_chunk_neighbors, fetch_document_chunks_preview
 except ImportError:
     def expand_chunk_neighbors(results: List[Dict[str, Any]], *_args, **_kwargs) -> List[Dict[str, Any]]:
         return results
+
+    def fetch_document_chunks_preview(_user_id: str, _filename: str, _limit: int = 10) -> List[Dict[str, Any]]:
+        return []
 
 def _normalize_gemini_model(model: Optional[str]) -> str:
     """Map user/internal model string to an active Gemini model ID (auto-upgrading retired 1.5 aliases)."""
@@ -73,9 +76,11 @@ _cached_gemini_models: List[str] = []
 _cached_gemini_models_time: float = 0.0
 _REJECTED_GEMINI_MODELS: set[str] = set()
 _EXCLUDED_DYNAMIC_PATTERNS = (
-    "embedding", "aqa", "imagen", "image", "tts", "audio", "whisper",
-    "robotics", "computer-use", "live", "exp", "latest", "gemini-1.",
-    "carbon", "deep-research", "think", "learnlm", "nano", "gemma", "customtools",
+    "embedding", "embed", "aqa", "imagen", "image", "tts", "audio", "whisper",
+    "transcribe", "guard", "moderation", "vision", "robotics", "computer-use",
+    "live", "exp", "latest", "gemini-1.", "carbon", "deep-research", "think",
+    "learnlm", "nano", "gemma", "customtools", "omni", "argon", "neon",
+    "helium", "hydrogen",
 )
 _PREFERRED_GEMINI_ORDER = [
     "gemini-3.5-flash",
@@ -563,7 +568,10 @@ def _call_gemini_api(
                     break
                 else:
                     err_text = _extract_google_error(resp)
-                    if allow_tc and resp.status_code == 400 and "thinking" in err_text.lower():
+                    low_err = err_text.lower()
+                    if allow_tc and resp.status_code == 400 and (
+                        "thinking" in low_err or "budget" in low_err or "invalid argument" in low_err
+                    ):
                         continue
                     _record_err(target_model, err_text)
                     print(f"Gemini native REST ({target_model}) status {resp.status_code}: {err_text}")
@@ -647,7 +655,9 @@ def _call_gemini_api(
                         "parts": [{"text": combined_prompt}],
                     }
                 ],
-                "generationConfig": _generation_config(target_model, temperature, max_tokens),
+                "generationConfig": _generation_config(
+                    target_model, temperature, max_tokens, allow_thinking_cfg=False
+                ),
             }
 
             resp = client.post(url_native, headers=headers, json=native_body_combined)
@@ -1072,7 +1082,9 @@ async def _stream_gemini_api(
                         except Exception:
                             err_msg = body_bytes[:200].decode("utf-8", errors="ignore")
                         if allow_tc and resp.status_code == 400 and (
-                            "thinking" in err_msg.lower() or "budget" in err_msg.lower()
+                            "thinking" in err_msg.lower()
+                            or "budget" in err_msg.lower()
+                            or "invalid argument" in err_msg.lower()
                         ):
                             continue
                         if not _last_llm_error:
@@ -2330,6 +2342,13 @@ async def hybrid_search_stream(
         print("DAG retrieval timed out after 15s; continuing with partial/no sources.")
         closed_results = []
         open_results = []
+
+    if not closed_results and target_filenames and search_type != "open":
+        preview_chunks: List[Dict[str, Any]] = []
+        for fn in target_filenames:
+            preview_chunks.extend(await asyncio.to_thread(fetch_document_chunks_preview, user_id, fn, 8))
+        if preview_chunks:
+            closed_results = _dedupe_sources(preview_chunks)
 
     if closed_results:
         for r in closed_results:

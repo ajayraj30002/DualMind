@@ -642,5 +642,24 @@ def test_coding_followup_stays_in_code_agent_without_web_search():
     assert dec.requires_fresh_web is False
 
 
+def test_attached_doc_summary_typo_routes_to_full_document_and_transcribe_excluded():
+    from app.rag.hybrid import _EXCLUDED_DYNAMIC_PATTERNS
+    from app.routing.pipeline import IntentPipeline
+    from app.routing.taxonomy import AttachmentInfo, IntentClass, PipelineRequest, RetrievalScope
+
+    pipe = IntentPipeline()
+    dec = pipe.classify_and_plan(
+        PipelineRequest(
+            question="prepare a short summaey about this doc",
+            search_type="hybrid",
+            attachments=[AttachmentInfo(filename="Startup Recognition & Tax Exemption.pdf", mime_type="application/pdf")],
+            available_documents=["Startup Recognition & Tax Exemption.pdf"],
+        )
+    )
+    assert dec.intent == IntentClass.LOCAL_RAG
+    assert dec.retrieval_scope == RetrievalScope.FULL_DOCUMENT
+    assert "transcribe" in _EXCLUDED_DYNAMIC_PATTERNS
+
+
 
 
