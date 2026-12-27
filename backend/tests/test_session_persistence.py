@@ -180,13 +180,18 @@ def test_stream_persists_session_and_both_messages_before_done_and_survives_refr
     }
 
     async def fake_stream(**_kwargs):
-        yield {"type": "metadata", "search_type_used": "Conversation", "sources": [], "routing_metadata": {}}
-        yield {"type": "token", "chunk": "Hello! Everything is saved reliably across reloads."}
+        yield {
+            "type": "metadata",
+            "search_type_used": "Web Search",
+            "sources": [{"type": "Web Search", "title": "Karpathy", "url": "https://karpathy.ai/", "content": "Founder of Eureka Labs."}],
+            "routing_metadata": {},
+        }
+        yield {"type": "token", "chunk": "Hello! Everything is saved reliably across reloads [1]."}
         yield {
             "type": "done",
-            "full_answer": "Hello! Everything is saved reliably across reloads.",
-            "sources": [],
-            "search_type_used": "Conversation",
+            "full_answer": "Hello! Everything is saved reliably across reloads [1].",
+            "sources": [{"type": "Web Search", "title": "Karpathy", "url": "https://karpathy.ai/", "content": "Founder of Eureka Labs."}],
+            "search_type_used": "Web Search",
             "routing_metadata": {},
         }
 
@@ -236,6 +241,8 @@ def test_stream_persists_session_and_both_messages_before_done_and_survives_refr
         assert msgs[0]["content"] == "Hello test chat"
         assert msgs[1]["role"] == "assistant"
         assert "saved reliably" in msgs[1]["content"]
+        assert isinstance(msgs[1].get("sources"), list) and len(msgs[1]["sources"]) == 1
+        assert msgs[1]["sources"][0]["url"] == "https://karpathy.ai/"
     finally:
         main.app.dependency_overrides.clear()
 

@@ -1433,8 +1433,13 @@ async function sendMessage() {
                         receivedDone = true;
                         if (event.full_answer) fullAnswer = event.full_answer;
                         if (event.resume_analysis) atsResult = event.resume_analysis;
-                        if (event.routing_metadata) {
-                            lastMetadata = { ...(lastMetadata || {}), ...event };
+                        if (event.routing_metadata || event.sources || event.search_type_used) {
+                            lastMetadata = {
+                                ...(lastMetadata || {}),
+                                ...(event.routing_metadata ? { routing_metadata: event.routing_metadata } : {}),
+                                ...(Array.isArray(event.sources) ? { sources: event.sources } : {}),
+                                ...(event.search_type_used ? { search_type_used: event.search_type_used } : {}),
+                            };
                         }
                         if (event.session_title && !isIncognito && currentSessionId === targetSessionId) {
                             if (chatTitleSpan) chatTitleSpan.innerText = event.session_title;

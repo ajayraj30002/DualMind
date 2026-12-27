@@ -641,7 +641,7 @@ async def get_messages(
         def _fetch_msgs():
             return (
                 supabase.table("chat_messages")
-                .select("id,session_id,role,content,metadata,created_at")
+                .select("id,session_id,role,content,sources,metadata,created_at")
                 .eq("session_id", session_id)
                 .execute()
             )
