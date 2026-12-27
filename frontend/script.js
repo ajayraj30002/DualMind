@@ -219,7 +219,9 @@ const UI_ICONS = {
     'alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
     'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     'eye': '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
-    'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>'
+    'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+    'x': '<path d="M18 6 6 18M6 6l12 12"/>',
+    'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'
 };
 
 function uiIcon(name, extraClass = '') {
@@ -622,13 +624,24 @@ function extractDomainLabel(rawUrl) {
     }
 }
 
+function cleanSourceSnippet(rawSnippet) {
+    if (!rawSnippet) return '';
+    return String(rawSnippet)
+        .replace(/#{1,6}\s*/g, '')
+        .replace(/\*\*(.*?)\*\*/g, '$1')
+        .replace(/`([^`]*)`/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 function getSourceDisplayMeta(src, fallbackIdx = 0) {
     const isPdf = String(src?.type || src?.source_type || '').toLowerCase().includes('pdf');
     const parsed = src?.url ? extractDomainLabel(String(src.url).trim()) : null;
     const rawTitle = String(src?.title || src?.filename || '').trim();
     const label = parsed ? parsed.domain : (isPdf ? (rawTitle || `Doc ${fallbackIdx + 1}`).slice(0, 22) : `Source ${fallbackIdx + 1}`);
     const title = rawTitle || label;
-    const snippet = String(src?.content || '').trim();
+    const snippet = cleanSourceSnippet(src?.content || '');
     return {
         isPdf,
         href: parsed ? parsed.href : null,
@@ -649,68 +662,91 @@ function buildSourcesDrawerBtnHtml(sources) {
         return `<span class="src-mini-avatar ${cls}" aria-hidden="true">${escapeHtml(meta.initial)}</span>`;
     }).join('');
     const countLabel = valid.length === 1 ? '1 source' : `${valid.length} sources`;
-    return `<button type="button" class="sources-summary-btn" aria-expanded="false"><span class="src-avatar-stack">${dots}</span><span>${countLabel}</span></button>`;
+    return `<button type="button" class="sources-summary-btn" aria-haspopup="dialog" aria-expanded="false"><span class="src-avatar-stack">${dots}</span><span>${countLabel}</span></button>`;
+}
+
+let activeSourcesPopupOverlay = null;
+let activeSourcesKeyHandler = null;
+
+function closeSourcesPopup() {
+    if (activeSourcesKeyHandler) {
+        document.removeEventListener('keydown', activeSourcesKeyHandler);
+        activeSourcesKeyHandler = null;
+    }
+    if (!activeSourcesPopupOverlay) return;
+    const overlay = activeSourcesPopupOverlay;
+    activeSourcesPopupOverlay = null;
+    document.querySelectorAll('.sources-summary-btn[aria-expanded="true"]').forEach((btn) => {
+        btn.setAttribute('aria-expanded', 'false');
+    });
+    overlay.classList.remove('visible');
+    setTimeout(() => overlay.remove(), 170);
 }
 
 function renderSourcesDrawer(messageEl, sources, highlightIndices = null) {
-    const col = messageEl.querySelector('.assistant-content-col');
-    if (!col || !Array.isArray(sources) || sources.length === 0) return;
-
-    const existing = col.querySelector('.sources-drawer-panel');
-    const prevKey = existing?.dataset.filterKey || '';
-    const nextKey = Array.isArray(highlightIndices) ? highlightIndices.join(',') : 'all';
-    if (existing) {
-        existing.remove();
-        messageEl.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'false');
-        if (prevKey === nextKey) return;
-    }
+    if (!Array.isArray(sources) || sources.length === 0) return;
 
     const indices = Array.isArray(highlightIndices) && highlightIndices.length
         ? highlightIndices.filter(i => i >= 0 && i < sources.length)
         : sources.map((_, idx) => idx);
     if (indices.length === 0) return;
 
+    closeSourcesPopup();
+
     const cardsHtml = indices.map((idx) => {
         const s = sources[idx];
         const meta = getSourceDisplayMeta(s, idx);
         const num = idx + 1;
         const badgeCls = meta.isPdf ? 'doc' : 'web';
-        const titleNode = meta.href
-            ? `<a class="source-drawer-title" href="${escapeHtml(meta.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(meta.title)}</a>`
-            : `<span class="source-drawer-title">${escapeHtml(meta.title)}</span>`;
-        const snippetHtml = meta.snippet
-            ? `<p class="source-drawer-snippet">${escapeHtml(meta.snippet)}</p>`
-            : '';
-        return `
-            <div class="source-drawer-item">
-                <div class="source-drawer-head">
-                    <span class="source-drawer-num ${badgeCls}">${num}</span>
-                    <span class="source-drawer-domain">${escapeHtml(meta.domain)}</span>
-                </div>
-                ${titleNode}
-                ${snippetHtml}
+        const domainBadge = `<span class="source-popup-domain">${escapeHtml(meta.domain)}</span>`;
+        const extIcon = meta.href ? `<span class="source-popup-ext" aria-hidden="true">${uiIcon('external-link', 'ui-icon-sm')}</span>` : '';
+        const bodyInner = `
+            <div class="source-popup-head">
+                <span class="source-drawer-num ${badgeCls}">${num}</span>
+                ${domainBadge}
+                ${extIcon}
             </div>
+            <div class="source-popup-title">${escapeHtml(meta.title)}</div>
+            ${meta.snippet ? `<p class="source-popup-snippet">${escapeHtml(meta.snippet)}</p>` : ''}
         `;
+        return meta.href
+            ? `<a class="source-popup-card" href="${escapeHtml(meta.href)}" target="_blank" rel="noopener noreferrer">${bodyInner}</a>`
+            : `<div class="source-popup-card">${bodyInner}</div>`;
     }).join('');
 
-    const panel = document.createElement('div');
-    panel.className = 'sources-drawer-panel';
-    panel.dataset.filterKey = nextKey;
-    panel.innerHTML = `
-        <div class="sources-drawer-bar">
-            <span>${indices.length === 1 ? 'Cited source' : `Sources (${indices.length})`}</span>
-            <button type="button" class="sources-drawer-close" aria-label="Close sources">${uiIcon('x', 'ui-icon-sm')}</button>
+    const overlay = document.createElement('div');
+    overlay.className = 'sources-popup-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Sources');
+    overlay.innerHTML = `
+        <div class="sources-popup-card">
+            <div class="sources-popup-header">
+                <div class="sources-popup-heading">
+                    ${uiIcon('globe', 'ui-icon-sm')}
+                    <span>${highlightIndices ? `Cited ${indices.length === 1 ? 'source' : `sources (${indices.length})`}` : `Sources (${indices.length})`}</span>
+                </div>
+                <button type="button" class="sources-drawer-close" aria-label="Close sources">${uiIcon('x', 'ui-icon-sm')}</button>
+            </div>
+            <div class="sources-popup-body">${cardsHtml}</div>
         </div>
-        <div class="sources-drawer-list">${cardsHtml}</div>
     `;
-    panel.querySelector('.sources-drawer-close')?.addEventListener('click', () => {
-        panel.remove();
-        messageEl.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'false');
+
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeSourcesPopup();
     });
-    col.appendChild(panel);
+    overlay.querySelector('.sources-drawer-close')?.addEventListener('click', closeSourcesPopup);
+
+    activeSourcesKeyHandler = (e) => {
+        if (e.key === 'Escape') closeSourcesPopup();
+    };
+    document.addEventListener('keydown', activeSourcesKeyHandler);
+    document.body.appendChild(overlay);
+    activeSourcesPopupOverlay = overlay;
     if (!highlightIndices) {
-        messageEl.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'true');
+        messageEl?.querySelector('.sources-summary-btn')?.setAttribute('aria-expanded', 'true');
     }
+    requestAnimationFrame(() => overlay.classList.add('visible'));
 }
 
 function hydrateInlineCitations(containerEl, sources) {
@@ -904,11 +940,11 @@ async function buildMessageElement(role, content, filename = null, searchTypeUse
     return messageDiv;
 }
 
-async function addMessageToChat(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null) {
+async function addMessageToChat(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null, sources = null) {
     if (!messagesDiv) return;
     syncEmptyState(false);
 
-    const messageDiv = await buildMessageElement(role, content, filename, searchTypeUsed, resumeAnalysis, false);
+    const messageDiv = await buildMessageElement(role, content, filename, searchTypeUsed, resumeAnalysis, false, sources);
     messagesDiv.appendChild(messageDiv);
     messagesDiv.scrollTop = messagesDiv.scrollHeight;
     updateScrollBottomBtn();
@@ -1171,7 +1207,11 @@ async function sendMessage() {
     if (sendBtn) sendBtn.disabled = true;
 
     await addMessageToChat('user', text, displayNames.length ? displayNames : null);
-    showTyping();
+    showTyping({
+        mode: currentMode,
+        hasDocs: hasFiles || currentSessionDocuments.length > 0,
+        query: text,
+    });
 
     // 2. Prepare title for new thread
     const shortTitle = text.length > 32 ? text.substring(0, 32).trim() + '...' : text;
@@ -1352,12 +1392,6 @@ async function sendMessage() {
                     // If user navigated away to another session during stream, avoid polluting view
                     if (currentSessionId !== targetSessionId) break;
 
-                    if (!streamStarted && (event.type === 'metadata' || event.type === 'token' || event.type === 'ats_card')) {
-                        hideTyping();
-                        streamingMsg = createStreamingAssistantMessage(currentMode);
-                        streamStarted = true;
-                    }
-
                     if (event.type === 'metadata') {
                         lastMetadata = event;
                         if (streamingMsg) {
@@ -1366,16 +1400,34 @@ async function sendMessage() {
                                 event.routing_metadata || null,
                                 event.sources || null
                             );
+                        } else {
+                            updateTypingFromMetadata(event);
                         }
-                    } else if (event.type === 'token') {
-                        if (streamingMsg) {
-                            streamingMsg.appendToken(event.chunk);
+                    } else if (event.type === 'token' || event.type === 'ats_card') {
+                        if (!streamStarted) {
+                            hideTyping();
+                            streamingMsg = createStreamingAssistantMessage(
+                                lastMetadata?.search_type_used || currentMode
+                            );
+                            if (lastMetadata && streamingMsg) {
+                                streamingMsg.updateSourceBadge(
+                                    lastMetadata.search_type_used || '',
+                                    lastMetadata.routing_metadata || null,
+                                    lastMetadata.sources || null
+                                );
+                            }
+                            streamStarted = true;
                         }
-                        fullAnswer += event.chunk;
-                    } else if (event.type === 'ats_card') {
-                        atsResult = event.resume_analysis;
-                        if (streamingMsg) {
-                            streamingMsg.renderAtsCard(atsResult);
+                        if (event.type === 'token') {
+                            if (streamingMsg) {
+                                streamingMsg.appendToken(event.chunk);
+                            }
+                            fullAnswer += event.chunk;
+                        } else {
+                            atsResult = event.resume_analysis;
+                            if (streamingMsg) {
+                                streamingMsg.renderAtsCard(atsResult);
+                            }
                         }
                     } else if (event.type === 'done') {
                         receivedDone = true;
@@ -1433,7 +1485,14 @@ async function sendMessage() {
                 lastMetadata?.sources || null
             );
         } else if (!streamStarted && currentSessionId === targetSessionId) {
-            await addMessageToChat('assistant', streamErrorMsg ? `\u26a0\ufe0f ${streamErrorMsg}` : (fullAnswer || 'No response generated.'));
+            await addMessageToChat(
+                'assistant',
+                streamErrorMsg ? `\u26a0\ufe0f ${streamErrorMsg}` : (fullAnswer || 'No response generated.'),
+                null,
+                lastMetadata?.search_type_used || '',
+                atsResult,
+                lastMetadata?.sources || null
+            );
         }
 
         // Invalidate cached messages for this session so switching back reflects the saved turn
@@ -1964,28 +2023,158 @@ function clearMessages() {
     updateScrollBottomBtn();
 }
 
-function showTyping() {
+let typingCycleTimer = null;
+
+function inferInitialStatusKind(opts = {}) {
+    const mode = String(opts.mode || currentMode || 'hybrid').toLowerCase();
+    const hasDocs = Boolean(opts.hasDocs);
+    const q = String(opts.query || '').trim();
+    const isSimpleChat = /^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|how\s+are\s+you|what'?s\s+up|explain\b|teach\b|why\b)/i.test(q)
+        && !/\b(?:today|latest|news|2025|2026|current|price|stock|compare|vs\.?|who\s+is)\b/i.test(q);
+
+    if (mode === 'closed' || (hasDocs && mode !== 'open')) {
+        return hasDocs && mode === 'hybrid' ? 'hybrid' : 'doc';
+    }
+    if (mode === 'open') return 'web';
+    if (!hasDocs && !isSimpleChat && q.split(/\s+/).length >= 4) return 'web';
+    return 'chat';
+}
+
+function getStatusStepsForKind(kind) {
+    if (kind === 'web') {
+        return [
+            { icon: 'globe', text: 'Searching the web…' },
+            { icon: 'search', text: 'Crawling top pages…' },
+            { icon: 'globe', text: 'Filtering reliable sources…' },
+            { icon: 'search', text: 'Cross-checking facts…' },
+        ];
+    }
+    if (kind === 'doc') {
+        return [
+            { icon: 'file', text: 'Searching your documents…' },
+            { icon: 'search', text: 'Extracting relevant passages…' },
+            { icon: 'file', text: 'Reviewing key sections…' },
+            { icon: 'search', text: 'Synthesizing findings…' },
+        ];
+    }
+    if (kind === 'hybrid') {
+        return [
+            { icon: 'file', text: 'Searching your documents…' },
+            { icon: 'globe', text: 'Checking live web sources…' },
+            { icon: 'search', text: 'Cross-referencing evidence…' },
+            { icon: 'file', text: 'Drafting response…' },
+        ];
+    }
+    return [];
+}
+
+function applyLiveTypingStep(pillEl, step, kind) {
+    if (!pillEl || !step) return;
+    pillEl.dataset.kind = kind;
+    pillEl.innerHTML = `
+        <span class="live-status-spinner" aria-hidden="true">${uiIcon(step.icon, 'ui-icon-sm')}</span>
+        <span class="live-status-text">${escapeHtml(step.text)}</span>
+    `;
+}
+
+function showTyping(opts = {}) {
     if (!messagesDiv) return;
     hideTyping();
     syncEmptyState(false);
+
+    const kind = inferInitialStatusKind(opts);
+    const steps = getStatusStepsForKind(kind);
+
     const typing = document.createElement('div');
     typing.className = 'message message-row assistant';
     typing.id = 'typingIndicator';
-    typing.innerHTML = `
-        <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
-        <div class="message-content assistant-content-col">
-            <div class="typing-indicator" aria-label="DualMind is thinking">
-                <span class="typing-dot"></span>
-                <span class="typing-dot"></span>
-                <span class="typing-dot"></span>
+
+    if (steps.length === 0) {
+        typing.innerHTML = `
+            <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
+            <div class="message-content assistant-content-col">
+                <div class="typing-indicator" aria-label="DualMind is thinking">
+                    <span class="typing-dot"></span>
+                    <span class="typing-dot"></span>
+                    <span class="typing-dot"></span>
+                </div>
             </div>
-        </div>
-    `;
+        `;
+    } else {
+        typing.innerHTML = `
+            <div class="assistant-avatar" aria-hidden="true">${BRAND_MARK_SVG}</div>
+            <div class="message-content assistant-content-col">
+                <div class="live-status-pill" aria-live="polite"></div>
+            </div>
+        `;
+        const pillEl = typing.querySelector('.live-status-pill');
+        let idx = 0;
+        applyLiveTypingStep(pillEl, steps[0], kind);
+        typingCycleTimer = setInterval(() => {
+            const currentTyping = document.getElementById('typingIndicator');
+            const currentPill = currentTyping?.querySelector('.live-status-pill');
+            if (!currentPill) {
+                clearInterval(typingCycleTimer);
+                typingCycleTimer = null;
+                return;
+            }
+            idx = (idx + 1) % steps.length;
+            applyLiveTypingStep(currentPill, steps[idx], kind);
+        }, 1250);
+    }
+
     messagesDiv.appendChild(typing);
     messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 
+function updateTypingFromMetadata(metaEvent) {
+    const typing = document.getElementById('typingIndicator');
+    if (!typing || !metaEvent) return;
+    if (typingCycleTimer) {
+        clearInterval(typingCycleTimer);
+        typingCycleTimer = null;
+    }
+
+    const searchUsed = String(metaEvent.search_type_used || '').toLowerCase();
+    const sources = Array.isArray(metaEvent.sources) ? metaEvent.sources : [];
+    const col = typing.querySelector('.assistant-content-col');
+    if (!col) return;
+
+    let pill = col.querySelector('.live-status-pill');
+    if (!pill) {
+        col.innerHTML = '<div class="live-status-pill" aria-live="polite"></div>';
+        pill = col.querySelector('.live-status-pill');
+    }
+
+    if (searchUsed.includes('hybrid')) {
+        applyLiveTypingStep(pill, {
+            icon: 'globe',
+            text: sources.length ? `Reviewing ${sources.length} document & web sources…` : 'Synthesizing document & web context…',
+        }, 'hybrid');
+    } else if (searchUsed.includes('web')) {
+        const domains = sources
+            .map((s, i) => getSourceDisplayMeta(s, i).domain)
+            .filter(Boolean)
+            .slice(0, 2);
+        const label = domains.length
+            ? `Reading ${domains.join(', ')}${sources.length > 2 ? ` +${sources.length - 2}` : ''}…`
+            : 'Reading web sources…';
+        applyLiveTypingStep(pill, { icon: 'globe', text: label }, 'web');
+    } else if (searchUsed.includes('pdf') || searchUsed.includes('document')) {
+        applyLiveTypingStep(pill, {
+            icon: 'file',
+            text: sources.length ? `Synthesizing ${sources.length} document passages…` : 'Reading document passages…',
+        }, 'doc');
+    } else {
+        applyLiveTypingStep(pill, { icon: 'search', text: 'Writing response…' }, 'chat');
+    }
+}
+
 function hideTyping() {
+    if (typingCycleTimer) {
+        clearInterval(typingCycleTimer);
+        typingCycleTimer = null;
+    }
     const el = document.getElementById('typingIndicator');
     if (el) el.remove();
 }

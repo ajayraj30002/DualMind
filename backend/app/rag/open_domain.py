@@ -11,6 +11,10 @@ LOW_QUALITY_WEB_DOMAINS = (
     "edgepedia.org",
     "layer3labs.io",
     "metadesignsolutions.com",
+    "nacionale.com",
+    "felloai.com",
+    "nextomoro.com",
+    "digifella.github.io",
 )
 
 

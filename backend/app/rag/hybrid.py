@@ -1797,6 +1797,10 @@ _LOW_SIGNAL_WEB_DOMAINS = frozenset({
     "edgepedia.org",
     "layer3labs.io",
     "metadesignsolutions.com",
+    "nacionale.com",
+    "felloai.com",
+    "nextomoro.com",
+    "digifella.github.io",
 })
 
 _HIGH_AUTHORITY_DOMAINS = (
