@@ -141,14 +141,14 @@ async def _run_step(
     elif scope == RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG and allow_closed:
         closed_out = await _run_closed(graph_search_fn, 10, 7)
     elif scope == RetrievalScope.LIVE_WEB and allow_web:
-        open_out = await asyncio.to_thread(web_search_fn, step.query, top_k=4)
+        open_out = await asyncio.to_thread(web_search_fn, step.query, top_k=5)
     elif scope == RetrievalScope.HYBRID_RAG_WEB:
         tasks = []
         if allow_closed:
             fn = graph_search_fn if step.intent in (IntentClass.DEEP_RESEARCH, IntentClass.GRAPH_RAG) else local_search_fn
             tasks.append(("closed", _run_closed(fn, 8, 6)))
         if allow_web:
-            tasks.append(("open", asyncio.to_thread(web_search_fn, step.query, top_k=4)))
+            tasks.append(("open", asyncio.to_thread(web_search_fn, step.query, top_k=5)))
 
         if tasks:
             gathered = await asyncio.gather(*(t[1] for t in tasks), return_exceptions=True)

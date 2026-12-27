@@ -2175,6 +2175,30 @@ kbd {
   gap: 6px;
 }
 
+.source-link-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font: 500 11px var(--font-mono);
+  text-decoration: none;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.source-link-pill:hover {
+  border-color: var(--web-line);
+  color: var(--text-1);
+  background: var(--bg-2);
+}
+
 /* ATS Scorecard */
 .ats-score-card {
   margin-top: 6px;

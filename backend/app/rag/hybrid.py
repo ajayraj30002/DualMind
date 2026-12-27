@@ -2337,15 +2337,16 @@ async def hybrid_search_stream(
 
     if len(open_sources) > 1:
         open_sources = _dedupe_sources(open_sources)
-        open_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, open_sources, top_n=min(3, len(open_sources)))
+        open_sources = await asyncio.to_thread(rerank_with_cohere, rewritten_query, open_sources, top_n=min(4, len(open_sources)))
     else:
-        open_sources = open_sources[:3]
+        open_sources = open_sources[:4]
 
     # Build UI response sources preserving document citations alongside web citations
     response_sources = []
-    ui_pick = (closed_sources[:3] + open_sources[:2]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:4])
-    for s in ui_pick[:5]:
-        name = s.get("filename", "PDF")[:40] if s.get("source_type") == "PDF Document" else s.get("title", "Web")[:40]
+    ui_pick = (closed_sources[:3] + open_sources[:3]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:5])
+    for s in ui_pick[:6]:
+        is_pdf = s.get("source_type") == "PDF Document"
+        name = (s.get("filename") or "PDF")[:64] if is_pdf else (s.get("title") or "Web")[:72]
         response_sources.append({
             "type": s.get("source_type"),
             "title": name,

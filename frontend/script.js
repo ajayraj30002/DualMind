@@ -521,6 +521,8 @@ function cleanDualMindResponse(rawText) {
     cleaned = cleaned.replace(/^##([^ #])/gm, '## $1');
     cleaned = cleaned.replace(/^#([^ #])/gm, '# $1');
     cleaned = cleaned.replace(/^•\s*/gm, '- ');
+    cleaned = cleaned.replace(/\*\*([^\S\r\n]+)([^\n*][^\n]*?)\*\*/g, '**$2**');
+    cleaned = cleaned.replace(/\*\*([^\n*]+?)([^\S\r\n]+)\*\*/g, '**$1**');
     cleaned = cleaned.replace(/\n{4,}/g, '\n\n');
     cleaned = cleaned.replace(/\[object Object\]/gi, '');
     
@@ -609,7 +611,55 @@ function buildTelemetryChips(routingMeta) {
     return chips.join('');
 }
 
-function buildSourceBadge(searchTypeUsed, routingMeta = null) {
+function extractDomainLabel(rawUrl) {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+        return {
+            href: parsed.href,
+            domain: parsed.hostname.replace(/^www\./i, ''),
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+function buildSourceLinksHtml(sources) {
+    if (!Array.isArray(sources) || sources.length === 0) return '';
+    const seen = new Set();
+    const pills = [];
+    for (const src of sources) {
+        if (!src || typeof src !== 'object') continue;
+        const parsed = src.url ? extractDomainLabel(String(src.url).trim()) : null;
+        if (!parsed || seen.has(parsed.href)) continue;
+        seen.add(parsed.href);
+        const label = escapeHtml(parsed.domain);
+        const title = escapeHtml((src.title || parsed.domain).trim());
+        const href = escapeHtml(parsed.href);
+        pills.push(
+            `<a class="source-link-pill" href="${href}" target="_blank" rel="noopener noreferrer" title="${title}">${label}</a>`
+        );
+        if (pills.length >= 4) break;
+    }
+    return pills.join('');
+}
+
+function inferSearchTypeFromSources(sources) {
+    if (!Array.isArray(sources) || sources.length === 0) return '';
+    let hasPdf = false;
+    let hasWeb = false;
+    for (const s of sources) {
+        const t = String(s?.type || s?.source_type || '').toLowerCase();
+        if (t.includes('pdf') || t.includes('doc')) hasPdf = true;
+        if (t.includes('web') || (s?.url && /^https?:/i.test(String(s.url)))) hasWeb = true;
+    }
+    if (hasPdf && hasWeb) return 'Hybrid Search';
+    if (hasPdf) return 'PDF Document';
+    if (hasWeb) return 'Web Search';
+    return '';
+}
+
+function buildSourceBadge(searchTypeUsed, routingMeta = null, sources = null) {
     let baseBadges = '';
     if (searchTypeUsed) {
         const type = String(searchTypeUsed).toLowerCase();
@@ -625,7 +675,8 @@ function buildSourceBadge(searchTypeUsed, routingMeta = null) {
             baseBadges = '';
         }
     }
-    return `${baseBadges}${buildTelemetryChips(routingMeta)}`;
+    const sourceLinks = buildSourceLinksHtml(sources);
+    return `${baseBadges}${sourceLinks}${buildTelemetryChips(routingMeta)}`;
 }
 
 function buildAssistantActionBar() {
@@ -639,7 +690,7 @@ function buildAssistantActionBar() {
     `;
 }
 
-async function buildMessageElement(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null, deferCodeCopyScan = false) {
+async function buildMessageElement(role, content, filename = null, searchTypeUsed = null, resumeAnalysis = null, deferCodeCopyScan = false, sources = null) {
     const messageDiv = document.createElement('div');
     let finalContent = content;
     if (role === 'assistant') finalContent = cleanDualMindResponse(content);
@@ -689,7 +740,8 @@ async function buildMessageElement(role, content, filename = null, searchTypeUse
                 }
             }
 
-            const sourceBadge = buildSourceBadge(searchTypeUsed || currentMode);
+            const resolvedType = searchTypeUsed || inferSearchTypeFromSources(sources);
+            const sourceBadge = buildSourceBadge(resolvedType, null, sources);
             const actionBar = buildAssistantActionBar();
 
             messageDiv.innerHTML = `
@@ -877,8 +929,8 @@ function createStreamingAssistantMessage(initialMode = null) {
 
     return {
         messageEl: messageDiv,
-        updateSourceBadge(searchType, routingMeta = null) {
-            badgeContainer.innerHTML = buildSourceBadge(searchType, routingMeta);
+        updateSourceBadge(searchType, routingMeta = null, sources = null) {
+            badgeContainer.innerHTML = buildSourceBadge(searchType, routingMeta, sources);
         },
         appendToken(token) {
             if (renderedAts || !token) return;
@@ -895,7 +947,7 @@ function createStreamingAssistantMessage(initialMode = null) {
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
             updateScrollBottomBtn();
         },
-        async finalize(finalText, searchTypeUsed, resumeData, routingMeta = null) {
+        async finalize(finalText, searchTypeUsed, resumeData, routingMeta = null, sources = null) {
             if (rafTimer !== null) { cancelAnimationFrame(rafTimer); rafTimer = null; }
             if (pendingQueue) {
                 accumulatedText += pendingQueue;
@@ -921,7 +973,7 @@ function createStreamingAssistantMessage(initialMode = null) {
                     bodyDiv.innerHTML = await renderMarkdown(displayClean);
                     setTimeout(() => addCopyButtonsToCodeBlocks(), 80);
                 }
-                badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta);
+                badgeContainer.innerHTML = buildSourceBadge(searchTypeUsed, routingMeta, sources);
                 actionContainer.innerHTML = buildAssistantActionBar();
                 bindAssistantActions(messageDiv, effectiveText);
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
@@ -1147,7 +1199,11 @@ async function sendMessage() {
                     if (event.type === 'metadata') {
                         lastMetadata = event;
                         if (streamingMsg) {
-                            streamingMsg.updateSourceBadge(event.search_type_used || currentMode, event.routing_metadata || null);
+                            streamingMsg.updateSourceBadge(
+                                event.search_type_used || '',
+                                event.routing_metadata || null,
+                                event.sources || null
+                            );
                         }
                     } else if (event.type === 'token') {
                         if (streamingMsg) {
@@ -1172,7 +1228,11 @@ async function sendMessage() {
                             if (titledSess) titledSess.title = event.session_title;
                         }
                         if (streamingMsg) {
-                            streamingMsg.updateSourceBadge(event.search_type_used || lastMetadata?.search_type_used || currentMode, event.routing_metadata || lastMetadata?.routing_metadata || null);
+                            streamingMsg.updateSourceBadge(
+                                event.search_type_used || lastMetadata?.search_type_used || '',
+                                event.routing_metadata || lastMetadata?.routing_metadata || null,
+                                event.sources || lastMetadata?.sources || null
+                            );
                         }
                     } else if (event.type === 'error') {
                         console.error('SSE Stream error:', event.message);
@@ -1196,14 +1256,20 @@ async function sendMessage() {
 
         hideTyping();
         if (streamingMsg && currentSessionId === targetSessionId) {
-            const finalSearchType = lastMetadata?.search_type_used || currentMode;
+            const finalSearchType = lastMetadata?.search_type_used || '';
             let finalText = fullAnswer;
             if (streamErrorMsg) {
                 finalText = (finalText && finalText.trim())
                     ? `${finalText}\n\n\u26a0\ufe0f ${streamErrorMsg}`
                     : `\u26a0\ufe0f ${streamErrorMsg}`;
             }
-            await streamingMsg.finalize(finalText, finalSearchType, atsResult, lastMetadata?.routing_metadata || null);
+            await streamingMsg.finalize(
+                finalText,
+                finalSearchType,
+                atsResult,
+                lastMetadata?.routing_metadata || null,
+                lastMetadata?.sources || null
+            );
         } else if (!streamStarted && currentSessionId === targetSessionId) {
             await addMessageToChat('assistant', streamErrorMsg ? `\u26a0\ufe0f ${streamErrorMsg}` : (fullAnswer || 'No response generated.'));
         }
@@ -1254,12 +1320,13 @@ async function renderMessagesBatch(messages) {
     syncEmptyState(false);
     const builtNodes = await Promise.all(
         messages.map(msg => {
-            const searchType = msg.metadata?.search_type_used || null;
+            const msgSources = Array.isArray(msg.sources) ? msg.sources : (Array.isArray(msg.metadata?.sources) ? msg.metadata.sources : null);
+            const searchType = msg.metadata?.search_type_used || inferSearchTypeFromSources(msgSources) || null;
             const rawContent = msg.content || msg.answer || msg.response || '';
             const msgFiles = (Array.isArray(msg.metadata?.filenames) && msg.metadata.filenames.length)
                 ? msg.metadata.filenames
                 : msg.metadata?.filename;
-            return buildMessageElement(msg.role, rawContent, msgFiles, searchType, null, true);
+            return buildMessageElement(msg.role, rawContent, msgFiles, searchType, null, true, msgSources);
         })
     );
     const frag = document.createDocumentFragment();

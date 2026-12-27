@@ -13,15 +13,17 @@ Design:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import re
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 
 CONVERSATIONAL_CLOSING_RULE = (
-    "CONVERSATIONAL CLOSING: End naturally—when the topic invites a next step, offer one brief, "
-    "conversational follow-up note or question tailored to the context (suggesting 1–2 concrete directions "
-    "when helpful). Skip generic filler like 'Let me know if you have any other questions', and keep quick "
-    "casual banter light without forcing a stiff prompt."
+    "CONVERSATIONAL CLOSING: End naturally—when the conversation genuinely invites a next step, offer "
+    "one brief, specific follow-up note or question tailored to the topic. Skip generic filler "
+    "('Let me know if you have any other questions'), do not repeat earlier mood/emotional callbacks "
+    "once the user has moved on to factual topics, and keep standalone factual lookups clean."
 )
 
 DUALMIND_CORE_PERSONA = (
@@ -65,6 +67,11 @@ _SMALL_TALK_CUE_RE = re.compile(
     r"\b(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|good\s+(?:morning|afternoon|evening|night)|"
     r"thanks|thank\s+you|thx|lol|haha|nice|cool|awesome|bored|chat|talk\s+to\s+me|tell\s+me\s+a\s+joke|"
     r"motivate|feeling|tired|stressed|mood|weekend|coffee|music|movie|movies)\b",
+    re.IGNORECASE,
+)
+
+_COMPARE_CUE_RE = re.compile(
+    r"\b(?:compare|comparison|versus|vs\.?|differences?\s+between|pros\s+and\s+cons|trade-?offs?)\b",
     re.IGNORECASE,
 )
 
@@ -144,12 +151,28 @@ INTENT_STYLE_PROFILES: Dict[str, Dict[str, object]] = {
         ),
     },
     "web_search": {
-        "temperature": 0.35,
+        "temperature": 0.25,
         "max_tokens": 1536,
-        "talking_style": "Sharp, readable briefing partner synthesizing live web facts clearly in fresh wording.",
+        "talking_style": (
+            "Sharp, accurate web research partner synthesizing retrieved sources clearly in fresh wording "
+            "without guessing missing career facts, affiliations, or dates."
+        ),
         "formatting": (
-            "Direct answer first, then ## headers and - bullets when summarizing multiple updates or perspectives. "
-            "Never use single # headings."
+            "Lead directly with a crisp 2–3 sentence answer. Vary structure naturally—use clean prose, compact "
+            "bullets, or numbered points rather than repeating '**Label:** paragraph' on every bullet, cite key "
+            "claims inline with markdown links [Source](url) when source URLs exist, and never use single # headings."
+        ),
+    },
+    "web_compare": {
+        "temperature": 0.25,
+        "max_tokens": 1600,
+        "talking_style": (
+            "Crisp, objective research analyst highlighting real distinctions cleanly from verified sources."
+        ),
+        "formatting": (
+            "Open with a 2-sentence overview, present a clean Markdown comparison table "
+            "(| Dimension | Option A | Option B |), follow with 2–3 concise takeaways or nuances, and cite "
+            "key facts inline with markdown links [Source](url) when URLs are provided. Never use single # headings."
         ),
     },
     "hybrid_rag_web": {
@@ -234,9 +257,13 @@ def resolve_intent_style(
         return "hybrid_rag_web", INTENT_STYLE_PROFILES["hybrid_rag_web"]
     if has_pdf or norm in ("LOCAL_RAG", "FACTUAL_LOOKUP"):
         if norm == "WEB_SEARCH" and not has_pdf:
+            if _COMPARE_CUE_RE.search(question or ""):
+                return "web_compare", INTENT_STYLE_PROFILES["web_compare"]
             return "web_search", INTENT_STYLE_PROFILES["web_search"]
         return "local_rag", INTENT_STYLE_PROFILES["local_rag"]
     if has_web or norm in ("WEB_SEARCH", "FACTUAL_LOOKUP_WEB_FALLBACK"):
+        if _COMPARE_CUE_RE.search(question or ""):
+            return "web_compare", INTENT_STYLE_PROFILES["web_compare"]
         return "web_search", INTENT_STYLE_PROFILES["web_search"]
 
     # Direct / casual conversational nuances: small talk friend vs patient teacher vs general colleague
@@ -476,15 +503,31 @@ Answer:"""
             context_parts.append(f"[{fname}{ent_tag}{rel_tag}]\n{content}")
 
     if web_sources:
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         label = (
-            "ADDITIONAL WEB CONTEXT (SUPPLEMENTARY — DO NOT MERGE UNATTRIBUTED INTO DOCUMENT FACTS):"
-            if pdf_sources else "FROM WEB SEARCH:"
+            f"ADDITIONAL WEB CONTEXT (UTC {today_utc} — SUPPLEMENTARY — DO NOT MERGE UNATTRIBUTED INTO DOCUMENT FACTS):"
+            if pdf_sources else f"FROM WEB SEARCH (Retrieved UTC {today_utc}):"
         )
         context_parts.append(label)
         for i, s in enumerate(web_sources[:4], 1):
-            content = (s.get("content") or "")[:900]
-            title = s.get("title", f"Source {i}")
-            context_parts.append(f"[{title}]\n{content}")
+            content = (s.get("content") or "")[:1600]
+            title = (s.get("title") or f"Source {i}").strip()
+            url = (s.get("url") or "").strip()
+            pub = (s.get("published_date") or "").strip()
+            domain = ""
+            if url:
+                try:
+                    domain = urlparse(url).netloc.removeprefix("www.")
+                except Exception:
+                    domain = ""
+            header_bits = [title]
+            if domain:
+                header_bits.append(domain)
+            if pub:
+                header_bits.append(f"published {pub}")
+            if url:
+                header_bits.append(url)
+            context_parts.append(f"[Web {i}: {' | '.join(header_bits)}]\n{content}")
 
     doc_context = "\n\n---\n\n".join(context_parts)
     style_key, profile = resolve_intent_style(
@@ -604,12 +647,12 @@ Answer:"""
 User asked: "{question}"
 
 INSTRUCTIONS:
-1. Answer thoroughly and accurately using the sources above
+1. Answer thoroughly and accurately using the sources above—anchor every job title, organization, founder/employer claim, date, and statistic strictly in the retrieved evidence (never guess or backfill career timelines from memory)
 2. Synthesize and paraphrase facts naturally in your own original wording — NEVER copy source or web snippets verbatim
-3. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
-4. Resolve pronouns and follow-up references from conversation context
-5. Do NOT fabricate — only state what the sources support, and do not mention internal source labels
-6. End with a brief, context-aware conversational follow-up question offering 1–2 relevant next topics
+3. When web source URLs are listed above, cite key facts inline with clean markdown links like `[Domain](url)` — never invent or alter URLs
+4. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
+5. Resolve pronouns and follow-up references from conversation context without repeating earlier small-talk/mood callbacks
+6. Only add a brief 1-sentence follow-up question if there is a genuinely useful next direction
 
 {style_block}
 

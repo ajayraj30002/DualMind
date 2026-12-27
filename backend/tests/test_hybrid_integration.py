@@ -1019,6 +1019,44 @@ def test_unified_persona_and_intent_driven_style_preserve_zone_prefix_cache():
     assert "STYLE & FORMATTING:" in c2.volatile_user_prompt
 
 
+def test_web_rag_prompts_include_urls_date_entity_guards_and_compare_table_style():
+    from app.rag.prompts import resolve_intent_style
+
+    web_sources = [
+        {
+            "source_type": "Web Search",
+            "title": "Andrej Karpathy - Eureka Labs",
+            "url": "https://karpathy.ai/",
+            "published_date": "2025-07-01",
+            "content": "Andrej Karpathy founded Eureka Labs after leaving OpenAI in 2024.",
+        },
+        {
+            "source_type": "Web Search",
+            "title": "Ilya Sutskever - SSI",
+            "url": "https://ssi.inc/",
+            "content": "Ilya Sutskever co-founded Safe Superintelligence Inc. in 2024.",
+        },
+    ]
+
+    k_cmp, _ = resolve_intent_style("WEB_SEARCH", "compare andrej karpathy and ilya sutskever", has_web=True)
+    k_bio, _ = resolve_intent_style("WEB_SEARCH", "who is andrej karpathy", has_web=True)
+    assert k_cmp == "web_compare"
+    assert k_bio == "web_search"
+
+    _, cmp_prompt, _, _ = hybrid.get_rag_prompts(
+        "compare andrej karpathy and ilya sutskever",
+        web_sources,
+        intent="WEB_SEARCH",
+    )
+    assert "Retrieved UTC" in cmp_prompt
+    assert "https://karpathy.ai/" in cmp_prompt
+    assert "karpathy.ai" in cmp_prompt
+    assert "published 2025-07-01" in cmp_prompt
+    assert "Markdown comparison table" in cmp_prompt
+    assert "never guess or backfill career timelines" in cmp_prompt
+    assert "[Domain](url)" in cmp_prompt
+
+
 
 
 
