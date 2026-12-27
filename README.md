@@ -32,49 +32,49 @@ powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SH
 
 <br/>
 
-## Features
+## <img src="assets/badges/sec_features.svg" alt="Features" height="22" />
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-**4-Tier Agentic Router & DAG**<br/>
+<img src="assets/badges/feat_router.svg" alt="4-Tier Agentic Router & DAG" height="18" /><br/>
 Cascading Stage 0 safety/fast-path gate → Stage 1 semantic router (`BAAI/bge-small-en-v1.5`) → Stage 2 ModernBERT classifier → Stage 3 DAG planner across 7 canonical intents
 
 <br/>
 
-**Multi-Format Docs + Dedicated Gemini OCR**<br/>
+<img src="assets/badges/feat_docs.svg" alt="Multi-Format Docs + Dedicated Gemini OCR" height="18" /><br/>
 Extracts digital PDFs, DOCX, PPTX, XLSX, CSV, HTML, RTF, EPUB, and routes scanned PDFs/images exclusively via an isolated `GEMINI_OCR_API_KEY` pipeline with explicit error reporting
 
 <br/>
 
-**Hybrid RAG + Lazy GraphRAG**<br/>
+<img src="assets/badges/feat_rag.svg" alt="Hybrid RAG + Lazy GraphRAG" height="18" /><br/>
 Combines `pgvector` HNSW semantic search, BM25 keyword retrieval, Neo4j 2-hop lazy GraphRAG + evolving ontology, Cohere `rerank-v3.5`, and automatic hybrid web fallback
 
 <br/>
 
-**Backend-Driven SSE Status & Citations**<br/>
+<img src="assets/badges/feat_sse.svg" alt="Backend-Driven SSE Status & Citations" height="18" /><br/>
 Emits truthful pipeline `status` stage events mapped to UI progress cycles, inline domain citations, and a scrollable source inspection popup
 
 </td>
 <td width="50%" valign="top">
 
-**Bi-Temporal Memory & 4-Zone Context**<br/>
+<img src="assets/badges/feat_memory.svg" alt="Bi-Temporal Memory & 4-Zone Context" height="18" /><br/>
 Always-on Memory Diary, Zone A–D cache-safe prefix packing, epoch compaction, provenance-gated fact extraction, and Neo4j + `pgvector` user fact graphs
 
 <br/>
 
-**Quota-Aware Gemini + Groq Adapter**<br/>
+<img src="assets/badges/feat_models.svg" alt="Quota-Aware Gemini + Groq Adapter" height="18" /><br/>
 Preemptive bucketed model fallback, per-model cooldown tracking, native Gemini SSE streaming, and dedicated Groq adapter (`groq_service`) for fast background chat titling
 
 <br/>
 
-**Workspace Library & Report Artifacts**<br/>
+<img src="assets/badges/feat_library.svg" alt="Workspace Library & Report Artifacts" height="18" /><br/>
 Dedicated sidebar Library to download uploaded files (`Your files`) and DualMind-generated PDF/DOCX reports (`Artifacts`) with parallel large-PDF synthesis, plus Dark & Light themes
 
 <br/>
 
-**Enterprise Auth, RLS & Security**<br/>
+<img src="assets/badges/feat_security.svg" alt="Enterprise Auth, RLS & Security" height="18" /><br/>
 Google OIDC sign-in verification (allowlisted DB users), Email OTP, rotating refresh tokens, PostgreSQL forced RLS (`tenant_id`), incognito mode, and GDPR erasure
 
 </td>
@@ -87,7 +87,7 @@ Google OIDC sign-in verification (allowlisted DB users), Email OTP, rotating ref
 
 <br/>
 
-## How the 4-Tier Router & Context Engine Work
+## <img src="assets/badges/sec_router.svg" alt="How the 4-Tier Router & Context Engine Work" height="22" />
 
 DualMind routes every query through a cascading **4-tier intent & model-tier pipeline** (`Auto` selects across verified quota-aware Gemini pools automatically per query complexity):
 
@@ -152,7 +152,7 @@ flowchart LR
 
 <br/>
 
-## Architecture
+## <img src="assets/badges/sec_arch.svg" alt="Architecture" height="22" />
 
 ```mermaid
 flowchart TB
@@ -224,7 +224,7 @@ flowchart TB
 
 <br/>
 
-## Tech Stack
+## <img src="assets/badges/sec_stack.svg" alt="Tech Stack" height="22" />
 
 ### Backend, Memory & AI
 
@@ -265,7 +265,7 @@ flowchart TB
 
 <br/>
 
-## Quick Start
+## <img src="assets/badges/sec_quickstart.svg" alt="Quick Start" height="22" />
 
 ### Prerequisites
 
@@ -367,7 +367,7 @@ python -m http.server 5500
 
 <br/>
 
-## Project Structure
+## <img src="assets/badges/sec_structure.svg" alt="Project Structure" height="22" />
 
 ```
 DualMind/
@@ -456,7 +456,7 @@ DualMind/
 
 <br/>
 
-## CI/CD Pipeline
+## <img src="assets/badges/sec_cicd.svg" alt="CI/CD Pipeline" height="22" />
 
 ```mermaid
 flowchart LR
@@ -490,7 +490,7 @@ flowchart LR
 
 <br/>
 
-## License
+## <img src="assets/badges/sec_license.svg" alt="License" height="22" />
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
 
