@@ -41,7 +41,16 @@ def _make_text_image_bytes(lines: list[str], width: int = 900, height: int = 360
     return buf.getvalue()
 
 
-def test_extract_pdf_text_digital_scanned_mixed_and_encrypted(tmp_path: Path):
+def test_extract_pdf_text_digital_scanned_mixed_and_encrypted(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(vector_store.Config, "GEMINI_OCR_API_KEY", "ocr-test-key")
+    monkeypatch.setattr(
+        vector_store,
+        "_extract_bytes_with_gemini",
+        lambda raw_bytes, mime_type="application/pdf", prompt_text=None, timeout_seconds=25.0: (
+            "TAX INVOICE CBIC INDIA CREDIT AND DEBIT NOTES RULES INVOICE TOTAL INR 45000"
+        ),
+    )
+
     # 1. Pure digital PDF (uses PyMuPDF directly, 0 OCR pages)
     digital_pdf = tmp_path / "digital.pdf"
     with pymupdf.open() as doc:
@@ -54,7 +63,7 @@ def test_extract_pdf_text_digital_scanned_mixed_and_encrypted(tmp_path: Path):
     assert res_digital["ocr_pages"] == 0
     assert "CGST Act" in res_digital["text"]
 
-    # 2. Pure scanned/image-only PDF (no selectable text layer -> triggers RapidOCR locally)
+    # 2. Pure scanned/image-only PDF (no selectable text layer -> routes to GEMINI_OCR_API_KEY)
     scanned_pdf = tmp_path / "scanned.pdf"
     img_bytes = _make_text_image_bytes([
         "TAX INVOICE CBIC INDIA",
@@ -67,24 +76,24 @@ def test_extract_pdf_text_digital_scanned_mixed_and_encrypted(tmp_path: Path):
         doc.save(str(scanned_pdf))
 
     res_scanned = vector_store.extract_pdf_text(str(scanned_pdf))
-    assert res_scanned["engine"] == "pymupdf+rapidocr"
+    assert res_scanned["engine"] == "gemini_ocr"
     assert res_scanned["ocr_pages"] == 1
     upper_scan = res_scanned["text"].upper()
     assert "INVOICE" in upper_scan
     assert "CBIC" in upper_scan or "CREDIT" in upper_scan
 
-    # 3. Mixed PDF: Page 1 digital + Page 2 watermarked scan -> OCR runs ONLY on Page 2
+    # 3. Mixed PDF: Page 1 digital + Page 2 watermarked scan -> OCR runs ONLY on Page 2 via Gemini OCR
     mixed_pdf = tmp_path / "mixed.pdf"
     with pymupdf.open() as doc:
         p1 = doc.new_page()
         p1.insert_text((72, 72), "Executive Overview: This report covers Q4 regulatory compliance updates across regions.", fontsize=13)
         p2 = doc.new_page(width=900, height=360)
-        p2.insert_text((36, 20), "Page 2", fontsize=10)  # small header watermark (< 120 chars) + full image
+        p2.insert_text((36, 20), "Page 2", fontsize=10)  # small header watermark + full image
         p2.insert_image(pymupdf.Rect(0, 40, 900, 360), stream=img_bytes)
         doc.save(str(mixed_pdf))
 
     res_mixed = vector_store.extract_pdf_text(str(mixed_pdf))
-    assert res_mixed["engine"] == "pymupdf+rapidocr"
+    assert res_mixed["engine"] == "pymupdf+gemini_ocr"
     assert res_mixed["page_count"] == 2
     assert res_mixed["ocr_pages"] == 1
     assert "regulatory compliance" in res_mixed["text"].lower()
@@ -188,7 +197,7 @@ def test_startup_warmup_preloads_embedding_model(monkeypatch):
     assert called["emb"] is True
 
 
-def test_extract_pdf_text_caps_ocr_budget_on_slide_deck(monkeypatch, tmp_path: Path):
+def test_extract_pdf_text_routes_slide_deck_to_gemini_ocr_batches(monkeypatch, tmp_path: Path):
     slide_pdf = tmp_path / "slides.pdf"
     img_bytes = _make_text_image_bytes(["SLIDE CODE SAMPLE"], width=600, height=200)
     with pymupdf.open() as doc:
@@ -198,48 +207,46 @@ def test_extract_pdf_text_caps_ocr_budget_on_slide_deck(monkeypatch, tmp_path: P
             page.insert_image(pymupdf.Rect(0, 60, 600, 260), stream=img_bytes)
         doc.save(str(slide_pdf))
 
-    ocr_calls = {"count": 0}
+    captured_batches = []
 
-    def fake_ocr(page, dpi=None):
-        ocr_calls["count"] += 1
-        return f"OCR SLIDE CONTENT PAGE {ocr_calls['count']} WITH EXTRA TEXT"
+    def fake_gemini_bytes(raw_bytes, mime_type="application/pdf", prompt_text=None, timeout_seconds=25.0):
+        with pymupdf.open(stream=raw_bytes, filetype="pdf") as sliced:
+            captured_batches.append(len(sliced))
+        return f"Gemini Slide OCR Batch {len(captured_batches)}: SLIDE CODE SAMPLE"
 
-    monkeypatch.setattr(vector_store, "_ocr_page_with_rapidocr", fake_ocr)
-    monkeypatch.setattr(vector_store.Config, "LOCAL_OCR_MAX_PAGES", 2)
-    monkeypatch.setattr(vector_store.Config, "LOCAL_OCR_TIMEOUT_SECONDS", 20.0)
-    monkeypatch.setattr(vector_store.Config, "ENABLE_GEMINI_PDF_FALLBACK", False)
+    monkeypatch.setattr(vector_store, "_extract_bytes_with_gemini", fake_gemini_bytes)
+    monkeypatch.setattr(vector_store.Config, "GEMINI_PDF_BATCH_PAGES", 3)
+    monkeypatch.setattr(vector_store.Config, "GEMINI_OCR_API_KEY", "ocr-key-slides")
 
     res = vector_store.extract_pdf_text(str(slide_pdf))
     assert res["page_count"] == 5
-    assert res["ocr_pages"] == 2
-    assert ocr_calls["count"] == 2
-    for idx in range(1, 6):
-        assert f"Slide {idx} summary notes." in res["text"]
+    assert res["ocr_pages"] == 5
+    assert captured_batches == [3, 2]
+    assert "gemini_ocr" in res["engine"]
+    assert "Gemini Slide OCR Batch 1" in res["text"]
+    assert "Gemini Slide OCR Batch 2" in res["text"]
 
 
-def test_extract_pdf_text_auto_falls_back_to_gemini_when_ocr_budget_hit_or_sparse(monkeypatch, tmp_path: Path):
+def test_extract_pdf_text_raises_gemini_ocr_error_when_ocr_key_missing(monkeypatch, tmp_path: Path):
+    import pytest
+
     slide_pdf = tmp_path / "scanned_slides.pdf"
     img_bytes = _make_text_image_bytes(["Python list del vs remove"], width=600, height=200)
     with pymupdf.open() as doc:
-        for idx in range(4):
+        for idx in range(2):
             page = doc.new_page(width=900, height=400)
             page.insert_text((40, 30), f"Slide {idx + 1}", fontsize=10)
             page.insert_image(pymupdf.Rect(0, 60, 600, 260), stream=img_bytes)
         doc.save(str(slide_pdf))
 
-    monkeypatch.setattr(vector_store, "_ocr_page_with_rapidocr", lambda page, dpi=None: "partial ocr")
-    monkeypatch.setattr(vector_store.Config, "LOCAL_OCR_MAX_PAGES", 2)
-    monkeypatch.setattr(vector_store.Config, "ENABLE_GEMINI_PDF_FALLBACK", True)
-    monkeypatch.setattr(
-        vector_store,
-        "_extract_pdf_text_with_gemini",
-        lambda path: "Slide 1: del removes by index. Slide 2-4: remove() removes first matching value from a Python list.",
-    )
+    monkeypatch.setattr(vector_store.Config, "GEMINI_OCR_API_KEY", None)
+    monkeypatch.delenv("GEMINI_OCR_API_KEY", raising=False)
+    monkeypatch.setattr(vector_store.Config, "GEMINI_API_KEY", "main-key-ignored")
 
-    res = vector_store.extract_pdf_text(str(slide_pdf))
-    assert "gemini_fallback" in res["engine"]
-    assert "del removes by index" in res["text"]
-    assert "remove() removes first matching value" in res["text"]
+    with pytest.raises(vector_store.GeminiOCRError) as exc_info:
+        vector_store.extract_pdf_text(str(slide_pdf))
+    assert exc_info.value.status_code == 503
+    assert "GEMINI_OCR_API_KEY" in str(exc_info.value)
 
 
 def test_multi_format_document_extraction_and_upload_validation(monkeypatch, tmp_path: Path):
@@ -304,7 +311,13 @@ def test_multi_format_document_extraction_and_upload_validation(monkeypatch, tmp
     rtf_p.write_text(r"{\rtf1\ansi\b Governance Checklist\par Vendor audit clause}", encoding="utf-8")
     assert "Governance Checklist" in vector_store.extract_document_text(str(rtf_p))["text"]
 
-    # 5. Standalone PNG OCR
+    # 5. Standalone PNG OCR (via GEMINI_OCR_API_KEY)
+    monkeypatch.setattr(vector_store.Config, "GEMINI_OCR_API_KEY", "ocr-key-png")
+    monkeypatch.setattr(
+        vector_store,
+        "_extract_bytes_with_gemini",
+        lambda raw_bytes, mime_type="image/png", prompt_text=None, timeout_seconds=25.0: "RBAC AUDIT VERIFIED",
+    )
     png_p = tmp_path / "scan.png"
     png_p.write_bytes(_make_text_image_bytes(["RBAC AUDIT VERIFIED"]))
     res_png = vector_store.extract_document_text(str(png_p))

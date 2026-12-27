@@ -2314,8 +2314,9 @@ function startEagerUpload(uploadState) {
             if (uploadState.aborted) return null;
             uploadState.status = 'error';
             uploadState.error = err;
-            uploadState.statusLabel = 'Retry on send';
+            uploadState.statusLabel = 'OCR / upload failed';
             renderAttachmentBadges();
+            showToast(err?.message || 'Document upload / OCR failed.', 'error', 6500);
             throw err;
         });
     return uploadState;

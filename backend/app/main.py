@@ -13,6 +13,7 @@ import shutil
 import threading
 import time
 from .vector_store import (
+    GeminiOCRError,
     SUPPORTED_DOCUMENT_EXTENSIONS,
     process_and_store_pdf,
     invalidate_cached_document_text,
@@ -1494,6 +1495,15 @@ async def upload_pdf(
     try:
         chunk_count = await asyncio.to_thread(
             process_and_store_pdf, file_path, current_user["user_id"], safe_filename, False
+        )
+    except GeminiOCRError as ocr_err:
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        raise HTTPException(
+            status_code=int(getattr(ocr_err, "status_code", 502) or 502),
+            detail=sanitize_error_message(str(ocr_err)),
         )
     except Exception:
         try:

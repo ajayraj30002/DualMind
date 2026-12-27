@@ -29,7 +29,10 @@ def _resolve_gemini_key() -> str | None:
             return val
 
     # 2. Dynamic search: any variable starting with AIza or containing 'gemini' in its name
+    # Strictly skip GEMINI_OCR_API_KEY so main chat key stays completely isolated from OCR.
     for k, v in os.environ.items():
+        if k.strip().upper() == "GEMINI_OCR_API_KEY":
+            continue
         if isinstance(v, str):
             cleaned = _clean_env(v)
             if cleaned:
@@ -63,7 +66,7 @@ class Config:
 
     @classmethod
     def get_gemini_ocr_key(cls) -> str | None:
-        return cls.GEMINI_OCR_API_KEY or _clean_env(os.getenv("GEMINI_OCR_API_KEY")) or cls.get_gemini_key() or cls.GEMINI_API_KEY
+        return cls.GEMINI_OCR_API_KEY or _clean_env(os.getenv("GEMINI_OCR_API_KEY"))
 
     # Initial static resolution
     GEMINI_API_KEY = _resolve_gemini_key()
