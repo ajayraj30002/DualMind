@@ -14,7 +14,7 @@ powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SH
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Gemini](https://img.shields.io/badge/Google%20Gemini-2.5%20%2F%203.x-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev)
-[![Groq](https://img.shields.io/badge/Groq-Fast%20Titling-F55036?style=for-the-badge&logo=groq&logoColor=white)](https://groq.com)
+[![Groq](https://img.shields.io/badge/Groq-Fast%20Titling-F55036?style=for-the-badge&logoColor=white)](https://groq.com)
 [![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%20%2B%20pgvector-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
 [![Neo4j](https://img.shields.io/badge/Neo4j-GraphRAG%20%2B%20Memory-008CC1?style=for-the-badge&logo=neo4j&logoColor=white)](https://neo4j.com)
 [![Cohere](https://img.shields.io/badge/Cohere-Rerank%20v3.5-FF4D00?style=for-the-badge&logo=cohere&logoColor=white)](https://cohere.com)
@@ -32,37 +32,49 @@ powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SH
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Features-f97316?style=flat-square" height="22" />
+## Features
 
 <table>
 <tr>
-<td width="50%">
+<td width="50%" valign="top">
 
-<img src="https://img.shields.io/badge/▸-4--Tier_Agentic_Router_&_DAG-f97316?style=flat-square" height="18" /><br/>
+**4-Tier Agentic Router & DAG**<br/>
 Cascading Stage 0 safety/fast-path gate → Stage 1 semantic router (`BAAI/bge-small-en-v1.5`) → Stage 2 ModernBERT classifier → Stage 3 DAG planner across 7 canonical intents
 
-<img src="https://img.shields.io/badge/▸-Multi--Format_Docs_+_Dedicated_Gemini_OCR-4299e1?style=flat-square" height="18" /><br/>
+<br/>
+
+**Multi-Format Docs + Dedicated Gemini OCR**<br/>
 Extracts digital PDFs, DOCX, PPTX, XLSX, CSV, HTML, RTF, EPUB, and routes scanned PDFs/images exclusively via an isolated `GEMINI_OCR_API_KEY` pipeline with explicit error reporting
 
-<img src="https://img.shields.io/badge/▸-Hybrid_RAG_+_Lazy_GraphRAG-00B4D8?style=flat-square" height="18" /><br/>
+<br/>
+
+**Hybrid RAG + Lazy GraphRAG**<br/>
 Combines `pgvector` HNSW semantic search, BM25 keyword retrieval, Neo4j 2-hop lazy GraphRAG + evolving ontology, Cohere `rerank-v3.5`, and automatic hybrid web fallback
 
-<img src="https://img.shields.io/badge/▸-Backend--Driven_SSE_Status_&_Sources-4285F4?style=flat-square" height="18" /><br/>
+<br/>
+
+**Backend-Driven SSE Status & Citations**<br/>
 Emits truthful pipeline `status` stage events mapped to UI progress cycles, inline domain citations, and a scrollable source inspection popup
 
 </td>
-<td width="50%">
+<td width="50%" valign="top">
 
-<img src="https://img.shields.io/badge/▸-Bi--Temporal_Memory_&_4--Zone_Context-ed8936?style=flat-square" height="18" /><br/>
+**Bi-Temporal Memory & 4-Zone Context**<br/>
 Always-on Memory Diary, Zone A–D cache-safe prefix packing, epoch compaction, provenance-gated fact extraction, and Neo4j + `pgvector` user fact graphs
 
-<img src="https://img.shields.io/badge/▸-Quota--Aware_Gemini_+_Groq_Adapter-9f7aea?style=flat-square" height="18" /><br/>
+<br/>
+
+**Quota-Aware Gemini + Groq Adapter**<br/>
 Preemptive bucketed model fallback, per-model cooldown tracking, native Gemini SSE streaming, and dedicated Groq adapter (`groq_service`) for fast background chat titling
 
-<img src="https://img.shields.io/badge/▸-Workspace_Library_&_Report_Artifacts-48bb78?style=flat-square" height="18" /><br/>
-Dedicated sidebar Library to download uploaded files (`Your files`) and DualMind-generated PDF/DOCX reports (`Artifacts`), plus adaptive Dark & Light themes
+<br/>
 
-<img src="https://img.shields.io/badge/▸-Enterprise_Auth,_RLS_&_Security-fc8181?style=flat-square" height="18" /><br/>
+**Workspace Library & Report Artifacts**<br/>
+Dedicated sidebar Library to download uploaded files (`Your files`) and DualMind-generated PDF/DOCX reports (`Artifacts`) with parallel large-PDF synthesis, plus Dark & Light themes
+
+<br/>
+
+**Enterprise Auth, RLS & Security**<br/>
 Google OIDC sign-in verification (allowlisted DB users), Email OTP, rotating refresh tokens, PostgreSQL forced RLS (`tenant_id`), incognito mode, and GDPR erasure
 
 </td>
@@ -75,7 +87,7 @@ Google OIDC sign-in verification (allowlisted DB users), Email OTP, rotating ref
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-How_the_4--Tier_Router_&_Context_Engine_Work-f97316?style=flat-square" height="22" />
+## How the 4-Tier Router & Context Engine Work
 
 DualMind routes every query through a cascading **4-tier intent & model-tier pipeline** (`Auto` selects across verified quota-aware Gemini pools automatically per query complexity):
 
@@ -140,7 +152,7 @@ flowchart LR
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Architecture-f97316?style=flat-square" height="22" />
+## Architecture
 
 ```mermaid
 flowchart TB
@@ -212,7 +224,7 @@ flowchart TB
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Tech_Stack-f97316?style=flat-square" height="22" />
+## Tech Stack
 
 ### Backend, Memory & AI
 
@@ -253,7 +265,7 @@ flowchart TB
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Quick_Start-f97316?style=flat-square" height="22" />
+## Quick Start
 
 ### Prerequisites
 
@@ -355,7 +367,7 @@ python -m http.server 5500
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-Project_Structure-f97316?style=flat-square" height="22" />
+## Project Structure
 
 ```
 DualMind/
@@ -444,7 +456,7 @@ DualMind/
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-CI/CD_Pipeline-f97316?style=flat-square" height="22" />
+## CI/CD Pipeline
 
 ```mermaid
 flowchart LR
@@ -478,7 +490,7 @@ flowchart LR
 
 <br/>
 
-## <img src="https://img.shields.io/badge/―-License-f97316?style=flat-square" height="22" />
+## License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
 
