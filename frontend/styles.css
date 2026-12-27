@@ -1590,12 +1590,23 @@ kbd {
 
 .file-badges-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 6px;
-  padding: 12px 16px 0;
+  padding: 12px 16px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.file-badges-list::-webkit-scrollbar {
+  height: 4px;
 }
 
 .file-badge-chip {
+  flex: 0 0 auto;
   margin: 0;
   padding: 4px 8px;
   border-radius: var(--r-sm);
@@ -1606,14 +1617,14 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
+  white-space: nowrap;
 }
 
 .file-badge-chip span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 280px;
+  max-width: 240px;
 }
 
 .remove-file-btn {
@@ -1872,16 +1883,29 @@ kbd {
   padding-top: 6px;
   border-top: 1px solid var(--line);
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.user-attachment-list::-webkit-scrollbar {
+  display: none;
 }
 
 .user-attachment-tag {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   color: var(--doc);
+  white-space: nowrap;
 }
 
 .message-row.assistant {
@@ -3151,11 +3175,16 @@ a.source-popup-card:hover .source-popup-ext {
   }
 
   .file-badges-list {
-    padding: 10px 12px 0;
+    padding: 10px 12px 2px;
+    scrollbar-width: none;
+  }
+
+  .file-badges-list::-webkit-scrollbar {
+    display: none;
   }
 
   .file-badge-chip span {
-    max-width: 190px;
+    max-width: 175px;
   }
 
   .composer-bar {

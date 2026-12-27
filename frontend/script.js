@@ -2216,6 +2216,18 @@ function renderAttachmentBadges() {
         `;
     }).join('');
     fileBadge.classList.remove('hidden');
+    if (!fileBadge._wheelBound) {
+        fileBadge._wheelBound = true;
+        fileBadge.addEventListener('wheel', (e) => {
+            if (fileBadge.scrollWidth > fileBadge.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.preventDefault();
+                fileBadge.scrollLeft += e.deltaY;
+            }
+        }, { passive: false });
+    }
+    requestAnimationFrame(() => {
+        fileBadge.scrollLeft = fileBadge.scrollWidth;
+    });
 
     fileBadge.querySelectorAll('[data-remove-attach]').forEach(btn => {
         btn.addEventListener('click', () => {
