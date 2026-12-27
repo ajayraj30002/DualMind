@@ -29,7 +29,6 @@ from .models.schemas import (
     RefreshTokenRequest, RefreshTokenResponse,
     QueryRequest, QueryResponse,  
     UploadResponse, CreateSessionRequest,
-    CreateArtifactRequest,
     DiaryUpdateRequest, MemorySearchRequest, BranchSwitchRequest,
 )
 from .auth import (
@@ -1633,26 +1632,6 @@ async def get_user_library(current_user: dict = Depends(get_current_user)):
         asyncio.to_thread(list_library_artifacts, current_user["user_id"]),
     )
     return {"files": files, "artifacts": artifacts}
-
-
-@app.post("/library/artifacts")
-async def create_user_artifact(req: CreateArtifactRequest, current_user: dict = Depends(get_current_user)):
-    """Generate a PDF or DOCX report artifact from DualMind content."""
-    try:
-        artifact = await asyncio.to_thread(
-            create_library_artifact,
-            current_user["user_id"],
-            req.title,
-            req.content,
-            req.format,
-            req.session_id,
-            req.sources,
-        )
-        return {"artifact": artifact}
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to generate artifact: {sanitize_error_message(exc)}")
 
 
 @app.get("/library/files/{doc_identifier}/download")

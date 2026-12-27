@@ -1135,6 +1135,58 @@ def test_status_events_emitted_for_backend_stages(monkeypatch):
     assert doc_stages == ["doc_search", "reranking"]
 
 
+def test_large_pdf_multi_page_note_triggers_parallel_sections_and_scales_tokens(monkeypatch):
+    large_text = (
+        ("Section One Foundation: Python lists are mutable ordered sequences. " * 250)
+        + "\n\n"
+        + ("Section Final Advanced: Dictionary views reflect dynamic updates. " * 250)
+    )
+    assert len(large_text) > 28000
+
+    extracted_prompts = []
+    stream_calls = []
+
+    def fake_fetch_full(uid, fname, max_chars=14000):
+        return large_text[:max_chars] if max_chars else large_text
+
+    def fake_call_llm(sp, up, t, mt, model=None):
+        extracted_prompts.append(up)
+        return "Extracted key concepts from section."
+
+    async def fake_stream(sp, up, t, mt, model=None):
+        stream_calls.append({"max_tokens": mt, "prompt": up})
+        yield "## Comprehensive 4-Page Study Note\n\nSynthesized across all sections."
+
+    monkeypatch.setattr(hybrid, "fetch_full_document", fake_fetch_full)
+    monkeypatch.setattr(hybrid, "_call_unified_llm", fake_call_llm)
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+    hybrid._query_cache.clear()
+    hybrid.get_cache_manager().clear_all()
+
+    async def run():
+        out = []
+        async for ev in hybrid.hybrid_search_stream(
+            question="analyse this large pdf and make a 4 page note in pdf format",
+            user_id="u_large_note",
+            filename="python_handbook.pdf",
+            search_type="hybrid",
+        ):
+            out.append(ev)
+        return out
+
+    evs = asyncio.run(run())
+    stages = [ev["stage"] for ev in evs if ev["type"] == "status"]
+    assert "reading_documents" in stages
+    assert "analyzing_sections" in stages
+    assert "drafting_report" in stages
+    assert len(extracted_prompts) >= 2
+    assert any("Foundation" in p for p in extracted_prompts)
+    assert any("Advanced" in p for p in extracted_prompts)
+    assert stream_calls and stream_calls[0]["max_tokens"] >= 4000
+    assert evs[-1]["type"] == "done"
+
+
+
 
 
 

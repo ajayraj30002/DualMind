@@ -424,17 +424,41 @@ Answer:"""
     return DUALMIND_CORE_PERSONA, context_section + task, temp, max_tokens
 
 
+def resolve_report_token_budget(target_pages: Optional[int], default_max_tokens: int) -> int:
+    """Scale output token budget cleanly when the user requests a multi-page note or report."""
+    if not target_pages or target_pages <= 1:
+        return int(default_max_tokens)
+    scaled = max(int(default_max_tokens), int(target_pages) * 950 + 400)
+    return min(6144, scaled)
+
+
+def _format_target_length_rule(target_pages: Optional[int]) -> str:
+    if not target_pages:
+        return ""
+    min_words = max(350, int(target_pages) * 460)
+    max_words = max(550, int(target_pages) * 560)
+    return (
+        f"\n- TARGET LENGTH: Approximately {int(target_pages)} A4 page(s) "
+        f"(~{min_words}–{max_words} words). Use clear ## section headings, ### subsections, "
+        f"detailed bullet explanations, comparison/summary tables where appropriate, and concrete examples "
+        f"so the output genuinely fills ~{int(target_pages)} well-paced pages without fluff."
+    )
+
+
 def build_full_document_prompts(
     question: str,
     full_text: str,
     filename: str,
     intent: str,
     conversation_context: Optional[str] = None,
+    target_pages: Optional[int] = None,
 ):
     context_section = format_conversation_context(conversation_context, max_chars=1500, header="Previous conversation")
     norm = (intent or "SUMMARIZE").upper()
     _, profile = resolve_intent_style(norm, question=question, has_pdf=True)
     style_block = format_style_block(profile)
+    length_rule = _format_target_length_rule(target_pages)
+    max_tokens = resolve_report_token_budget(target_pages, int(profile["max_tokens"]))
 
     if norm == "GENERATE_NOTES":
         goal = "TASK: Generate clean, well-organized study/briefing notes from this document."
@@ -456,13 +480,78 @@ User asked: "{question}"
 INSTRUCTIONS:
 - Use ONLY information from the document above — do not fabricate
 - Do not mention "chunk", "PDF", or internal labels
-- If the document has limited info, present what IS there clearly
+- If the document has limited info, present what IS there clearly{length_rule}
 
 {style_block}
 
 Answer:"""
 
-    return DUALMIND_CORE_PERSONA, prompt, float(profile["temperature"]), int(profile["max_tokens"])
+    return DUALMIND_CORE_PERSONA, prompt, float(profile["temperature"]), max_tokens
+
+
+def build_section_extract_prompt(
+    question: str,
+    filename: str,
+    section_idx: int,
+    total_sections: int,
+    section_text: str,
+):
+    """Build prompt to extract dense factual/conceptual notes from one slice of a large document."""
+    prompt = f"""Document "{filename}" — Section {section_idx} of {total_sections}:
+
+---
+{section_text}
+---
+
+Overall user request: "{question}"
+
+Extract EVERY important concept, definition, rule, formula, quantitative figure, named entity, comparison, and concrete code/example from this section in structured Markdown bullets so nothing in Section {section_idx} is lost during final synthesis.
+Do NOT invent facts beyond the excerpt above and do NOT mention "chunk" or internal extraction terms.
+
+Section Notes:"""
+    return DUALMIND_CORE_PERSONA, prompt, 0.2, 950
+
+
+def build_large_report_synthesis_prompts(
+    question: str,
+    section_briefs: List[Dict[str, object]],
+    filename_label: str,
+    conversation_context: Optional[str] = None,
+    intent: str = "GENERATE_NOTES",
+    target_pages: Optional[int] = None,
+):
+    """Synthesize parallel large-document section notes into one cohesive multi-page report/note."""
+    context_section = format_conversation_context(conversation_context, max_chars=1200, header="Previous conversation")
+    norm = (intent or "GENERATE_NOTES").upper()
+    _, profile = resolve_intent_style(norm, question=question, has_pdf=True)
+    style_block = format_style_block(profile)
+    effective_pages = target_pages or 3
+    max_tokens = resolve_report_token_budget(effective_pages, max(int(profile["max_tokens"]), 2400))
+    length_rule = _format_target_length_rule(target_pages)
+
+    compiled_sections = "\n\n---\n\n".join(
+        f"### Source Coverage — Section {b['index']} of {b['total']} ({b.get('label', filename_label)})\n{b['notes']}"
+        for b in section_briefs
+    )
+
+    prompt = f"""{context_section}Compiled section analyses from "{filename_label}":
+
+{compiled_sections}
+
+User request: "{question}"
+
+TASK: Synthesize ALL sections above into a single cohesive, publication-quality structured note/report.
+INSTRUCTIONS:
+- Integrate coverage evenly across ALL sections (start, middle, and end) without omitting later topics
+- Organize with clear `##` section headings, `###` subheadings, bullet points, code/formula blocks if present, and Markdown tables (`| Column | ... |`) where comparisons or reference summaries clarify concepts
+- Use ONLY verified details from the section analyses above — never fabricate{length_rule}
+- Do NOT mention "section analyses", "chunks", or internal pipeline steps
+- Never use single `#` top-level headings (start major headings at `##`)
+
+{style_block}
+
+Final Note / Report:"""
+    return DUALMIND_CORE_PERSONA, prompt, float(profile["temperature"]), max_tokens
 
 
 def build_rag_prompts(
@@ -470,6 +559,7 @@ def build_rag_prompts(
     sources: List[Dict],
     conversation_context: Optional[str] = None,
     intent: str = "FACTUAL_LOOKUP",
+    target_pages: Optional[int] = None,
 ):
     context_section = format_conversation_context(conversation_context, max_chars=1000, header="Previous conversation")
     norm_intent = (intent or "FACTUAL_LOOKUP").upper()
@@ -537,7 +627,8 @@ Answer:"""
     )
     style_block = format_style_block(profile)
     temp = float(profile["temperature"])
-    max_tokens = int(profile["max_tokens"])
+    max_tokens = resolve_report_token_budget(target_pages, int(profile["max_tokens"]))
+    length_rule = _format_target_length_rule(target_pages)
 
     if norm_intent in ("CODE_REQUEST", "CODE_AGENT"):
         prompt = f"""{context_section}Relevant context from document(s) / web:
@@ -658,7 +749,7 @@ INSTRUCTIONS:
 3. When numbered web sources (`[1]`, `[2]`, ...) are provided above, cite key facts inline with short bracket markers like `[1]` or `[1][2]` right at the end of claims — never output raw URLs or standalone domain strings in prose, and never invent source numbers
 4. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
 5. Resolve pronouns and follow-up references from conversation context without repeating earlier small-talk/mood callbacks
-6. Only add a brief 1-sentence follow-up question if there is a genuinely useful next direction
+6. Only add a brief 1-sentence follow-up question if there is a genuinely useful next direction{length_rule}
 
 {style_block}
 

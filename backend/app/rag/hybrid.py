@@ -37,10 +37,13 @@ from .prompts import (
     build_conversational_prompts,
     build_full_document_prompts,
     build_identity_prompts,
+    build_large_report_synthesis_prompts,
     build_rag_prompts,
+    build_section_extract_prompt,
     resolve_intent_style,
 )
 from ..config import Config, sanitize_error_message
+from ..services.library_service import detect_requested_artifact_spec
 try:
     from ..vector_store import expand_chunk_neighbors, fetch_document_chunks_preview
 except ImportError:
@@ -1380,15 +1383,25 @@ def _make_cached_retrievers(
             retrieval_hits.append("open_web")
         return res
 
-    def _full_doc(uid: str, fname: str):
+    def _full_doc(uid: str, fname: str, max_chars: Optional[int] = 14000):
+        def _call_full_doc():
+            if max_chars != 14000:
+                try:
+                    if "max_chars" in inspect.signature(fetch_full_document).parameters:
+                        return fetch_full_document(uid, fname, max_chars=max_chars)
+                except Exception:
+                    pass
+            return fetch_full_document(uid, fname)
+
+        cache_q = fname if max_chars == 14000 else f"{fname}::max={max_chars}"
         res, hit = mgr.cached_retrieve(
             retriever="full_document",
-            query=fname,
+            query=cache_q,
             user_id=uid,
             filename=fname,
             top_k=1,
             incognito=incognito,
-            fetch_fn=lambda: fetch_full_document(uid, fname),
+            fetch_fn=_call_full_doc,
         )
         if hit:
             retrieval_hits.append("full_document")
@@ -1442,15 +1455,15 @@ def route_query(
 # FULL DOCUMENT FETCH
 # ─────────────────────────────────────────────
 
-def fetch_full_document(user_id: str, filename: str) -> str:
+def fetch_full_document(user_id: str, filename: str, max_chars: Optional[int] = 14000) -> str:
     """Fetch all chunks in order and reconstruct full document text (with RAM fast-path)."""
     try:
         try:
             from ..vector_store import get_cached_document_text, cache_document_text
             cached_txt = get_cached_document_text(user_id, filename)
             if cached_txt:
-                if len(cached_txt) > 14000:
-                    return cached_txt[:14000] + "\n...[document truncated]"
+                if max_chars is not None and len(cached_txt) > max_chars:
+                    return cached_txt[:max_chars] + "\n...[document truncated]"
                 return cached_txt
         except ImportError:
             cache_document_text = None
@@ -1482,8 +1495,8 @@ def fetch_full_document(user_id: str, filename: str) -> str:
         if cache_document_text is not None:
             cache_document_text(user_id, filename, full_text)
 
-        if len(full_text) > 14000:
-            full_text = full_text[:14000] + "\n...[document truncated]"
+        if len(full_text) > 0 and max_chars is not None and len(full_text) > max_chars:
+            full_text = full_text[:max_chars] + "\n...[document truncated]"
         return full_text
 
     except Exception as e:
@@ -1578,9 +1591,15 @@ def get_full_document_prompts(
     filename: str,
     intent: str,
     conversation_context: Optional[str] = None,
+    target_pages: Optional[int] = None,
 ):
     return build_full_document_prompts(
-        question, full_text, filename, intent, conversation_context=conversation_context
+        question,
+        full_text,
+        filename,
+        intent,
+        conversation_context=conversation_context,
+        target_pages=target_pages,
     )
 
 
@@ -1721,9 +1740,14 @@ def get_rag_prompts(
     sources: List[Dict],
     conversation_context: Optional[str] = None,
     intent: str = "FACTUAL_LOOKUP",
+    target_pages: Optional[int] = None,
 ):
     return build_rag_prompts(
-        question, sources, conversation_context=conversation_context, intent=intent
+        question,
+        sources,
+        conversation_context=conversation_context,
+        intent=intent,
+        target_pages=target_pages,
     )
 
 
@@ -1933,6 +1957,35 @@ def sanitize_verbose_response(answer: str) -> str:
 # ─────────────────────────────────────────────
 # MAIN STREAMING AND BATCH ENTRY POINTS
 # ─────────────────────────────────────────────
+
+def _split_text_for_parallel_report(
+    combined_text: str,
+    *,
+    max_sections: int = 5,
+    slice_chars: int = 16000,
+) -> List[str]:
+    """Divide large document text into balanced sections covering start, middle, and end."""
+    text = (combined_text or "").strip()
+    if not text:
+        return []
+    total_len = len(text)
+    if total_len <= slice_chars:
+        return [text]
+
+    section_count = min(max_sections, max(2, (total_len + slice_chars - 1) // slice_chars))
+    step = total_len / section_count
+    slices: List[str] = []
+    for idx in range(section_count):
+        start = int(idx * step)
+        end = min(total_len, int((idx + 1) * step))
+        segment = text[start:end]
+        if len(segment) > slice_chars:
+            segment = segment[:slice_chars]
+        segment = segment.strip()
+        if segment:
+            slices.append(segment)
+    return slices
+
 
 def _status_event(stage: str, detail: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Build a lightweight SSE status event driven by actual backend pipeline stage transitions."""
@@ -2276,63 +2329,128 @@ async def hybrid_search_stream(
         }
         return
 
-    # ── Step 2d: Full Document Mode (summarize / notes / small doc & multi-doc compare) ──
-    if scope == RetrievalScope.FULL_DOCUMENT and target_filenames:
-        yield _status_event("reading_documents", {"files": [fn[:40] for fn in target_filenames[:3]]})
-        full_texts = await asyncio.gather(
-            *(asyncio.to_thread(cached_full_doc, user_id, fn) for fn in target_filenames)
+    # ── Step 2d: Full Document & Parallel Large-PDF Report/Note Mode ──
+    artifact_spec = detect_requested_artifact_spec(question)
+    requested_pages = (artifact_spec or {}).get("target_pages")
+    requested_artifact_fmt = (artifact_spec or {}).get("format")
+    report_candidate_files = target_filenames or (
+        session_or_attached_filenames
+        if (artifact_spec and session_or_attached_filenames and scope != RetrievalScope.NONE)
+        else []
+    )
+    wants_full_or_large_notes = bool(
+        report_candidate_files
+        and search_type != "open"
+        and (
+            scope == RetrievalScope.FULL_DOCUMENT
+            or artifact_spec is not None
+            or decision.sub_intent in ("summarize", "generate_notes")
         )
-        non_empty_pairs = [(fn, txt) for fn, txt in zip(target_filenames, full_texts) if txt]
+    )
+    if wants_full_or_large_notes:
+        yield _status_event("reading_documents", {"files": [fn[:40] for fn in report_candidate_files[:3]]})
+        fetch_cap = 160000 if (artifact_spec or decision.sub_intent in ("summarize", "generate_notes") or len(report_candidate_files) > 1) else 14000
+        full_texts = await asyncio.gather(
+            *(asyncio.to_thread(cached_full_doc, user_id, fn, fetch_cap) for fn in report_candidate_files)
+        )
+        non_empty_pairs = [(fn, txt) for fn, txt in zip(report_candidate_files, full_texts) if txt]
         combined_len = sum(len(txt) for _, txt in non_empty_pairs)
-        if len(non_empty_pairs) == len(target_filenames) and (len(target_filenames) == 1 or combined_len <= 22000):
+        if len(non_empty_pairs) == len(report_candidate_files) and non_empty_pairs:
             if retrieval_cache_hits:
                 routing_meta["retrieval_cache_hits"] = list(retrieval_cache_hits)
             sources = [
                 {"type": "PDF Document", "title": fn[:40], "content": txt[:200], "url": ""}
                 for fn, txt in non_empty_pairs
             ]
-            combined_label = ", ".join(target_filenames)
+            combined_label = ", ".join(report_candidate_files)
             combined_text = (
                 non_empty_pairs[0][1]
                 if len(non_empty_pairs) == 1
                 else "\n\n".join(f"=== Document: {fn} ===\n{txt}" for fn, txt in non_empty_pairs)
             )
-            yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
-            full_intent = (decision.sub_intent or decision.intent.value).upper()
-            system_prompt, prompt, temp, max_tokens = get_full_document_prompts(
-                question, combined_text, combined_label, full_intent, conversation_context
+            full_intent = (
+                "GENERATE_NOTES"
+                if (requested_pages or requested_artifact_fmt or decision.sub_intent == "generate_notes")
+                else (decision.sub_intent or decision.intent.value).upper()
             )
-            system_prompt = _append_cached_zone_b(
-                system_prompt,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-                workspace_id=workspace_id,
-                incognito=decision.incognito,
-            )
-            accumulated = ""
-            async for chunk in _stream_unified_llm(system_prompt, prompt, temp, max_tokens, model=active_model):
-                accumulated += chunk
-                yield {"type": "token", "chunk": chunk}
-            clean_answer = sanitize_verbose_response(accumulated)
-            res_obj = {
-                "answer": clean_answer,
-                "sources": sources,
-                "search_type_used": "PDF Document",
-                "closed_source_count": 1,
-                "open_source_count": 0,
-                "rewritten_query": rewritten_query,
-            }
-            _remember_response(res_obj)
-            yield {
-                "type": "done",
-                "full_answer": clean_answer,
-                "sources": sources,
-                "search_type_used": "PDF Document",
-                "rewritten_query": rewritten_query,
-                "routing_metadata": routing_meta,
-            }
-            return
+
+            # Large document(s) (> 22k chars): run parallel section extraction wave before streaming synthesis
+            if combined_len > 22000:
+                slices = _split_text_for_parallel_report(combined_text, max_sections=5, slice_chars=16000)
+                yield _status_event(
+                    "analyzing_sections",
+                    {"files": [fn[:40] for fn in report_candidate_files[:3]], "sections": len(slices)},
+                )
+
+                def _extract_one(idx_and_slice):
+                    sec_idx, sec_txt = idx_and_slice
+                    sp, up, t, mt = build_section_extract_prompt(
+                        question, combined_label, sec_idx, len(slices), sec_txt
+                    )
+                    notes = _call_unified_llm(sp, up, t, mt, model=active_model)
+                    return {"index": sec_idx, "total": len(slices), "label": combined_label[:48], "notes": notes or sec_txt[:1500]}
+
+                section_briefs = await asyncio.gather(
+                    *(asyncio.to_thread(_extract_one, (i + 1, sl)) for i, sl in enumerate(slices))
+                )
+                yield _status_event(
+                    "drafting_report",
+                    {"pages": requested_pages, "format": requested_artifact_fmt},
+                )
+                yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
+                system_prompt, prompt, temp, max_tokens = build_large_report_synthesis_prompts(
+                    question,
+                    list(section_briefs),
+                    combined_label,
+                    conversation_context=conversation_context,
+                    intent=full_intent,
+                    target_pages=requested_pages,
+                )
+            elif combined_len <= 22000 and (len(report_candidate_files) == 1 or artifact_spec or scope == RetrievalScope.FULL_DOCUMENT):
+                yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
+                system_prompt, prompt, temp, max_tokens = get_full_document_prompts(
+                    question,
+                    combined_text,
+                    combined_label,
+                    full_intent,
+                    conversation_context,
+                    target_pages=requested_pages,
+                )
+            else:
+                system_prompt = None
+
+            if system_prompt is not None:
+                system_prompt = _append_cached_zone_b(
+                    system_prompt,
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    workspace_id=workspace_id,
+                    incognito=decision.incognito,
+                )
+                accumulated = ""
+                async for chunk in _stream_unified_llm(system_prompt, prompt, temp, max_tokens, model=active_model):
+                    accumulated += chunk
+                    yield {"type": "token", "chunk": chunk}
+                clean_answer = sanitize_verbose_response(accumulated)
+                res_obj = {
+                    "answer": clean_answer,
+                    "sources": sources,
+                    "search_type_used": "PDF Document",
+                    "closed_source_count": 1,
+                    "open_source_count": 0,
+                    "rewritten_query": rewritten_query,
+                }
+                _remember_response(res_obj)
+                yield {
+                    "type": "done",
+                    "full_answer": clean_answer,
+                    "sources": sources,
+                    "search_type_used": "PDF Document",
+                    "rewritten_query": rewritten_query,
+                    "routing_metadata": routing_meta,
+                }
+                return
         print("Full document fetch failed — falling back to DAG RAG")
 
     # ── Step 2e: Parallel DAG Retrieval (local_rag / graph_rag / web_search / deep_research) ──
@@ -2525,7 +2643,11 @@ async def hybrid_search_stream(
     all_sources = closed_sources + open_sources
 
     system_prompt, prompt, temp, max_tokens = get_rag_prompts(
-        rewritten_query, all_sources, conversation_context, prompt_intent
+        rewritten_query,
+        all_sources,
+        conversation_context,
+        prompt_intent,
+        target_pages=requested_pages,
     )
     system_prompt = _append_cached_zone_b(
         system_prompt,

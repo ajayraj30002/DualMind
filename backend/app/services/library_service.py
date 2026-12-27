@@ -27,13 +27,18 @@ from ..config import Config
 
 _ARTIFACT_INDEX_LOCK = threading.Lock()
 
-_EXPLICIT_ARTIFACT_RE = re.compile(
-    r"\b(?:create|generate|make|build|export|save|prepare|write)\b"
-    r".{0,48}\b(?P<fmt>pdf|docx|word)\b"
-    r"(?:\s+(?:report|document|file|summary|brief|notes?))?\b"
-    r"|\bas\s+(?:a\s+)?(?P<fmt2>pdf|docx)\b",
+_ARTIFACT_GEN_VERB_RE = re.compile(
+    r"\b(?:create|generate|make|build|export|save|prepare|write|draft|compile|produce|convert|turn|format|give)\b",
     re.IGNORECASE,
 )
+_ARTIFACT_AS_FORMAT_RE = re.compile(
+    r"\b(?:in|as|into|to)\s+(?:a\s+|an\s+)?(?P<fmt>pdf|docx|word(?:\s+document)?)(?:\s+(?:format|file|report|notes?|document|copy))?\b"
+    r"|\b(?:\d{1,2}\s*[-]?\s*pages?\s+)?(?P<fmt2>pdf|docx)\s+(?:report|notes?|document|file|brief|summary|study\s+guide|copy|version)\b"
+    r"|\b(?P<word>word\s+document(?:\s+report)?)\b"
+    r"|\b(?:create|generate|make|build|export|save|prepare|write|draft|compile|produce)\s+(?:a\s+|an\s+|me\s+a\s+)?(?:\d{1,2}\s*[-]?\s*pages?\s+)?(?:\w+\s+){0,3}?(?P<fmt3>pdf|docx)\b",
+    re.IGNORECASE,
+)
+_TARGET_PAGES_RE = re.compile(r"\b(\d{1,2})\s*[-]?\s*pages?\b", re.IGNORECASE)
 
 
 def _safe_user_segment(user_id: str) -> str:
@@ -111,18 +116,39 @@ def erase_user_library_storage(user_id: str) -> None:
         pass
 
 
+def detect_requested_page_count(question: str) -> Optional[int]:
+    """Extract requested page length (e.g. '4 page note' -> 4, clamped to 1..20)."""
+    m = _TARGET_PAGES_RE.search(str(question or ""))
+    if not m:
+        return None
+    try:
+        pages = int(m.group(1))
+        return max(1, min(pages, 20))
+    except (TypeError, ValueError):
+        return None
+
+
 def detect_requested_artifact_format(question: str) -> Optional[str]:
     """Return 'pdf' or 'docx' when the user explicitly requests a downloadable report."""
     q = str(question or "").strip()
-    if not q:
+    if not q or not _ARTIFACT_GEN_VERB_RE.search(q):
         return None
-    m = _EXPLICIT_ARTIFACT_RE.search(q)
+    m = _ARTIFACT_AS_FORMAT_RE.search(q)
     if not m:
         return None
-    fmt = (m.group("fmt") or m.group("fmt2") or "").lower()
-    if fmt == "word":
+    raw_fmt = (m.group("fmt") or m.group("fmt2") or m.group("word") or m.group("fmt3") or "").lower()
+    if "word" in raw_fmt:
         return "docx"
-    return fmt if fmt in ("pdf", "docx") else None
+    return raw_fmt if raw_fmt in ("pdf", "docx") else None
+
+
+def detect_requested_artifact_spec(question: str) -> Optional[Dict[str, Any]]:
+    """Return structured artifact request spec (format + optional target_pages) when triggered."""
+    fmt = detect_requested_artifact_format(question)
+    pages = detect_requested_page_count(question)
+    if not fmt and pages is None:
+        return None
+    return {"format": fmt, "target_pages": pages}
 
 
 def _guess_mime_type(filename: str) -> str:
@@ -273,6 +299,23 @@ def _inline_md_to_html(text: str) -> str:
     return escaped
 
 
+def _split_md_table_row(line: str) -> List[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _is_md_table_separator(line: str) -> bool:
+    s = line.strip()
+    if "|" not in s:
+        return False
+    cells = _split_md_table_row(s)
+    return bool(cells) and all(re.match(r"^:?-{2,}:?$", c) for c in cells)
+
+
 def _markdown_to_report_html(
     title: str,
     content: str,
@@ -295,7 +338,10 @@ def _markdown_to_report_html(
             parts.append("</ol>")
             in_ol = False
 
-    for raw_line in lines:
+    idx = 0
+    total_lines = len(lines)
+    while idx < total_lines:
+        raw_line = lines[idx]
         stripped = raw_line.strip()
         if stripped.startswith("```"):
             _close_lists()
@@ -305,19 +351,46 @@ def _markdown_to_report_html(
                 in_code = False
             else:
                 in_code = True
+            idx += 1
             continue
 
         if in_code:
             code_lines.append(raw_line)
+            idx += 1
             continue
 
         if not stripped:
             _close_lists()
+            idx += 1
+            continue
+
+        if (
+            "|" in stripped
+            and idx + 1 < total_lines
+            and _is_md_table_separator(lines[idx + 1])
+        ):
+            _close_lists()
+            headers = _split_md_table_row(stripped)
+            idx += 2
+            body_rows: List[List[str]] = []
+            while idx < total_lines:
+                row_s = lines[idx].strip()
+                if not row_s or "|" not in row_s or _is_md_table_separator(row_s):
+                    break
+                body_rows.append(_split_md_table_row(row_s))
+                idx += 1
+            thead = "".join(f"<th>{_inline_md_to_html(h)}</th>" for h in headers)
+            tbody = "".join(
+                "<tr>" + "".join(f"<td>{_inline_md_to_html(c)}</td>" for c in row) + "</tr>"
+                for row in body_rows
+            )
+            parts.append(f"<table><thead><tr>{thead}</tr></thead><tbody>{tbody}</tbody></table>")
             continue
 
         if stripped in ("---", "***", "___"):
             _close_lists()
             parts.append("<hr/>")
+            idx += 1
             continue
 
         heading_match = re.match(r"^(#{1,4})\s+(.+)$", stripped)
@@ -325,6 +398,7 @@ def _markdown_to_report_html(
             _close_lists()
             level = min(len(heading_match.group(1)) + 1, 4)
             parts.append(f"<h{level}>{_inline_md_to_html(heading_match.group(2))}</h{level}>")
+            idx += 1
             continue
 
         ul_match = re.match(r"^[-*•]\s+(.+)$", stripped)
@@ -336,6 +410,7 @@ def _markdown_to_report_html(
                 parts.append("<ul>")
                 in_ul = True
             parts.append(f"<li>{_inline_md_to_html(ul_match.group(1))}</li>")
+            idx += 1
             continue
 
         ol_match = re.match(r"^\d+[.)]\s+(.+)$", stripped)
@@ -347,10 +422,12 @@ def _markdown_to_report_html(
                 parts.append("<ol>")
                 in_ol = True
             parts.append(f"<li>{_inline_md_to_html(ol_match.group(1))}</li>")
+            idx += 1
             continue
 
         _close_lists()
         parts.append(f"<p>{_inline_md_to_html(stripped)}</p>")
+        idx += 1
 
     if in_code and code_lines:
         parts.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
@@ -387,6 +464,9 @@ def _markdown_to_report_html(
   li {{ margin-bottom: 3.5pt; }}
   code {{ font-family: Courier, monospace; font-size: 9.2pt; background: #f1f5f9; padding: 1pt 3pt; }}
   pre {{ font-family: Courier, monospace; font-size: 8.8pt; background: #f4f6fa; border: 0.75pt solid #cbd5e1; padding: 8pt; margin: 8pt 0; white-space: pre-wrap; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 8pt 0 10pt 0; font-size: 9.2pt; }}
+  th {{ background: #f4f6fa; color: #11151d; font-weight: bold; text-align: left; border: 0.6pt solid #cbd5e1; padding: 5pt 6pt; }}
+  td {{ border: 0.6pt solid #cbd5e1; padding: 5pt 6pt; vertical-align: top; color: #1e293b; }}
   hr {{ border: 0; border-top: 0.75pt solid #e2e8f0; margin: 10pt 0; }}
   .sources .meta {{ font-size: 8.5pt; color: #475569; }}
 </style>
@@ -421,7 +501,15 @@ def render_pdf_bytes(
         story.draw(dev, None)
         writer.end_page()
     writer.close()
-    return buf.getvalue()
+
+    with pymupdf.open(stream=buf.getvalue(), filetype="pdf") as pdf_doc:
+        total_pages = len(pdf_doc)
+        footer_title = (str(title or "DualMind Report").strip()[:56]) or "DualMind Report"
+        for page_num, page in enumerate(pdf_doc, start=1):
+            y = page.rect.height - 24
+            page.insert_text((margin, y), f"DualMind · {footer_title}", fontsize=8.0, color=(0.45, 0.50, 0.58))
+            page.insert_text((page.rect.width - margin - 56, y), f"Page {page_num} of {total_pages}", fontsize=8.0, color=(0.45, 0.50, 0.58))
+        return pdf_doc.tobytes(deflate=True)
 
 
 def _strip_inline_md(text: str) -> str:
@@ -447,6 +535,36 @@ def _docx_paragraph(text: str, style: Optional[str] = None, bold: bool = False, 
     )
 
 
+def _docx_table(headers: List[str], rows: List[List[str]]) -> str:
+    cols = max(1, len(headers))
+    col_w = int(9638 / cols)
+
+    def _cell_xml(text: str, is_header: bool = False) -> str:
+        shd = '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' if is_header else ""
+        rpr = '<w:rPr><w:b/><w:sz w:val="20"/></w:rPr>' if is_header else '<w:rPr><w:sz w:val="20"/></w:rPr>'
+        return (
+            f'<w:tc><w:tcPr><w:tcW w:w="{col_w}" w:type="dxa"/>{shd}</w:tcPr>'
+            f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(_strip_inline_md(text))}</w:t></w:r></w:p></w:tc>'
+        )
+
+    tr_list: List[str] = ["<w:tr>" + "".join(_cell_xml(h, True) for h in headers) + "</w:tr>"]
+    for r in rows:
+        padded = (list(r) + [""] * cols)[:cols]
+        tr_list.append("<w:tr>" + "".join(_cell_xml(c, False) for c in padded) + "</w:tr>")
+
+    borders = (
+        '<w:tblBorders>'
+        '<w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+        '<w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+        '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+        '<w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+        '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+        '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+        '</w:tblBorders>'
+    )
+    return f'<w:tbl><w:tblPr>{borders}</w:tblPr>{"".join(tr_list)}</w:tbl>'
+
+
 def render_docx_bytes(
     title: str,
     content: str,
@@ -462,29 +580,51 @@ def render_docx_bytes(
     ]
 
     in_code = False
-    for raw_line in str(content or "").replace("\r\n", "\n").split("\n"):
+    raw_lines = str(content or "").replace("\r\n", "\n").split("\n")
+    idx = 0
+    while idx < len(raw_lines):
+        raw_line = raw_lines[idx]
         stripped = raw_line.strip()
         if stripped.startswith("```"):
             in_code = not in_code
+            idx += 1
             continue
         if in_code:
             body_paragraphs.append(_docx_paragraph(raw_line, color="1E293B", size_half_pt=19))
+            idx += 1
             continue
         if not stripped:
+            idx += 1
+            continue
+        if "|" in stripped and idx + 1 < len(raw_lines) and _is_md_table_separator(raw_lines[idx + 1]):
+            headers = _split_md_table_row(stripped)
+            idx += 2
+            t_rows: List[List[str]] = []
+            while idx < len(raw_lines):
+                row_s = raw_lines[idx].strip()
+                if not row_s or "|" not in row_s or _is_md_table_separator(row_s):
+                    break
+                t_rows.append(_split_md_table_row(row_s))
+                idx += 1
+            body_paragraphs.append(_docx_table(headers, t_rows))
             continue
         if stripped in ("---", "***", "___"):
             body_paragraphs.append(_docx_paragraph("────────────────────────────────────────", color="CBD5E1"))
+            idx += 1
             continue
         heading_match = re.match(r"^(#{1,3})\s+(.+)$", stripped)
         if heading_match:
             lvl = min(len(heading_match.group(1)) + 1, 3)
             body_paragraphs.append(_docx_paragraph(_strip_inline_md(heading_match.group(2)), style=f"Heading{lvl}"))
+            idx += 1
             continue
         ul_match = re.match(r"^[-*•]\s+(.+)$", stripped)
         if ul_match:
             body_paragraphs.append(_docx_paragraph(f"•  {_strip_inline_md(ul_match.group(1))}"))
+            idx += 1
             continue
         body_paragraphs.append(_docx_paragraph(_strip_inline_md(stripped)))
+        idx += 1
 
     clean_sources = [s for s in (sources or []) if isinstance(s, dict)]
     if clean_sources:

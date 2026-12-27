@@ -90,51 +90,6 @@
         </div>
     </div>
 
-    <!-- Create Artifact Report Modal -->
-    <div id="createReportModal" class="custom-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="createReportHeading">
-        <div class="custom-modal-card report-modal-card">
-            <div class="console-header">
-                <div>
-                    <h3 id="createReportHeading">Save as report</h3>
-                    <p class="console-subtitle">Create a formatted PDF or Word document in Library &rsaquo; Artifacts.</p>
-                </div>
-                <button type="button" id="closeReportModalBtn" class="icon-btn" aria-label="Close report dialog">
-                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-                </button>
-            </div>
-
-            <div class="field">
-                <label for="reportTitleInput">Report title</label>
-                <input type="text" id="reportTitleInput" class="modal-input" maxlength="140" placeholder="Executive Summary Report" autocomplete="off">
-            </div>
-
-            <div class="field">
-                <label>Format</label>
-                <div class="report-format-grid" role="radiogroup" aria-label="Report format">
-                    <button type="button" class="report-format-card active" data-report-format="pdf" role="radio" aria-checked="true">
-                        <span class="lib-ext-badge ext-pdf">PDF</span>
-                        <span class="report-fmt-meta">
-                            <strong>PDF Report</strong>
-                            <small>Print-ready layout</small>
-                        </span>
-                    </button>
-                    <button type="button" class="report-format-card" data-report-format="docx" role="radio" aria-checked="false">
-                        <span class="lib-ext-badge ext-docx">DOCX</span>
-                        <span class="report-fmt-meta">
-                            <strong>Word Document</strong>
-                            <small>Editable .docx file</small>
-                        </span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="custom-modal-actions">
-                <button type="button" id="cancelReportModalBtn" class="btn-secondary">Cancel</button>
-                <button type="button" id="submitReportModalBtn" class="btn-primary modal-save-btn">Create &amp; Save</button>
-            </div>
-        </div>
-    </div>
-
     <!-- Settings Modal -->
     <div id="settingsModal" class="custom-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalHeading">
         <div class="custom-modal-card settings-modal-card">
@@ -697,6 +652,6 @@
     </div>
 
     <script src="orb.js?v=2.1"></script>
-    <script src="script.js?v=6.9.4"></script>
+    <script src="script.js?v=6.9.5"></script>
 </body>
 </html>

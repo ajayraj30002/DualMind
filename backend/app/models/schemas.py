@@ -110,14 +110,6 @@ class UserDocumentResponse(BaseModel):
     chunk_count: int
 
 
-class CreateArtifactRequest(BaseModel):
-    title: str
-    content: str
-    format: str = "pdf"
-    session_id: Optional[str] = None
-    sources: Optional[List[dict]] = None
-
-
 # ========== MEMORY ENGINE SCHEMAS ==========
 class DiaryUpdateRequest(BaseModel):
     block_label: str

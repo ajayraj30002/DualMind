@@ -96,7 +96,11 @@ def test_pdf_and_docx_artifact_lifecycle_and_isolation(tmp_path, monkeypatch):
     pdf_art = library_service.create_artifact(
         user_id="user_a",
         title="Q4 Risk Summary",
-        content="# Executive Summary\n\n- Key finding **one**\n- Key finding `two`\n\n```python\nprint('ok')\n```",
+        content=(
+            "# Executive Summary\n\n- Key finding **one**\n- Key finding `two`\n\n"
+            "| Metric | Value |\n| --- | --- |\n| ROE | +10.9% |\n\n"
+            "```python\nprint('ok')\n```"
+        ),
         fmt="pdf",
         sources=[{"title": "Policy.pdf", "url": ""}],
     )
@@ -107,10 +111,16 @@ def test_pdf_and_docx_artifact_lifecycle_and_isolation(tmp_path, monkeypatch):
     assert pdf_dl_name.endswith(".pdf")
     assert pdf_mime == "application/pdf"
 
+    import pymupdf
+    with pymupdf.open(str(pdf_path)) as doc:
+        page_text = doc[0].get_text()
+        assert "ROE" in page_text
+        assert "Page 1 of 1" in page_text
+
     docx_art = library_service.create_artifact(
         user_id="user_a",
         title="Vendor Brief",
-        content="## Overview\n\n- Term 24 months\n- Uptime 99.9%",
+        content="## Overview\n\n- Term 24 months\n- Uptime 99.9%\n\n| Item | Status |\n| --- | --- |\n| SLA | Verified |",
         fmt="docx",
         sources=[{"title": "Reuters", "url": "https://reuters.com/example"}],
     )
@@ -122,6 +132,8 @@ def test_pdf_and_docx_artifact_lifecycle_and_isolation(tmp_path, monkeypatch):
         xml_body = zf.read("word/document.xml").decode("utf-8")
         assert "Vendor Brief" in xml_body
         assert "Term 24 months" in xml_body
+        assert "<w:tbl>" in xml_body
+        assert "Verified" in xml_body
 
     # Cross-user isolation
     assert library_service.list_artifacts("user_b") == []
@@ -180,6 +192,12 @@ def test_detect_requested_artifact_format():
     assert library_service.detect_requested_artifact_format("Please generate a Word document report of our notes") == "docx"
     assert library_service.detect_requested_artifact_format("Export this comparison as a docx") == "docx"
     assert library_service.detect_requested_artifact_format("What does my PDF say about revenue?") is None
+    assert library_service.detect_requested_artifact_format("Summarize this PDF") is None
+
+    spec = library_service.detect_requested_artifact_spec(
+        "analyse these large pdf and make a 4 page note in pdf format"
+    )
+    assert spec == {"format": "pdf", "target_pages": 4}
 
 
 def test_library_fastapi_endpoints(tmp_path, monkeypatch):
@@ -191,6 +209,13 @@ def test_library_fastapi_endpoints(tmp_path, monkeypatch):
         "document_chunks": [],
     })
     library_service.get_user_file_path("u_test", "brief.txt").write_bytes(b"Hello uploaded file")
+    created_art = library_service.create_artifact(
+        user_id="u_test",
+        title="API Test Report",
+        content="## Finding\n\nAll checks passed.",
+        fmt="pdf",
+    )
+    art_id = created_art["id"]
 
     import app.main as main_mod
     monkeypatch.setattr(main_mod, "supabase", fake_db)
@@ -198,12 +223,11 @@ def test_library_fastapi_endpoints(tmp_path, monkeypatch):
 
     try:
         client = TestClient(app)
-        create_res = client.post(
+        manual_res = client.post(
             "/library/artifacts",
-            json={"title": "API Test Report", "content": "## Finding\n\nAll checks passed.", "format": "pdf"},
+            json={"title": "Manual Blocked", "content": "x", "format": "pdf"},
         )
-        assert create_res.status_code == 200
-        art_id = create_res.json()["artifact"]["id"]
+        assert manual_res.status_code in (404, 405)
 
         list_res = client.get("/library")
         assert list_res.status_code == 200

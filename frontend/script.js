@@ -866,7 +866,6 @@ function buildAssistantActionBar() {
         <div class="msg-actions-group">
             <button type="button" class="msg-action-icon-btn copy-msg-btn" aria-label="Copy response" title="Copy response">${uiIcon('copy')}</button>
             <button type="button" class="msg-action-icon-btn tts-msg-btn" aria-label="Read aloud" title="Read aloud">${uiIcon('volume')}</button>
-            <button type="button" class="msg-action-icon-btn save-report-btn" aria-label="Save as PDF or DOCX report" title="Save as report">${uiIcon('file-plus')}</button>
             <button type="button" class="msg-action-icon-btn thumbs-up-btn" aria-label="Helpful" aria-pressed="false">${uiIcon('thumbs-up')}</button>
             <button type="button" class="msg-action-icon-btn thumbs-down-btn" aria-label="Not helpful" aria-pressed="false">${uiIcon('thumbs-down')}</button>
         </div>
@@ -1009,22 +1008,6 @@ function bindAssistantActions(messageEl, rawText) {
                 window.speechSynthesis.speak(utter);
                 ttsBtn.classList.add('active');
             }
-        };
-    }
-
-    const saveReportBtn = messageEl.querySelector('.save-report-btn');
-    if (saveReportBtn) {
-        saveReportBtn.onclick = () => {
-            const firstHeading = (rawText || '').match(/^#{1,3}\s+(.+)$/m)?.[1];
-            const chatTitle = chatTitleSpan?.innerText && chatTitleSpan.innerText !== 'New chat' && chatTitleSpan.innerText !== 'Library'
-                ? chatTitleSpan.innerText
-                : '';
-            openCreateReportModal({
-                title: (firstHeading || chatTitle || 'DualMind Report').replace(/[*_`]/g, '').trim(),
-                content: rawText,
-                sources: messageEl._sourcesList || [],
-                sessionId: currentSessionId,
-            });
         };
     }
 
@@ -2191,6 +2174,30 @@ function buildStatusStepsForStage(stage, detail = {}) {
                     { icon: 'search', text: 'Scoring skills, impact & formatting…' },
                 ],
             };
+        case 'analyzing_sections':
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'file', text: `Analyzing ${fileLabel} across sections…` },
+                    { icon: 'search', text: 'Extracting key facts & examples in parallel…' },
+                    { icon: 'file', text: 'Consolidating full document coverage…' },
+                ],
+            };
+        case 'drafting_report': {
+            const pagesNum = Number(detail.pages || 0);
+            const fmtStr = typeof detail.format === 'string' && detail.format ? detail.format.toUpperCase() : '';
+            const targetDesc = pagesNum > 0
+                ? `Drafting ${pagesNum}-page ${fmtStr || 'structured'} note…`
+                : `Drafting structured ${fmtStr || 'report'}…`;
+            return {
+                kind: 'doc',
+                steps: [
+                    { icon: 'file', text: targetDesc },
+                    { icon: 'search', text: 'Synthesizing sections & key takeaways…' },
+                    { icon: 'file', text: fmtStr ? `Formatting ${fmtStr} artifact…` : 'Finalizing note structure…' },
+                ],
+            };
+        }
         default:
             return null;
     }
@@ -3999,11 +4006,6 @@ function setupEventListeners() {
                 settingsModal.classList.add('hidden');
                 restoreFocusAfterModal();
             }
-            const reportModal = document.getElementById('createReportModal');
-            if (reportModal && !reportModal.classList.contains('hidden')) {
-                reportModal.classList.add('hidden');
-                restoreFocusAfterModal();
-            }
             modelMenu?.classList.add('hidden');
             modelButton?.setAttribute('aria-expanded', 'false');
             exportDropdown?.classList.add('hidden');
@@ -4180,8 +4182,6 @@ let libraryState = {
     search: '',
     loading: false,
 };
-let pendingReportDraft = null;
-let selectedReportFormat = 'pdf';
 
 function formatBytes(bytes) {
     if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '';
@@ -4539,25 +4539,6 @@ function renderLibraryView() {
     });
 }
 
-function openCreateReportModal(draft) {
-    const modal = document.getElementById('createReportModal');
-    const titleInput = document.getElementById('reportTitleInput');
-    if (!modal || !draft || !draft.content || !draft.content.trim()) {
-        showToast('Open a chat response first to save it as a PDF or DOCX report', 'info', 2800);
-        return;
-    }
-    pendingReportDraft = draft;
-    selectedReportFormat = 'pdf';
-    if (titleInput) titleInput.value = (draft.title || 'DualMind Report').slice(0, 140);
-    modal.querySelectorAll('[data-report-format]').forEach(card => {
-        const active = card.dataset.reportFormat === selectedReportFormat;
-        card.classList.toggle('active', active);
-        card.setAttribute('aria-checked', String(active));
-    });
-    modal.classList.remove('hidden');
-    activateModalFocusTrap(modal, titleInput);
-}
-
 function initLibraryWorkspace() {
     window.addEventListener('focus', () => {
         if (!document.getElementById('libraryView')?.classList.contains('hidden')) {
@@ -4578,65 +4559,5 @@ function initLibraryWorkspace() {
             });
             renderLibraryView();
         });
-    });
-
-    const reportModal = document.getElementById('createReportModal');
-    const closeReportModal = () => {
-        reportModal?.classList.add('hidden');
-        pendingReportDraft = null;
-        restoreFocusAfterModal();
-    };
-    document.getElementById('closeReportModalBtn')?.addEventListener('click', closeReportModal);
-    document.getElementById('cancelReportModalBtn')?.addEventListener('click', closeReportModal);
-    reportModal?.addEventListener('click', (e) => { if (e.target === reportModal) closeReportModal(); });
-
-    reportModal?.querySelectorAll('[data-report-format]').forEach(card => {
-        card.addEventListener('click', () => {
-            selectedReportFormat = card.dataset.reportFormat === 'docx' ? 'docx' : 'pdf';
-            reportModal.querySelectorAll('[data-report-format]').forEach(c => {
-                const active = c === card;
-                c.classList.toggle('active', active);
-                c.setAttribute('aria-checked', String(active));
-            });
-        });
-    });
-
-    document.getElementById('submitReportModalBtn')?.addEventListener('click', async () => {
-        if (!pendingReportDraft || !token) return;
-        const submitBtn = document.getElementById('submitReportModalBtn');
-        const title = (document.getElementById('reportTitleInput')?.value || '').trim() || 'DualMind Report';
-        if (submitBtn) submitBtn.disabled = true;
-        try {
-            const res = await authFetch(`${API_URL}/library/artifacts`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    title,
-                    content: pendingReportDraft.content,
-                    format: selectedReportFormat,
-                    session_id: pendingReportDraft.sessionId || null,
-                    sources: pendingReportDraft.sources || [],
-                })
-            });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok && data.artifact) {
-                libraryState.artifacts = [data.artifact, ...libraryState.artifacts];
-                if (!document.getElementById('libraryView')?.classList.contains('hidden')) {
-                    renderLibraryView();
-                }
-                closeReportModal();
-                showToast(`Saved ${selectedReportFormat.toUpperCase()} report to Library`, 'success', 2500);
-                await downloadAuthenticatedResource(
-                    `${API_URL}/library/artifacts/${encodeURIComponent(data.artifact.id)}/download`,
-                    data.artifact.filename
-                );
-            } else {
-                showToast(data.detail || 'Could not create report', 'error');
-            }
-        } catch (err) {
-            showToast('Unable to reach server', 'error');
-        } finally {
-            if (submitBtn) submitBtn.disabled = false;
-        }
     });
 }
