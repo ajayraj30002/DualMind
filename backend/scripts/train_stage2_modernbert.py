@@ -1,14 +1,23 @@
 """
 Training & ONNX Export Script for Stage 2 Shared-Base Multi-LoRA ModernBERT Classifier.
 
-Trains a single shared `answerdotai/ModernBERT-base` backbone with 5 parallel task heads:
-  1. intent     (7-way multi-label capability classification, BCEWithLogitsLoss)
-  2. complexity (3-way model tier: fast_workhorse / balanced_flagship / deep_reasoning)
-  3. freshness  (binary temporal freshness need)
-  4. scope      (6-way retrieval scope granularity)
-  5. safety     (binary jailbreak / off-topic risk)
+Trains a single shared `answerdotai/ModernBERT-base` backbone with 12 parallel 5D task heads:
+  Legacy / Routing Heads:
+    1. intent            (7-way multi-label capability classification)
+    2. complexity        (3-way model tier: fast_workhorse / balanced_flagship / deep_reasoning)
+    3. freshness         (binary temporal freshness need)
+    4. scope             (6-way retrieval scope granularity)
+    5. safety            (binary jailbreak / off-topic risk)
+  5-Dimensional Intent Identification Heads:
+    6. goal              (14-way multi-label CognitiveGoal)
+    7. knowledge_source  (6-way KnowledgeSource)
+    8. grounding_policy  (5-way GroundingPolicy)
+    9. reasoning_mode    (4-way ReasoningMode)
+   10. ambiguity_policy  (4-way AmbiguityPolicy)
+   11. persona_posture   (8-way PersonaPosture)
+   12. output_style      (9-way OutputStyle)
 
-Supports exporting the trained multi-head model to ONNX (`stage2_modernbert.onnx`)
+Supports exporting the full multi-dimensional model to ONNX (`stage2_modernbert.onnx`)
 for zero-quota, low-latency CPU execution on Hugging Face Spaces.
 
 Usage:
@@ -33,8 +42,122 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.routing.stage2_modernbert import _SCOPE_LABELS, _TIER_LABELS
-from app.routing.taxonomy import ALL_CAPABILITY_INTENTS, INTENT_TO_DEFAULT_SCOPE, INTENT_TO_DEFAULT_TIER
-from app.routing.utterances import ROUTE_UTTERANCES
+from app.routing.taxonomy import (
+    ALL_AMBIGUITY_POLICIES,
+    ALL_CAPABILITY_INTENTS,
+    ALL_COGNITIVE_GOALS,
+    ALL_GROUNDING_POLICIES,
+    ALL_KNOWLEDGE_SOURCES,
+    ALL_OUTPUT_STYLES,
+    ALL_PERSONA_POSTURES,
+    ALL_REASONING_MODES,
+    INTENT_TO_DEFAULT_SCOPE,
+    INTENT_TO_DEFAULT_TIER,
+    AmbiguityPolicy,
+    CognitiveGoal,
+    GroundingPolicy,
+    IntentClass,
+    KnowledgeSource,
+    OutputStyle,
+    PersonaPosture,
+    ReasoningMode,
+    default_dimensions_for_intent,
+)
+from app.routing.utterances import ROUTE_UTTERANCES, SEMANTIC_COMPARISON_UTTERANCES
+
+_SEMANTIC_CLUSTER_TO_5D = {
+    "design_architecture": {
+        "intents": ["direct"],
+        "tier": "balanced_flagship",
+        "freshness": 0.0,
+        "scope": "none",
+        "goals": [CognitiveGoal.IMPLEMENT_GUIDANCE.value, CognitiveGoal.DESIGN_ARCHITECTURE.value],
+        "knowledge_source": KnowledgeSource.PARAMETRIC_PRIMARY.value,
+        "grounding_policy": GroundingPolicy.WEB_OPTIONAL_VERIFY.value,
+        "reasoning_mode": ReasoningMode.STRUCTURED_SYNTHESIS.value,
+        "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER.value,
+        "persona_posture": PersonaPosture.SENIOR_ARCHITECT_MENTOR.value,
+        "output_style": OutputStyle.STRUCTURED_BLUEPRINT.value,
+    },
+    "compare_tech_evergreen": {
+        "intents": ["direct"],
+        "tier": "balanced_flagship",
+        "freshness": 0.0,
+        "scope": "none",
+        "goals": [CognitiveGoal.COMPARE_EVALUATE.value],
+        "knowledge_source": KnowledgeSource.PARAMETRIC_PRIMARY.value,
+        "grounding_policy": GroundingPolicy.PARAMETRIC_ONLY.value,
+        "reasoning_mode": ReasoningMode.STRUCTURED_SYNTHESIS.value,
+        "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY.value,
+        "persona_posture": PersonaPosture.SENIOR_ARCHITECT_MENTOR.value,
+        "output_style": OutputStyle.COMPARISON_TABLE.value,
+    },
+    "compare_live_web": {
+        "intents": ["web_search"],
+        "tier": "balanced_flagship",
+        "freshness": 1.0,
+        "scope": "live_web",
+        "goals": [CognitiveGoal.COMPARE_EVALUATE.value, CognitiveGoal.FACT_LOOKUP.value],
+        "knowledge_source": KnowledgeSource.LIVE_WEB.value,
+        "grounding_policy": GroundingPolicy.ENRICHMENT_BLEND.value,
+        "reasoning_mode": ReasoningMode.STRUCTURED_SYNTHESIS.value,
+        "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY.value,
+        "persona_posture": PersonaPosture.RESEARCH_ANALYST.value,
+        "output_style": OutputStyle.COMPARISON_TABLE.value,
+    },
+    "compare_documents": {
+        "intents": ["graph_rag"],
+        "tier": "deep_reasoning",
+        "freshness": 0.0,
+        "scope": "global_synthesis_graphrag",
+        "goals": [CognitiveGoal.COMPARE_EVALUATE.value, CognitiveGoal.SYNTHESIZE_RESEARCH.value],
+        "knowledge_source": KnowledgeSource.INTERNAL_RAG.value,
+        "grounding_policy": GroundingPolicy.STRICT_GROUNDING.value,
+        "reasoning_mode": ReasoningMode.DEEP_REASONING.value,
+        "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY.value,
+        "persona_posture": PersonaPosture.RESEARCH_ANALYST.value,
+        "output_style": OutputStyle.COMPARISON_TABLE.value,
+    },
+    "learn_concept": {
+        "intents": ["direct"],
+        "tier": "balanced_flagship",
+        "freshness": 0.0,
+        "scope": "none",
+        "goals": [CognitiveGoal.LEARN_CONCEPT.value],
+        "knowledge_source": KnowledgeSource.PARAMETRIC_PRIMARY.value,
+        "grounding_policy": GroundingPolicy.PARAMETRIC_ONLY.value,
+        "reasoning_mode": ReasoningMode.STRUCTURED_SYNTHESIS.value,
+        "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY.value,
+        "persona_posture": PersonaPosture.SOCRATIC_TUTOR.value,
+        "output_style": OutputStyle.STUDY_GUIDE_NOTES.value,
+    },
+    "debug_troubleshoot": {
+        "intents": ["code_agent"],
+        "tier": "balanced_flagship",
+        "freshness": 0.0,
+        "scope": "none",
+        "goals": [CognitiveGoal.DEBUG_TROUBLESHOOT.value, CognitiveGoal.IMPLEMENT_CODE.value],
+        "knowledge_source": KnowledgeSource.PARAMETRIC_PRIMARY.value,
+        "grounding_policy": GroundingPolicy.PARAMETRIC_ONLY.value,
+        "reasoning_mode": ReasoningMode.DEEP_REASONING.value,
+        "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER.value,
+        "persona_posture": PersonaPosture.PEER_ENGINEER.value,
+        "output_style": OutputStyle.RUNNABLE_CODE.value,
+    },
+    "summarize_distill": {
+        "intents": ["local_rag"],
+        "tier": "balanced_flagship",
+        "freshness": 0.0,
+        "scope": "full_document",
+        "goals": [CognitiveGoal.SUMMARIZE_DISTILL.value],
+        "knowledge_source": KnowledgeSource.INTERNAL_RAG.value,
+        "grounding_policy": GroundingPolicy.STRICT_GROUNDING.value,
+        "reasoning_mode": ReasoningMode.PARALLEL_MAP_REDUCE.value,
+        "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY.value,
+        "persona_posture": PersonaPosture.EXECUTIVE_BRIEF.value,
+        "output_style": OutputStyle.STUDY_GUIDE_NOTES.value,
+    },
+}
 
 
 class MultiHeadTrainingDataset(Dataset):
@@ -60,6 +183,11 @@ class MultiHeadTrainingDataset(Dataset):
             if lbl in ALL_CAPABILITY_INTENTS:
                 intent_vec[ALL_CAPABILITY_INTENTS.index(lbl)] = 1.0
 
+        goal_vec = torch.zeros(len(ALL_COGNITIVE_GOALS), dtype=torch.float32)
+        for g in row.get("goals", [CognitiveGoal.FACT_LOOKUP.value]):
+            if g in ALL_COGNITIVE_GOALS:
+                goal_vec[ALL_COGNITIVE_GOALS.index(g)] = 1.0
+
         return {
             "input_ids": enc["input_ids"].squeeze(0),
             "attention_mask": enc["attention_mask"].squeeze(0),
@@ -68,6 +196,31 @@ class MultiHeadTrainingDataset(Dataset):
             "freshness": torch.tensor([float(row["freshness"])], dtype=torch.float32),
             "scope": torch.tensor(_SCOPE_LABELS.index(row["scope"]), dtype=torch.long),
             "safety": torch.tensor([float(row.get("unsafe", 0.0))], dtype=torch.float32),
+            "goal": goal_vec,
+            "knowledge_source": torch.tensor(
+                ALL_KNOWLEDGE_SOURCES.index(row.get("knowledge_source", KnowledgeSource.PARAMETRIC_PRIMARY.value)),
+                dtype=torch.long,
+            ),
+            "grounding_policy": torch.tensor(
+                ALL_GROUNDING_POLICIES.index(row.get("grounding_policy", GroundingPolicy.PARAMETRIC_ONLY.value)),
+                dtype=torch.long,
+            ),
+            "reasoning_mode": torch.tensor(
+                ALL_REASONING_MODES.index(row.get("reasoning_mode", ReasoningMode.FAST_DIRECT.value)),
+                dtype=torch.long,
+            ),
+            "ambiguity_policy": torch.tensor(
+                ALL_AMBIGUITY_POLICIES.index(row.get("ambiguity_policy", AmbiguityPolicy.ANSWER_DIRECTLY.value)),
+                dtype=torch.long,
+            ),
+            "persona_posture": torch.tensor(
+                ALL_PERSONA_POSTURES.index(row.get("persona_posture", PersonaPosture.DIRECT_CONCISE.value)),
+                dtype=torch.long,
+            ),
+            "output_style": torch.tensor(
+                ALL_OUTPUT_STYLES.index(row.get("output_style", OutputStyle.SHORT_DIRECT.value)),
+                dtype=torch.long,
+            ),
         }
 
 
@@ -83,6 +236,13 @@ class SharedModernBERTMultiHead(nn.Module):
                 "freshness": nn.Linear(h, 1),
                 "scope": nn.Linear(h, len(_SCOPE_LABELS)),
                 "safety": nn.Linear(h, 1),
+                "goal": nn.Linear(h, len(ALL_COGNITIVE_GOALS)),
+                "knowledge_source": nn.Linear(h, len(ALL_KNOWLEDGE_SOURCES)),
+                "grounding_policy": nn.Linear(h, len(ALL_GROUNDING_POLICIES)),
+                "reasoning_mode": nn.Linear(h, len(ALL_REASONING_MODES)),
+                "ambiguity_policy": nn.Linear(h, len(ALL_AMBIGUITY_POLICIES)),
+                "persona_posture": nn.Linear(h, len(ALL_PERSONA_POSTURES)),
+                "output_style": nn.Linear(h, len(ALL_OUTPUT_STYLES)),
             }
         )
 
@@ -96,6 +256,13 @@ class SharedModernBERTMultiHead(nn.Module):
             self.heads["freshness"](pooled),
             self.heads["scope"](pooled),
             self.heads["safety"](pooled),
+            self.heads["goal"](pooled),
+            self.heads["knowledge_source"](pooled),
+            self.heads["grounding_policy"](pooled),
+            self.heads["reasoning_mode"](pooled),
+            self.heads["ambiguity_policy"](pooled),
+            self.heads["persona_posture"](pooled),
+            self.heads["output_style"](pooled),
         )
 
 
@@ -107,8 +274,9 @@ def build_seed_samples(jsonl_path: Path | None = None) -> List[Dict]:
     samples: List[Dict] = []
     for intent_name, utterances in ROUTE_UTTERANCES.items():
         tier = INTENT_TO_DEFAULT_TIER[intent_name].value
-        scope = INTENT_TO_DEFAULT_SCOPE[intent_name].value
+        scope = INTENT_TO_DEFAULT_SCOPE[intent_name]
         freshness = 1.0 if intent_name in ("web_search", "deep_research") else 0.0
+        dims = default_dimensions_for_intent(IntentClass(intent_name), scope)
         for u in utterances:
             samples.append(
                 {
@@ -116,10 +284,24 @@ def build_seed_samples(jsonl_path: Path | None = None) -> List[Dict]:
                     "intents": [intent_name],
                     "tier": tier,
                     "freshness": freshness,
-                    "scope": scope,
+                    "scope": scope.value,
                     "unsafe": 0.0,
+                    "goals": [dims.cognitive_goal.value],
+                    "knowledge_source": dims.knowledge_source.value,
+                    "grounding_policy": dims.grounding_policy.value,
+                    "reasoning_mode": dims.reasoning_mode.value,
+                    "ambiguity_policy": dims.ambiguity_policy.value,
+                    "persona_posture": dims.persona_posture.value,
+                    "output_style": dims.output_style.value,
                 }
             )
+
+    for cluster_name, utterances in SEMANTIC_COMPARISON_UTTERANCES.items():
+        spec = _SEMANTIC_CLUSTER_TO_5D.get(cluster_name)
+        if not spec:
+            continue
+        for u in utterances:
+            samples.append({"text": u, "unsafe": 0.0, **spec})
     return samples
 
 
@@ -171,7 +353,10 @@ def main() -> None:
         total_loss = 0.0
         for batch in loader:
             optim.zero_grad()
-            l_intent, l_comp, l_fresh, l_scope, l_safe = model(
+            (
+                l_intent, l_comp, l_fresh, l_scope, l_safe,
+                l_goal, l_src, l_gnd, l_reas, l_amb, l_pers, l_sty,
+            ) = model(
                 batch["input_ids"].to(device),
                 batch["attention_mask"].to(device),
             )
@@ -181,13 +366,20 @@ def main() -> None:
                 + bce(l_fresh, batch["freshness"].to(device))
                 + ce(l_scope, batch["scope"].to(device))
                 + bce(l_safe, batch["safety"].to(device))
+                + bce(l_goal, batch["goal"].to(device))
+                + ce(l_src, batch["knowledge_source"].to(device))
+                + ce(l_gnd, batch["grounding_policy"].to(device))
+                + ce(l_reas, batch["reasoning_mode"].to(device))
+                + ce(l_amb, batch["ambiguity_policy"].to(device))
+                + ce(l_pers, batch["persona_posture"].to(device))
+                + ce(l_sty, batch["output_style"].to(device))
             )
             loss.backward()
             optim.step()
             total_loss += float(loss.item())
         print(f"Epoch {epoch}/{args.epochs} — loss: {total_loss / max(len(loader), 1):.4f}")
 
-    # Save tokenizer, PEFT LoRA adapter, and heads state dict
+    # Save tokenizer, PEFT LoRA adapter, and 5D heads state dict
     tokenizer.save_pretrained(str(args.output_dir))
     if hasattr(model.base, "save_pretrained"):
         model.base.save_pretrained(str(args.output_dir / "lora_intent"))
@@ -205,7 +397,11 @@ def main() -> None:
             (dummy["input_ids"], dummy["attention_mask"]),
             str(onnx_path),
             input_names=["input_ids", "attention_mask"],
-            output_names=["intent", "complexity", "freshness", "scope", "safety"],
+            output_names=[
+                "intent", "complexity", "freshness", "scope", "safety",
+                "goal", "knowledge_source", "grounding_policy",
+                "reasoning_mode", "ambiguity_policy", "persona_posture", "output_style",
+            ],
             dynamic_axes={
                 "input_ids": {0: "batch", 1: "seq"},
                 "attention_mask": {0: "batch", 1: "seq"},

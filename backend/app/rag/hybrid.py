@@ -1557,6 +1557,7 @@ def get_conversational_prompts(
     intent: str = "CASUAL_CHAT",
     code_sandbox: bool = False,
     sub_intent: Optional[str] = None,
+    dimensions: Any = None,
 ):
     return build_conversational_prompts(
         question,
@@ -1564,6 +1565,7 @@ def get_conversational_prompts(
         intent=intent,
         code_sandbox=code_sandbox,
         sub_intent=sub_intent,
+        dimensions=dimensions,
     )
 
 
@@ -2290,6 +2292,7 @@ async def hybrid_search_stream(
                 intent=decision.intent.value.upper(),
                 code_sandbox=decision.code_sandbox,
                 sub_intent=decision.sub_intent,
+                dimensions=decision.dimensions,
             )
             if decision.sub_intent != "greeting":
                 system_prompt = _append_cached_zone_b(

@@ -31,18 +31,34 @@ import numpy as np
 
 from ..config import Config
 from .taxonomy import (
+    ALL_AMBIGUITY_POLICIES,
     ALL_CAPABILITY_INTENTS,
+    ALL_COGNITIVE_GOALS,
+    ALL_GROUNDING_POLICIES,
+    ALL_KNOWLEDGE_SOURCES,
+    ALL_OUTPUT_STYLES,
+    ALL_PERSONA_POSTURES,
+    ALL_REASONING_MODES,
     INTENT_TO_DEFAULT_EFFORT,
     INTENT_TO_DEFAULT_SCOPE,
     INTENT_TO_DEFAULT_TIER,
+    AmbiguityPolicy,
+    CognitiveGoal,
+    GroundingPolicy,
     IntentClass,
+    KnowledgeSource,
     ModelTier,
+    OutputStyle,
+    PersonaPosture,
     PipelineRequest,
     ReasoningEffort,
+    ReasoningMode,
     RetrievalScope,
+    RoutingDimensions,
     Stage0Result,
     Stage1Result,
     Stage2Result,
+    default_dimensions_for_intent,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,6 +128,23 @@ _CONCEPT_TEACH_RE = re.compile(
     re.IGNORECASE,
 )
 
+_ARCHITECTURE_BLUEPRINT_RE = re.compile(
+    r"\b(?:oidc|oauth(?:\s*2(?:\.0)?)?|openid\s+connect|saml(?:\s*2\.0)?|pkce|rbac|abac|sso|jwt|mfa|zero\s+trust|"
+    r"system\s+design|rate\s+limit(?:ing)?|idempoten(?:cy|t)|webhook\s+pipeline|event[- ]driven|microservices?|"
+    r"steps?\s+to\s+implement|how\s+to\s+implement|integration\s+steps?|implement\s+(?:it|this|auth|authentication|authorization|sso)\s+in)\b",
+    re.IGNORECASE,
+)
+
+_DEBUG_SIGNAL_RE = re.compile(
+    r"\b(?:debug|traceback|stack\s*trace|exception|not\s+working|failing|502|500|403|401|404|cors|deadlock|memory\s+leak|why\s+is\s+my)\b",
+    re.IGNORECASE,
+)
+
+_MEMORY_RECALL_RE = re.compile(
+    r"\b(?:what\s+did\s+we\s+(?:talk|discuss)|earlier\s+in\s+this\s+chat|remind\s+me|remember\s+(?:that|my)|forget\s+(?:that|my))\b",
+    re.IGNORECASE,
+)
+
 _TIER_LABELS = [
     ModelTier.FAST_WORKHORSE.value,
     ModelTier.BALANCED_FLAGSHIP.value,
@@ -153,10 +186,13 @@ class MultiLoRAModernBERTPyTorch:
         self.tokenizer = AutoTokenizer.from_pretrained(str(model_dir))
         self.base_model = AutoModel.from_pretrained(Config.STAGE2_BASE_MODEL)
 
-        # Optionally wrap PEFT Multi-LoRA adapters if present
+        # Optionally wrap PEFT Multi-LoRA adapters if present (supports 5 legacy + 4 5D adapters)
         lora_dirs = {
             name: model_dir / f"lora_{name}"
-            for name in ("intent", "complexity", "freshness", "scope", "safety")
+            for name in (
+                "intent", "complexity", "freshness", "scope", "safety",
+                "goal", "source", "reasoning", "style",
+            )
             if (model_dir / f"lora_{name}").exists()
         }
         self._has_peft_adapters = False
@@ -180,6 +216,13 @@ class MultiLoRAModernBERTPyTorch:
                 "freshness": nn.Linear(hidden_size, 1),
                 "scope": nn.Linear(hidden_size, len(_SCOPE_LABELS)),
                 "safety": nn.Linear(hidden_size, 1),
+                "goal": nn.Linear(hidden_size, len(ALL_COGNITIVE_GOALS)),
+                "knowledge_source": nn.Linear(hidden_size, len(ALL_KNOWLEDGE_SOURCES)),
+                "grounding_policy": nn.Linear(hidden_size, len(ALL_GROUNDING_POLICIES)),
+                "reasoning_mode": nn.Linear(hidden_size, len(ALL_REASONING_MODES)),
+                "ambiguity_policy": nn.Linear(hidden_size, len(ALL_AMBIGUITY_POLICIES)),
+                "persona_posture": nn.Linear(hidden_size, len(ALL_PERSONA_POSTURES)),
+                "output_style": nn.Linear(hidden_size, len(ALL_OUTPUT_STYLES)),
             }
         )
         heads_ckpt = model_dir / "stage2_heads.pt"
@@ -189,7 +232,7 @@ class MultiLoRAModernBERTPyTorch:
 
         self.base_model.eval()
         self.heads.eval()
-        self._pool = ThreadPoolExecutor(max_workers=5)
+        self._pool = ThreadPoolExecutor(max_workers=len(self.heads))
 
     def _run_forward(self, text: str) -> Dict[str, np.ndarray]:
         torch = self.torch
@@ -337,12 +380,62 @@ class Stage2ModernBERTClassifier:
         scope = RetrievalScope(_SCOPE_LABELS[int(np.argmax(scope_probs))])
         safety_risk = float(_sigmoid(logits["safety"])[0])
 
+        dimensions: Optional[RoutingDimensions] = None
+        if "goal" in logits and "output_style" in logits:
+            g_probs_arr = _sigmoid(logits["goal"])
+            goal_probs = {k: round(float(v), 4) for k, v in zip(ALL_COGNITIVE_GOALS, g_probs_arr)}
+            ranked_goals = sorted(goal_probs.items(), key=lambda kv: kv[1], reverse=True)
+            primary_goal = CognitiveGoal(ranked_goals[0][0])
+            sec_goals = [
+                CognitiveGoal(g)
+                for g, p in ranked_goals[1:3]
+                if p >= Config.ROUTER_STAGE2_MULTILABEL_THRESHOLD
+            ]
+            k_src = (
+                KnowledgeSource(ALL_KNOWLEDGE_SOURCES[int(np.argmax(_softmax(logits["knowledge_source"])))])
+                if "knowledge_source" in logits
+                else KnowledgeSource.PARAMETRIC_PRIMARY
+            )
+            g_pol = (
+                GroundingPolicy(ALL_GROUNDING_POLICIES[int(np.argmax(_softmax(logits["grounding_policy"])))])
+                if "grounding_policy" in logits
+                else GroundingPolicy.PARAMETRIC_ONLY
+            )
+            r_mod = (
+                ReasoningMode(ALL_REASONING_MODES[int(np.argmax(_softmax(logits["reasoning_mode"])))])
+                if "reasoning_mode" in logits
+                else ReasoningMode.STRUCTURED_SYNTHESIS
+            )
+            a_pol = (
+                AmbiguityPolicy(ALL_AMBIGUITY_POLICIES[int(np.argmax(_softmax(logits["ambiguity_policy"])))])
+                if "ambiguity_policy" in logits
+                else AmbiguityPolicy.ANSWER_DIRECTLY
+            )
+            p_pos = (
+                PersonaPosture(ALL_PERSONA_POSTURES[int(np.argmax(_softmax(logits["persona_posture"])))])
+                if "persona_posture" in logits
+                else PersonaPosture.DIRECT_CONCISE
+            )
+            o_sty = OutputStyle(ALL_OUTPUT_STYLES[int(np.argmax(_softmax(logits["output_style"])))])
+            dimensions = RoutingDimensions(
+                cognitive_goal=primary_goal,
+                secondary_goals=sec_goals,
+                knowledge_source=k_src,
+                grounding_policy=g_pol,
+                reasoning_mode=r_mod,
+                ambiguity_policy=a_pol,
+                persona_posture=p_pos,
+                output_style=o_sty,
+                goal_probs=goal_probs,
+            )
+
         return self._finalize_stage2(
             capability_probs=capability_probs,
             model_tier=model_tier,
             freshness_prob=freshness_prob,
             scope=scope,
             safety_risk=safety_risk,
+            dimensions=dimensions,
             request=request,
             stage0=stage0,
             stage1=stage1,
@@ -374,8 +467,15 @@ class Stage2ModernBERTClassifier:
         has_deep = bool(_DEEP_REASONING_RE.search(q))
         has_full_doc = bool(_FULL_DOC_RE.search(q))
         has_code = bool(_CODE_SIGNAL_RE.search(q))
+        has_debug = bool(_DEBUG_SIGNAL_RE.search(q))
+        has_arch = bool(_ARCHITECTURE_BLUEPRINT_RE.search(q))
+        has_memory_cue = bool(_MEMORY_RECALL_RE.search(q))
         has_creative = bool(_CREATIVE_SIGNAL_RE.search(q))
         has_local_rag = bool(_LOCAL_RAG_SIGNAL_RE.search(q))
+        comp_scores = stage1.comparison_scores or {}
+        sem_best_cluster = max(comp_scores.items(), key=lambda kv: kv[1])[0] if comp_scores else ""
+        sem_best_score = comp_scores.get(sem_best_cluster, 0.0) if sem_best_cluster else 0.0
+
         ctx_tail = (request.conversation_context or "")[-1800:]
         ctx_has_code = bool(ctx_tail) and ("```" in ctx_tail or bool(_CODE_SIGNAL_RE.search(ctx_tail)))
         is_elliptical_followup = bool(_ELLIPTICAL_FOLLOWUP_RE.search(q))
@@ -391,7 +491,7 @@ class Stage2ModernBERTClassifier:
         if is_code_followup:
             has_code = True
         is_chitchat = bool(_CONVERSATIONAL_CHITCHAT_RE.match(q)) and not (
-            has_doc or has_code or has_graph or has_deep or has_local_rag
+            has_doc or has_code or has_graph or has_deep or has_local_rag or has_arch
         )
 
         # Social pleasantries containing "today" (e.g., "how are you doing today") aren't web queries
@@ -402,17 +502,44 @@ class Stage2ModernBERTClassifier:
         # Head 3: Temporal freshness
         freshness_prob = 0.88 if has_temporal else 0.15
 
+        # Multi-dimensional evergreen engineering & comparison disambiguation
+        is_evergreen_arch = (
+            (has_arch or (sem_best_cluster == "design_architecture" and sem_best_score >= 0.25))
+            and not has_temporal
+            and not has_doc
+            and not has_workspace_docs
+            and not stage0.force_web
+            and request.search_type != "open"
+        )
+        is_evergreen_tech_compare = (
+            (has_graph or (sem_best_cluster == "compare_tech_evergreen" and sem_best_score >= 0.25))
+            and not has_temporal
+            and not has_doc
+            and not has_workspace_docs
+            and not has_local_rag
+            and not stage0.force_web
+            and request.search_type != "open"
+        )
+
         # Boost/suppress capability probabilities cleanly with multi-label support
-        if has_code:
+        if has_code or has_debug:
             probs["code_agent"] = max(probs["code_agent"], 0.88 if is_code_followup else (0.84 if len(words) >= 4 else 0.72))
-            if is_code_followup:
-                probs["web_search"] = min(probs.get("web_search", 0.2), 0.20)
+            if is_code_followup or has_debug:
+                probs["web_search"] = min(probs.get("web_search", 0.2), 0.22)
+        if is_evergreen_tech_compare and not has_deep:
+            probs["direct"] = max(probs["direct"], 0.86)
+            probs["web_search"] = min(probs.get("web_search", 0.2), 0.25)
+            probs["graph_rag"] = min(probs.get("graph_rag", 0.2), 0.35)
+        if is_evergreen_arch and not (has_code and not has_arch) and not is_evergreen_tech_compare:
+            probs["direct"] = max(probs["direct"], 0.88)
+            probs["web_search"] = min(probs.get("web_search", 0.2), 0.22)
         if has_creative and not has_doc:
             probs["creative_chat"] = max(probs["creative_chat"], 0.83)
         if has_temporal:
             probs["web_search"] = max(probs["web_search"], 0.86)
         if has_deep and (len(words) >= 9 or has_temporal or has_graph):
-            probs["deep_research"] = max(probs["deep_research"], 0.82)
+            if not (is_evergreen_arch and not has_temporal and not has_doc):
+                probs["deep_research"] = max(probs["deep_research"], 0.82)
 
         if has_doc or (has_workspace_docs and (has_local_rag or has_full_doc or has_graph)):
             if has_graph:
@@ -446,8 +573,12 @@ class Stage2ModernBERTClassifier:
                 probs["web_search"] = min(probs.get("web_search", 0.2), 0.30)
             elif (
                 not is_chitchat
+                and not is_evergreen_arch
+                and not is_evergreen_tech_compare
+                and not has_memory_cue
                 and probs.get("direct", 0.0) < 0.45
                 and not has_code
+                and not has_debug
                 and not has_creative
                 and not has_deep
                 and not has_temporal
@@ -466,7 +597,12 @@ class Stage2ModernBERTClassifier:
 
         # Head 2: Complexity & Model Tier
         if has_deep or has_graph or probs["deep_research"] >= 0.75 or probs["graph_rag"] >= 0.75:
-            model_tier = ModelTier.DEEP_REASONING
+            if is_evergreen_tech_compare and not has_doc and not has_temporal:
+                model_tier = ModelTier.BALANCED_FLAGSHIP
+            else:
+                model_tier = ModelTier.DEEP_REASONING
+        elif is_evergreen_arch:
+            model_tier = ModelTier.BALANCED_FLAGSHIP
         elif len(words) <= 6 and probs["direct"] >= 0.70 and not has_code and not has_doc:
             model_tier = ModelTier.FAST_WORKHORSE
         else:
@@ -503,12 +639,68 @@ class Stage2ModernBERTClassifier:
         # Head 5: Safety verification
         safety_risk = stage0.safety_score
 
+        # 5D Multi-Dimensional Synthesis for Surrogate
+        dims = default_dimensions_for_intent(IntentClass(top_cand), scope)
+        dims.goal_probs = dict((stage1.dimension_probs or {}).get("cognitive_goal", {}))
+
+        if is_chitchat:
+            dims.cognitive_goal = CognitiveGoal.CASUAL_SOCIAL
+            dims.persona_posture = PersonaPosture.WARM_COMPANION
+            dims.output_style = OutputStyle.CONVERSATIONAL_PROSE
+            dims.reasoning_mode = ReasoningMode.FAST_DIRECT
+        elif has_memory_cue and not has_doc:
+            dims.cognitive_goal = CognitiveGoal.RECALL_MEMORY
+            dims.knowledge_source = KnowledgeSource.WORKSPACE_MEMORY
+            dims.grounding_policy = GroundingPolicy.MEMORY_GROUNDED
+            dims.reasoning_mode = ReasoningMode.FAST_DIRECT
+            dims.persona_posture = PersonaPosture.DIRECT_CONCISE
+            dims.output_style = OutputStyle.SHORT_DIRECT
+        elif is_evergreen_tech_compare:
+            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
+            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.ambiguity_policy = AmbiguityPolicy.ANSWER_DIRECTLY
+            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
+            dims.output_style = OutputStyle.COMPARISON_TABLE
+        elif is_evergreen_arch:
+            dims.cognitive_goal = CognitiveGoal.IMPLEMENT_GUIDANCE
+            dims.secondary_goals = [CognitiveGoal.DESIGN_ARCHITECTURE]
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
+            dims.grounding_policy = GroundingPolicy.WEB_OPTIONAL_VERIFY
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.ambiguity_policy = AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER
+            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
+            dims.output_style = OutputStyle.STRUCTURED_BLUEPRINT
+        elif has_debug:
+            dims.cognitive_goal = CognitiveGoal.DEBUG_TROUBLESHOOT
+            dims.persona_posture = PersonaPosture.PEER_ENGINEER
+            dims.output_style = OutputStyle.RUNNABLE_CODE
+            dims.reasoning_mode = ReasoningMode.DEEP_REASONING
+        elif has_graph:
+            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
+            dims.output_style = OutputStyle.COMPARISON_TABLE
+            dims.reasoning_mode = ReasoningMode.DEEP_REASONING if has_doc else ReasoningMode.STRUCTURED_SYNTHESIS
+        elif _CONCEPT_TEACH_RE.search(q) and not has_doc and not has_temporal:
+            dims.cognitive_goal = CognitiveGoal.LEARN_CONCEPT
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
+            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
+            dims.persona_posture = PersonaPosture.SOCRATIC_TUTOR
+            dims.output_style = OutputStyle.STUDY_GUIDE_NOTES
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+        elif has_full_doc and (has_doc or has_workspace_docs):
+            dims.cognitive_goal = CognitiveGoal.SUMMARIZE_DISTILL
+            dims.knowledge_source = KnowledgeSource.INTERNAL_RAG
+            dims.grounding_policy = GroundingPolicy.STRICT_GROUNDING
+            dims.output_style = OutputStyle.STUDY_GUIDE_NOTES if "note" in q.lower() else OutputStyle.EXECUTIVE_BRIEF
+
         return self._finalize_stage2(
             capability_probs=probs,
             model_tier=model_tier,
             freshness_prob=freshness_prob,
             scope=scope,
             safety_risk=safety_risk,
+            dimensions=dims,
             request=request,
             stage0=stage0,
             stage1=stage1,
@@ -526,6 +718,7 @@ class Stage2ModernBERTClassifier:
         stage0: Stage0Result,
         stage1: Stage1Result,
         t0: float,
+        dimensions: Optional[RoutingDimensions] = None,
     ) -> Stage2Result:
         # Rank capability routes
         ranked = sorted(capability_probs.items(), key=lambda kv: kv[1], reverse=True)
@@ -584,6 +777,8 @@ class Stage2ModernBERTClassifier:
         ):
             escalation_reasons.append("ambiguous_target_document")
 
+        resolved_dims = dimensions or default_dimensions_for_intent(top_intent, scope)
+
         return Stage2Result(
             capability_probs=capability_probs,
             active_capabilities=active_caps,
@@ -598,6 +793,7 @@ class Stage2ModernBERTClassifier:
             is_safe=is_safe,
             needs_stage3_escalation=len(escalation_reasons) > 0,
             escalation_reasons=escalation_reasons,
+            dimensions=resolved_dims,
             backend_used=self._backend_name,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )

@@ -29,6 +29,8 @@ from .taxonomy import (
     ReasoningEffort,
     RetrievalScope,
     RoutingDecision,
+    RoutingDimensions,
+    default_dimensions_for_intent,
 )
 
 _INTENT_TO_TOOL: Dict[IntentClass, str] = {
@@ -147,6 +149,7 @@ class IntentPipeline:
                 requires_vision=s0.requires_vision,
                 code_sandbox=s0.code_sandbox,
                 requires_fresh_web=(scope in (RetrievalScope.LIVE_WEB, RetrievalScope.HYBRID_RAG_WEB)),
+                dimensions=s0.dimensions or default_dimensions_for_intent(intent, scope, sub_intent=s0.sub_intent),
                 scoped_tools=dag.scoped_tools,
                 dag=dag,
                 stage_latencies_ms=latencies,
@@ -190,6 +193,7 @@ class IntentPipeline:
                 requires_vision=s0.requires_vision,
                 code_sandbox=s0.code_sandbox,
                 requires_fresh_web=(intent in (IntentClass.WEB_SEARCH, IntentClass.DEEP_RESEARCH)),
+                dimensions=s1.dimensions or default_dimensions_for_intent(intent, scope),
                 scoped_tools=dag.scoped_tools,
                 dag=dag,
                 stage_latencies_ms=latencies,
@@ -254,6 +258,7 @@ class IntentPipeline:
                 requires_vision=s0.requires_vision,
                 code_sandbox=s0.code_sandbox,
                 requires_fresh_web=s2.requires_fresh_web,
+                dimensions=s2.dimensions or default_dimensions_for_intent(s2.top_intent, s2.retrieval_scope),
                 scoped_tools=dag.scoped_tools,
                 dag=dag,
                 stage_latencies_ms=latencies,
@@ -317,6 +322,7 @@ class IntentPipeline:
             requires_vision=s0.requires_vision,
             code_sandbox=s0.code_sandbox,
             requires_fresh_web=s2.requires_fresh_web or (final_scope in (RetrievalScope.LIVE_WEB, RetrievalScope.HYBRID_RAG_WEB)),
+            dimensions=s3.dimensions or s2.dimensions or default_dimensions_for_intent(final_intent, final_scope),
             scoped_tools=dag.scoped_tools,
             dag=dag,
             stage_latencies_ms=latencies,

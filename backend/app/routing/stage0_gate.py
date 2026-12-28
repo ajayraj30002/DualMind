@@ -12,12 +12,21 @@ import time
 from typing import List, Optional, Tuple
 
 from .taxonomy import (
+    AmbiguityPolicy,
     AttachmentInfo,
+    CognitiveGoal,
+    GroundingPolicy,
     IntentClass,
+    KnowledgeSource,
     ModelTier,
+    OutputStyle,
+    PersonaPosture,
     PipelineRequest,
+    ReasoningMode,
     RetrievalScope,
+    RoutingDimensions,
     Stage0Result,
+    default_dimensions_for_intent,
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -273,6 +282,13 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             if not adversarial:
                 if large_doc_rag and scope == RetrievalScope.FULL_DOCUMENT:
                     scope = RetrievalScope.LOCAL_FACT_RAG
+                dims = default_dimensions_for_intent(intent, scope, sub_intent=sub)
+                if candidate_cmd == "/sql":
+                    dims.cognitive_goal = CognitiveGoal.ANALYZE_DATA
+                    dims.output_style = OutputStyle.RUNNABLE_CODE
+                elif candidate_cmd == "/notes":
+                    dims.cognitive_goal = CognitiveGoal.SUMMARIZE_DISTILL
+                    dims.output_style = OutputStyle.STUDY_GUIDE_NOTES
                 return Stage0Result(
                     finalized=True,
                     intent=intent,
@@ -291,6 +307,7 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
                     entity_patterns=entity_patterns,
                     cleaned_query=cleaned_q,
                     safety_score=safety_score,
+                    dimensions=dims,
                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                 )
 
@@ -299,6 +316,8 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
         scope = RetrievalScope.HYBRID_RAG_WEB if (request.filename or request.attachments) else RetrievalScope.LIVE_WEB
         if force_closed:
             scope = RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG
+        dims = default_dimensions_for_intent(IntentClass.DEEP_RESEARCH, scope, sub_intent="deep_research_toggle")
+        dims.reasoning_mode = ReasoningMode.DEEP_REASONING
         return Stage0Result(
             finalized=True,
             intent=IntentClass.DEEP_RESEARCH,
@@ -316,11 +335,13 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             entity_patterns=entity_patterns,
             cleaned_query=cleaned_q,
             safety_score=safety_score,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
     # 6. Explicit Force Web Search Toggle
     if force_web and not adversarial:
+        dims = default_dimensions_for_intent(IntentClass.WEB_SEARCH, RetrievalScope.LIVE_WEB, sub_intent="forced_web")
         return Stage0Result(
             finalized=True,
             intent=IntentClass.WEB_SEARCH,
@@ -337,16 +358,20 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             entity_patterns=entity_patterns,
             cleaned_query=cleaned_q,
             safety_score=safety_score,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
     # 7. Tabular Attachment (CSV / Excel) -> pre-flag code_sandbox / code_agent
     if code_sandbox and not adversarial and not force_web:
+        sb_scope = RetrievalScope.LOCAL_FACT_RAG if (request.filename or request.attachments) else RetrievalScope.NONE
+        dims = default_dimensions_for_intent(IntentClass.CODE_AGENT, sb_scope, sub_intent="code_sandbox")
+        dims.cognitive_goal = CognitiveGoal.ANALYZE_DATA
         return Stage0Result(
             finalized=True,
             intent=IntentClass.CODE_AGENT,
             sub_intent="code_sandbox",
-            retrieval_scope=RetrievalScope.LOCAL_FACT_RAG if (request.filename or request.attachments) else RetrievalScope.NONE,
+            retrieval_scope=sb_scope,
             model_tier_override=model_tier_override or ModelTier.BALANCED_FLAGSHIP,
             model_pin_resolved=request.model_pin,
             requires_vision=requires_vision,
@@ -356,6 +381,7 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             entity_patterns=entity_patterns,
             cleaned_query=cleaned_q,
             safety_score=safety_score,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
@@ -363,6 +389,15 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
 
     # 8. DualMind Identity / Meta Bypass (when no adversarial text)
     if not adversarial and any(p.search(q_norm) for p in _META_TRIGGERS):
+        dims = RoutingDimensions(
+            cognitive_goal=CognitiveGoal.FACT_LOOKUP,
+            knowledge_source=KnowledgeSource.PARAMETRIC_PRIMARY,
+            grounding_policy=GroundingPolicy.PARAMETRIC_ONLY,
+            reasoning_mode=ReasoningMode.FAST_DIRECT,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.WARM_COMPANION,
+            output_style=OutputStyle.CONVERSATIONAL_PROSE,
+        )
         return Stage0Result(
             finalized=True,
             intent=IntentClass.DIRECT,
@@ -375,11 +410,13 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             entity_patterns=entity_patterns,
             cleaned_query=cleaned_q,
             safety_score=safety_score,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
     # 9. ATS Resume Bypass (when file is attached)
     if (request.filename or request.attachments) and not adversarial and any(p.search(q_norm) for p in _ATS_TRIGGERS):
+        dims = default_dimensions_for_intent(IntentClass.LOCAL_RAG, RetrievalScope.FULL_DOCUMENT, sub_intent="ats_resume")
         return Stage0Result(
             finalized=True,
             intent=IntentClass.LOCAL_RAG,
@@ -392,11 +429,13 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             entity_patterns=entity_patterns,
             cleaned_query=cleaned_q,
             safety_score=safety_score,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
     # 10. Deterministic Greeting Fast-Path (only when no file attached, single short greeting, not forced closed/web)
     if not (request.filename or request.attachments) and not force_closed and not adversarial and _GREETING_RE.match(q_norm):
+        dims = default_dimensions_for_intent(IntentClass.DIRECT, RetrievalScope.NONE, sub_intent="greeting")
         return Stage0Result(
             finalized=True,
             intent=IntentClass.DIRECT,
@@ -409,6 +448,7 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
             entity_patterns=entity_patterns,
             cleaned_query=cleaned_q,
             safety_score=safety_score,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 

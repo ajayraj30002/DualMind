@@ -222,6 +222,33 @@ INTENT_STYLE_PROFILES: Dict[str, Dict[str, object]] = {
             "## Trade-offs & Comparative Analysis, and ## Key Takeaways & Recommendations. No single # headings."
         ),
     },
+    "structured_blueprint": {
+        "temperature": 0.28,
+        "max_tokens": 3200,
+        "talking_style": (
+            "Senior systems architect mentoring an engineer—open with a crystal-clear mental model and "
+            "distinction, then teach end-to-end architecture, concrete protocol steps, and security pitfalls."
+        ),
+        "formatting": (
+            "1) Concise conceptual overview (plus a Markdown comparison table when two protocols/patterns interact), "
+            "2) ## Architecture & End-to-End Flow, 3) Numbered implementation steps with concrete endpoint/token/config "
+            "examples and parameter/validation tables, 4) ## Security Best Practices & Pitfalls, 5) Compact checklist, "
+            "and close by asking which backend stack/provider to tailor full code for (never dump 400 lines of "
+            "unrequested stack-specific boilerplate upfront). Never use single # headings."
+        ),
+    },
+    "comparison_table": {
+        "temperature": 0.25,
+        "max_tokens": 2200,
+        "talking_style": (
+            "Crisp, objective senior architect highlighting real distinctions, trade-offs, and concrete selection criteria."
+        ),
+        "formatting": (
+            "Open with a 2-sentence conceptual framing, immediately present a clean Markdown comparison table "
+            "(| Dimension | Option A | Option B |), then ## Key Trade-offs and ## When to Choose Which. "
+            "Never use single # headings."
+        ),
+    },
 }
 
 
@@ -232,11 +259,22 @@ def resolve_intent_style(
     sub_intent: Optional[str] = None,
     has_pdf: bool = False,
     has_web: bool = False,
+    dimensions: Any = None,
 ) -> Tuple[str, Dict[str, object]]:
-    """Resolve the active talking style & formatting profile from routed intent and query cues."""
+    """Resolve the active talking style & formatting profile from routed 5D dimensions, intent, and query cues."""
     sub = (sub_intent or "").strip().lower()
     if sub == "greeting":
         return "greeting", INTENT_STYLE_PROFILES["greeting"]
+
+    if dimensions is not None:
+        out_style = getattr(getattr(dimensions, "output_style", None), "value", getattr(dimensions, "output_style", None))
+        persona = getattr(getattr(dimensions, "persona_posture", None), "value", getattr(dimensions, "persona_posture", None))
+        if out_style == "structured_blueprint" and not has_pdf and not has_web:
+            return "structured_blueprint", INTENT_STYLE_PROFILES["structured_blueprint"]
+        if out_style == "comparison_table" and not has_pdf and not has_web:
+            return "comparison_table", INTENT_STYLE_PROFILES["comparison_table"]
+        if persona == "socratic_tutor" and not has_pdf and not has_web and (intent or "").upper() in ("DIRECT", "CASUAL_CHAT"):
+            return "teacher", INTENT_STYLE_PROFILES["teacher"]
 
     norm = (intent or "DIRECT").strip().upper()
 
@@ -332,8 +370,11 @@ def build_conversational_prompts(
     intent: str = "CASUAL_CHAT",
     code_sandbox: bool = False,
     sub_intent: Optional[str] = None,
+    dimensions: Any = None,
 ):
-    style_key, profile = resolve_intent_style(intent, question=question, sub_intent=sub_intent)
+    style_key, profile = resolve_intent_style(
+        intent, question=question, sub_intent=sub_intent, dimensions=dimensions
+    )
     temp = float(profile["temperature"])
     max_tokens = int(profile["max_tokens"])
 
@@ -394,6 +435,36 @@ User: "{question}"
 INSTRUCTIONS:
 - Look at the conversation history above carefully and answer directly based on what was discussed
 - If it wasn't discussed, say so honestly — do not invent
+
+{style_block}
+
+Answer:"""
+    elif style_key == "structured_blueprint":
+        amb_val = getattr(getattr(dimensions, "ambiguity_policy", None), "value", "state_assumptions_and_answer")
+        assumption_rule = (
+            "- State sensible modern industry defaults upfront (e.g., Authorization Code + PKCE for OAuth 2.0/OIDC) "
+            "and deliver the complete step-by-step blueprint without blocking with upfront questions\n"
+            if amb_val == "state_assumptions_and_answer"
+            else ""
+        )
+        task = f"""The user wants an engineering architecture & implementation blueprint: "{question}"
+
+INSTRUCTIONS:
+{assumption_rule}- Build a clear mental model first (contrast core concepts/protocols with a Markdown table if multiple concepts interact)
+- Present the end-to-end architecture flow before jumping into step-by-step configuration
+- Give concrete, actionable steps with exact protocol parameters, HTTP/JSON payload shapes, and validation checks—without dumping 400 lines of unrequested framework boilerplate
+- End with security best practices, a quick checklist, and ask which backend stack / provider they want runnable code for
+
+{style_block}
+
+Answer:"""
+    elif style_key == "comparison_table":
+        task = f"""The user wants a clear, balanced comparison: "{question}"
+
+INSTRUCTIONS:
+- Start with a crisp 2-sentence conceptual distinction
+- Present a structured Markdown comparison table covering Purpose, Core Mechanism, Primary Use Cases, Pros/Cons, and Example
+- Follow with key trade-offs and practical guidance on when to choose each option
 
 {style_block}
 

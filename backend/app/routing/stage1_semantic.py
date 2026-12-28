@@ -19,8 +19,23 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..config import Config
-from .taxonomy import PipelineRequest, Stage0Result, Stage1Result
-from .utterances import CALIBRATION_SAMPLES, ROUTE_UTTERANCES
+from .taxonomy import (
+    AmbiguityPolicy,
+    CognitiveGoal,
+    GroundingPolicy,
+    IntentClass,
+    KnowledgeSource,
+    OutputStyle,
+    PersonaPosture,
+    PipelineRequest,
+    ReasoningMode,
+    RetrievalScope,
+    RoutingDimensions,
+    Stage0Result,
+    Stage1Result,
+    default_dimensions_for_intent,
+)
+from .utterances import CALIBRATION_SAMPLES, ROUTE_UTTERANCES, SEMANTIC_COMPARISON_UTTERANCES
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +191,166 @@ class _CalibratedFallbackRouter:
         }
 
 
+class _SemanticComparisonIndex:
+    """
+    Lightweight TF-IDF prototype matcher over SEMANTIC_COMPARISON_UTTERANCES.
+    Scores timeless tech comparisons, live-web comparisons, document comparisons,
+    architecture blueprints, Socratic conceptual explanations, debugging, and notes.
+    """
+
+    def __init__(self) -> None:
+        self._clusters = list(SEMANTIC_COMPARISON_UTTERANCES.keys())
+        self._vocab: Dict[str, int] = {}
+        self._idf: Optional[np.ndarray] = None
+        self._centroids: Dict[str, np.ndarray] = {}
+        self._fitted = False
+
+    def fit(self) -> None:
+        texts: List[str] = []
+        labels: List[str] = []
+        for cluster_name, examples in SEMANTIC_COMPARISON_UTTERANCES.items():
+            for ex in examples:
+                texts.append(ex)
+                labels.append(cluster_name)
+
+        df: Dict[str, int] = {}
+        for t in texts:
+            for tok in set(_CalibratedFallbackRouter._tokenize(t)):
+                df[tok] = df.get(tok, 0) + 1
+
+        self._vocab = {tok: idx for idx, tok in enumerate(sorted(df.keys()))}
+        n_docs = len(texts)
+        self._idf = np.array(
+            [math.log((1.0 + n_docs) / (1.0 + df[tok])) + 1.0 for tok in sorted(df.keys())],
+            dtype=np.float64,
+        )
+
+        mat = self._vectorize(texts)
+        for cname in self._clusters:
+            idxs = [i for i, lbl in enumerate(labels) if lbl == cname]
+            centroid = mat[idxs].mean(axis=0)
+            norm = np.linalg.norm(centroid)
+            self._centroids[cname] = centroid / norm if norm > 0 else centroid
+        self._fitted = True
+
+    def _vectorize(self, texts: List[str]) -> np.ndarray:
+        mat = np.zeros((len(texts), len(self._vocab)), dtype=np.float64)
+        for row_idx, text in enumerate(texts):
+            counts: Dict[int, int] = {}
+            for tok in _CalibratedFallbackRouter._tokenize(text):
+                col = self._vocab.get(tok)
+                if col is not None:
+                    counts[col] = counts.get(col, 0) + 1
+            for col, cnt in counts.items():
+                mat[row_idx, col] = (1.0 + math.log(cnt)) * self._idf[col]
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms[norms == 0.0] = 1.0
+        return mat / norms
+
+    def score(self, query: str) -> Dict[str, float]:
+        if not self._fitted:
+            self.fit()
+        q_vec = self._vectorize([query])[0]
+        raw = {cname: float(max(0.0, q_vec @ self._centroids[cname])) for cname in self._clusters}
+        # Softmax temperature scaling so top semantic prototype clusters stand out cleanly
+        temp = 0.14
+        exp_vals = {k: math.exp(v / temp) for k, v in raw.items()}
+        denom = sum(exp_vals.values()) or 1.0
+        return {k: round(v / denom, 4) for k, v in exp_vals.items()}
+
+
+def _build_stage1_dimensions(
+    comparison_scores: Dict[str, float],
+    top_route: Optional[str],
+    has_doc: bool,
+) -> Tuple[Dict[str, Dict[str, float]], RoutingDimensions]:
+    """Map Stage 1 semantic comparison prototypes + route into preliminary 5D predictions."""
+    best_cluster, best_score = (
+        max(comparison_scores.items(), key=lambda kv: kv[1])
+        if comparison_scores
+        else ("", 0.0)
+    )
+    goal_probs: Dict[str, float] = {
+        CognitiveGoal.DESIGN_ARCHITECTURE.value: round(comparison_scores.get("design_architecture", 0.0), 4),
+        CognitiveGoal.IMPLEMENT_GUIDANCE.value: round(comparison_scores.get("design_architecture", 0.0) * 0.92, 4),
+        CognitiveGoal.COMPARE_EVALUATE.value: round(
+            max(
+                comparison_scores.get("compare_tech_evergreen", 0.0),
+                comparison_scores.get("compare_live_web", 0.0),
+                comparison_scores.get("compare_documents", 0.0),
+            ),
+            4,
+        ),
+        CognitiveGoal.LEARN_CONCEPT.value: round(comparison_scores.get("learn_concept", 0.0), 4),
+        CognitiveGoal.DEBUG_TROUBLESHOOT.value: round(comparison_scores.get("debug_troubleshoot", 0.0), 4),
+        CognitiveGoal.SUMMARIZE_DISTILL.value: round(comparison_scores.get("summarize_distill", 0.0), 4),
+    }
+
+    try:
+        ic = IntentClass(top_route) if top_route else IntentClass.DIRECT
+    except ValueError:
+        ic = IntentClass.DIRECT
+    scope = RetrievalScope.LOCAL_FACT_RAG if (ic == IntentClass.LOCAL_RAG or has_doc) else RetrievalScope.NONE
+    dims = default_dimensions_for_intent(ic, scope)
+
+    if best_score >= 0.24:
+        if best_cluster == "design_architecture" and not has_doc:
+            dims.cognitive_goal = CognitiveGoal.DESIGN_ARCHITECTURE
+            dims.secondary_goals = [CognitiveGoal.IMPLEMENT_GUIDANCE]
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
+            dims.grounding_policy = GroundingPolicy.WEB_OPTIONAL_VERIFY
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.ambiguity_policy = AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER
+            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
+            dims.output_style = OutputStyle.STRUCTURED_BLUEPRINT
+        elif best_cluster == "compare_tech_evergreen" and not has_doc:
+            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
+            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.ambiguity_policy = AmbiguityPolicy.ANSWER_DIRECTLY
+            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
+            dims.output_style = OutputStyle.COMPARISON_TABLE
+        elif best_cluster == "compare_live_web":
+            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
+            dims.knowledge_source = KnowledgeSource.LIVE_WEB
+            dims.grounding_policy = GroundingPolicy.ENRICHMENT_BLEND
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.persona_posture = PersonaPosture.RESEARCH_ANALYST
+            dims.output_style = OutputStyle.COMPARISON_TABLE
+        elif best_cluster == "compare_documents" or (has_doc and goal_probs[CognitiveGoal.COMPARE_EVALUATE.value] >= 0.24):
+            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
+            dims.knowledge_source = KnowledgeSource.INTERNAL_RAG
+            dims.grounding_policy = GroundingPolicy.STRICT_GROUNDING
+            dims.reasoning_mode = ReasoningMode.DEEP_REASONING
+            dims.persona_posture = PersonaPosture.RESEARCH_ANALYST
+            dims.output_style = OutputStyle.COMPARISON_TABLE
+        elif best_cluster == "learn_concept" and not has_doc:
+            dims.cognitive_goal = CognitiveGoal.LEARN_CONCEPT
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
+            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.persona_posture = PersonaPosture.SOCRATIC_TUTOR
+            dims.output_style = OutputStyle.STUDY_GUIDE_NOTES
+        elif best_cluster == "debug_troubleshoot":
+            dims.cognitive_goal = CognitiveGoal.DEBUG_TROUBLESHOOT
+            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY if not has_doc else KnowledgeSource.INTERNAL_RAG
+            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY if not has_doc else GroundingPolicy.STRICT_GROUNDING
+            dims.reasoning_mode = ReasoningMode.DEEP_REASONING
+            dims.persona_posture = PersonaPosture.PEER_ENGINEER
+            dims.output_style = OutputStyle.RUNNABLE_CODE
+        elif best_cluster == "summarize_distill" and has_doc:
+            dims.cognitive_goal = CognitiveGoal.SUMMARIZE_DISTILL
+            dims.knowledge_source = KnowledgeSource.INTERNAL_RAG
+            dims.grounding_policy = GroundingPolicy.STRICT_GROUNDING
+            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dims.persona_posture = PersonaPosture.EXECUTIVE_BRIEF
+            dims.output_style = OutputStyle.EXECUTIVE_BRIEF
+
+    dims.goal_probs = goal_probs
+    return {"cognitive_goal": goal_probs, "comparison_cluster": comparison_scores}, dims
+
+
 class Stage1SemanticRouter:
     """
     Stage 1 Calibrated Embedding Router.
@@ -191,6 +366,7 @@ class Stage1SemanticRouter:
         self._backend_name = "uninitialized"
         self._sr_router: Any = None
         self._fallback = _CalibratedFallbackRouter()
+        self._comparison_index = _SemanticComparisonIndex()
         self._score_calibrator: Any = None
         self._route_names = list(ROUTE_UTTERANCES.keys())
 
@@ -201,8 +377,9 @@ class Stage1SemanticRouter:
             if self._initialized:
                 return
 
-            # Always fit lightweight fallback (<15 ms) so it's ready as safety net
+            # Always fit lightweight fallbacks (<15 ms) so both route & 5D comparison scorers are ready
             self._fallback.fit()
+            self._comparison_index.fit()
 
             use_sr = (
                 os.getenv("ENABLE_AURELIO_ROUTER", "false").lower() == "true"
@@ -317,6 +494,9 @@ class Stage1SemanticRouter:
         has_doc = bool(request.filename or request.attachments)
         doc_mismatch = (top_route in ("local_rag", "graph_rag")) and not has_doc
 
+        comparison_scores = self._comparison_index.score(query)
+        dim_probs, s1_dims = _build_stage1_dimensions(comparison_scores, top_route, has_doc=has_doc)
+
         # Calibrated TF-IDF + L2 logistic fallback distributes mass over 8 classes and typically
         # peaks around 0.50-0.80 on clear queries vs Aurelio's sharp 0.92 softmax. Only allow
         # fallback early-exit on unambiguous non-RAG capability routes to protect graph_rag vs local_rag.
@@ -348,6 +528,9 @@ class Stage1SemanticRouter:
             second_prob=float(second_prob),
             margin=float(margin),
             all_probs=probs,
+            dimension_probs=dim_probs,
+            comparison_scores=comparison_scores,
+            dimensions=s1_dims,
             single_clause=single_clause,
             has_unresolved_pronoun=pronouns,
             early_exit=early_exit,

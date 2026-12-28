@@ -1,9 +1,12 @@
 """
-Varied Utterance Index & Calibration Dataset for Stage 1 Semantic Router.
+Varied Utterance Index, Multi-Dimensional Prototypes & Comparison Calibration Dataset.
 
-Each canonical route contains 18+ diverse, non-duplicate example utterances covering
-distinct phrasings, plus held-out validation & out-of-scope (None) utterances for
-probability calibration.
+Covers:
+  1. `ROUTE_UTTERANCES`: Canonical routes (24+ diverse examples each) for Stage 1 & Stage 2.
+  2. `SEMANTIC_COMPARISON_UTTERANCES`: Specialized comparison & 5D prototype clusters
+     distinguishing timeless protocol/architecture blueprints & tech comparisons (parametric)
+     from live market/benchmark comparisons (web) and document comparisons (GraphRAG).
+  3. `CALIBRATION_SAMPLES`: Held-out calibration pairs including ambiguous/compound `None` cases.
 """
 from __future__ import annotations
 
@@ -36,6 +39,15 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "hello can you help me",
         "what can you help me with",
         "tell me what you can do",
+        "oidc and oauth 2.0 give steps to implement it in your system",
+        "how to design multi tenant RBAC and JWT authentication in a backend service",
+        "explain how self attention works in transformers with an analogy first",
+        "compare OAuth 2.0 vs OpenID Connect OIDC with examples",
+        "difference between REST and GraphQL for microservices",
+        "compare PostgreSQL vs MongoDB for transactional systems",
+        "steps to implement PKCE authorization code flow safely",
+        "compare monolith vs event driven microservices tradeoffs",
+        "remember my preferred stack is FastAPI and PostgreSQL",
     ],
     "creative_chat": [
         "let us brainstorm ten startup name ideas for an eco friendly coffee brand",
@@ -56,6 +68,8 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "suggest unique weekend hobby ideas that do not involve screens",
         "explore philosophical thought experiments about consciousness",
         "help me name a cozy indie bookstore and cafe",
+        "compare three bold narrative angles for a sci fi short film",
+        "brainstorm playful product launch themes and taglines",
     ],
     "local_rag": [
         "what does the uploaded PDF say about refund eligibility",
@@ -76,6 +90,8 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "does my uploaded policy cover international travel expenses",
         "find ticket JIRA-402 details in the attached sprint log",
         "pull out all action items from the meeting transcript PDF",
+        "analyse this large pdf and make a 4 page note in pdf format",
+        "export a structured executive brief as a docx from my uploaded file",
     ],
     "graph_rag": [
         "compare the vendor pricing models across all sections of the document",
@@ -96,6 +112,8 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "how do the risk mitigations in section four address the threats in section one",
         "identify indirect relationships between suppliers and compliance failures",
         "compare the SLA guarantees across enterprise and standard plans in the contract",
+        "compare clause differences between contract A and contract B side by side",
+        "contrast revenue retention and churn drivers across every business unit in the report",
     ],
     "web_search": [
         "what is the current stock price of Nvidia today",
@@ -116,6 +134,10 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "what are the current benchmarks for Gemini and Claude models",
         "look up today's Bitcoin price and market cap",
         "breaking news about semiconductor export regulations",
+        "compare current Gemini vs Claude vs GPT API pricing in 2026",
+        "compare Nvidia vs AMD stock performance this quarter",
+        "compare latest iPhone 17 vs Galaxy S26 camera specs and price",
+        "tell me about current news on major AI infrastructure announcements",
     ],
     "code_agent": [
         "write a Python async FastAPI endpoint with JWT authentication",
@@ -136,6 +158,8 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
         "profile memory leaks in this PyTorch inference loop",
         "write pytest fixtures with monkeypatch for an external API client",
         "build a SQL migration script to add an HNSW vector index",
+        "debug CORS 403 preflight failure in FastAPI and Nginx",
+        "write unit tests comparing recursive vs iterative tree traversal",
     ],
     "deep_research": [
         "conduct a comprehensive competitive analysis of vector databases for hybrid RAG",
@@ -159,13 +183,94 @@ ROUTE_UTTERANCES: Dict[str, List[str]] = {
     ],
 }
 
+# Semantic multi-dimensional & rich comparison prototypes for Stage 1 & Stage 2 LoRA seed data.
+# Helps separate timeless architecture/tech comparisons (parametric_primary) from fresh web
+# comparisons (live_web), document comparisons (internal_rag), conceptual teaching, and debugging.
+SEMANTIC_COMPARISON_UTTERANCES: Dict[str, List[str]] = {
+    "design_architecture": [
+        "oidc and oauth 2.0 give steps to implement it in your system",
+        "how to design multi tenant authentication and authorization with RBAC",
+        "steps to implement SSO with OpenID Connect and PKCE",
+        "architecture for distributed rate limiting with Redis",
+        "design an idempotent webhook ingestion pipeline",
+        "how to implement zero trust service to service auth with mTLS and JWT",
+        "system design for multi region active passive failover",
+        "steps to implement refresh token rotation and revocation securely",
+        "design an event sourced order ledger with PostgreSQL",
+        "how to structure microservices vs modular monolith boundaries",
+    ],
+    "compare_tech_evergreen": [
+        "compare OAuth 2.0 vs OpenID Connect OIDC",
+        "difference between JWT and opaque session cookies",
+        "compare REST vs GraphQL vs gRPC for backend APIs",
+        "PostgreSQL vs MongoDB pros cons and when to choose each",
+        "compare Kafka vs RabbitMQ vs SQS message queues",
+        "authorization code flow with PKCE vs client credentials flow comparison",
+        "compare symmetric AES vs asymmetric RSA encryption use cases",
+        "difference between B tree index and HNSW vector index",
+        "compare threads vs asyncio coroutines vs multiprocessing in Python",
+        "RAG vs fine tuning vs long context comparison table",
+        "compare optimistic locking vs pessimistic locking in SQL",
+        "difference between SAML 2.0 and OpenID Connect for enterprise SSO",
+    ],
+    "compare_live_web": [
+        "compare current Nvidia vs AMD stock price and market cap today",
+        "compare latest Gemini 3.5 vs Claude vs GPT benchmarks and pricing in 2026",
+        "compare top cloud GPU rental prices in 2026",
+        "latest European AI Act vs US executive order comparison this year",
+        "compare 2026 flagship smartphones battery life and launch prices",
+        "current mortgage rates Chase vs Wells Fargo this week",
+        "compare recent Q4 earnings of Microsoft vs Google vs Meta",
+        "compare today's top open weight LLM leaderboard scores",
+    ],
+    "compare_documents": [
+        "compare vendor A and vendor B contracts in the uploaded files",
+        "contrast the executive summary with financial appendix in the PDF",
+        "compare pricing tiers across both attached proposals",
+        "what are the key differences between Q3 and Q4 compliance reports",
+        "compare SLA penalties across the uploaded agreements",
+        "contrast risk mitigations in chapter two versus chapter five",
+        "compare candidate resume against the attached job description",
+        "side by side comparison of all security controls in the audit PDF",
+    ],
+    "learn_concept": [
+        "explain how self attention works with an everyday analogy",
+        "teach me CAP theorem from first principles",
+        "what is PKCE in OAuth and why do public clients need it",
+        "how does consistent hashing reduce cache misses",
+        "help me build an intuition for backpropagation and gradients",
+        "what is Row Level Security in Postgres and how does it work",
+        "explain cosine similarity versus dot product simply",
+        "walk me through TLS 1.3 handshake step by step",
+    ],
+    "debug_troubleshoot": [
+        "why is my FastAPI CORS preflight returning 403",
+        "debug Postgres deadlocks under concurrent transactions",
+        "fix React useEffect running twice in strict mode",
+        "why does asyncio gather block my FastAPI event loop",
+        "troubleshoot invalid signature error on Google OIDC ID token",
+        "fix memory leak in Python PDF extraction worker",
+        "why is my SQL left join multiplying row counts",
+        "debug intermittent 502 bad gateway on Hugging Face Space",
+    ],
+    "summarize_distill": [
+        "summarize the uploaded PDF into key executive takeaways",
+        "make a 4 page structured study note from this large PDF",
+        "extract action items and risks from the meeting transcript",
+        "create concise revision notes from chapter 1 to 5",
+        "export a formatted PDF report summarizing these findings",
+        "turn this attached whitepaper into a Word briefing document",
+    ],
+}
+
 # Held-out calibration set: (utterance, label_or_None)
-# Includes out-of-scope / compound / ambiguous examples labeled None so calibration
-# learns not to assign >=0.92 confidence to ambiguous or multi-intent inputs.
 CALIBRATION_SAMPLES: List[Tuple[str, str | None]] = [
     ("hi good afternoon", "direct"),
     ("who created dualmind", "direct"),
     ("thanks for explaining that", "direct"),
+    ("steps to implement OIDC and OAuth 2.0 in an application", "direct"),
+    ("compare OAuth 2.0 vs OIDC difference between authorization and authentication", "direct"),
+    ("compare REST vs GraphQL tradeoffs", "direct"),
     ("brainstorm creative names for a podcast", "creative_chat"),
     ("write a playful poem about coffee", "creative_chat"),
     ("summarize the attached quarterly PDF", "local_rag"),
@@ -174,6 +279,7 @@ CALIBRATION_SAMPLES: List[Tuple[str, str | None]] = [
     ("how are all entities connected across these chapters", "graph_rag"),
     ("what is the latest news on Nvidia stock today", "web_search"),
     ("current weather in London right now", "web_search"),
+    ("compare latest Nvidia vs AMD stock price today", "web_search"),
     ("write a Python function to parse CSV files", "code_agent"),
     ("debug this SQL query with a left join", "code_agent"),
     ("do a deep research comparison of RAG frameworks with benchmarks", "deep_research"),

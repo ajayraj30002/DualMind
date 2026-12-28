@@ -41,6 +41,233 @@ class RetrievalScope(str, Enum):
     HYBRID_RAG_WEB = "hybrid_rag_web"
 
 
+# ── 5-Dimensional Intent Identification Taxonomy ──────────────────────────────
+
+
+class CognitiveGoal(str, Enum):
+    """Dimension 1: What the user is actually trying to achieve."""
+    CASUAL_SOCIAL = "casual_social"
+    FACT_LOOKUP = "fact_lookup"
+    LEARN_CONCEPT = "learn_concept"
+    DESIGN_ARCHITECTURE = "design_architecture"
+    IMPLEMENT_GUIDANCE = "implement_guidance"
+    IMPLEMENT_CODE = "implement_code"
+    DEBUG_TROUBLESHOOT = "debug_troubleshoot"
+    COMPARE_EVALUATE = "compare_evaluate"
+    SUMMARIZE_DISTILL = "summarize_distill"
+    SYNTHESIZE_RESEARCH = "synthesize_research"
+    ANALYZE_DATA = "analyze_data"
+    EXECUTE_ACTION = "execute_action"
+    CREATIVE_DRAFT = "creative_draft"
+    RECALL_MEMORY = "recall_memory"
+
+
+class KnowledgeSource(str, Enum):
+    """Dimension 2a: Primary knowledge backend required."""
+    PARAMETRIC_PRIMARY = "parametric_primary"
+    INTERNAL_RAG = "internal_rag"
+    WORKSPACE_MEMORY = "workspace_memory"
+    LIVE_WEB = "live_web"
+    HYBRID_WEB_INTERNAL = "hybrid_web_internal"
+    HYBRID_WEB_PARAMETRIC = "hybrid_web_parametric"
+
+
+class GroundingPolicy(str, Enum):
+    """Dimension 2b: How strictly the answer must bind to retrieved spans."""
+    PARAMETRIC_ONLY = "parametric_only"
+    WEB_OPTIONAL_VERIFY = "web_optional_verify"
+    ENRICHMENT_BLEND = "enrichment_blend"
+    STRICT_GROUNDING = "strict_grounding"
+    MEMORY_GROUNDED = "memory_grounded"
+
+
+class ReasoningMode(str, Enum):
+    """Dimension 3a: Cognitive deliberation depth required."""
+    FAST_DIRECT = "fast_direct"
+    STRUCTURED_SYNTHESIS = "structured_synthesis"
+    DEEP_REASONING = "deep_reasoning"
+    PARALLEL_MAP_REDUCE = "parallel_map_reduce"
+
+
+class AmbiguityPolicy(str, Enum):
+    """Dimension 3b: How to resolve missing stack/target context."""
+    ANSWER_DIRECTLY = "answer_directly"
+    STATE_ASSUMPTIONS_AND_ANSWER = "state_assumptions_and_answer"
+    CLARIFY_FIRST = "clarify_first"
+    SCOPE_THEN_DEEPEN = "scope_then_deepen"
+
+
+class PersonaPosture(str, Enum):
+    """Dimension 4: Teaching voice and intellectual register."""
+    WARM_COMPANION = "warm_companion"
+    DIRECT_CONCISE = "direct_concise"
+    SENIOR_ARCHITECT_MENTOR = "senior_architect_mentor"
+    PEER_ENGINEER = "peer_engineer"
+    SOCRATIC_TUTOR = "socratic_tutor"
+    RESEARCH_ANALYST = "research_analyst"
+    EXECUTIVE_BRIEF = "executive_brief"
+    CREATIVE_PARTNER = "creative_partner"
+
+
+class OutputStyle(str, Enum):
+    """Dimension 5: Expected response structure and length calibration."""
+    SHORT_DIRECT = "short_direct"
+    CONVERSATIONAL_PROSE = "conversational_prose"
+    STRUCTURED_BLUEPRINT = "structured_blueprint"
+    COMPARISON_TABLE = "comparison_table"
+    RUNNABLE_CODE = "runnable_code"
+    EXECUTIVE_BRIEF = "executive_brief"
+    STUDY_GUIDE_NOTES = "study_guide_notes"
+    EVIDENCE_CITED_REPORT = "evidence_cited_report"
+    INTERACTIVE_ARTIFACT = "interactive_artifact"
+
+
+ALL_COGNITIVE_GOALS: List[str] = [e.value for e in CognitiveGoal]
+ALL_KNOWLEDGE_SOURCES: List[str] = [e.value for e in KnowledgeSource]
+ALL_GROUNDING_POLICIES: List[str] = [e.value for e in GroundingPolicy]
+ALL_REASONING_MODES: List[str] = [e.value for e in ReasoningMode]
+ALL_AMBIGUITY_POLICIES: List[str] = [e.value for e in AmbiguityPolicy]
+ALL_PERSONA_POSTURES: List[str] = [e.value for e in PersonaPosture]
+ALL_OUTPUT_STYLES: List[str] = [e.value for e in OutputStyle]
+
+
+class RoutingDimensions(BaseModel):
+    """Full 5-Dimensional intent evaluation passed across Stage 0 -> 1 -> 2 -> 3 -> Prompts."""
+    model_config = ConfigDict(protected_namespaces=())
+
+    cognitive_goal: CognitiveGoal = CognitiveGoal.FACT_LOOKUP
+    secondary_goals: List[CognitiveGoal] = Field(default_factory=list)
+    knowledge_source: KnowledgeSource = KnowledgeSource.PARAMETRIC_PRIMARY
+    grounding_policy: GroundingPolicy = GroundingPolicy.PARAMETRIC_ONLY
+    reasoning_mode: ReasoningMode = ReasoningMode.FAST_DIRECT
+    ambiguity_policy: AmbiguityPolicy = AmbiguityPolicy.ANSWER_DIRECTLY
+    persona_posture: PersonaPosture = PersonaPosture.DIRECT_CONCISE
+    output_style: OutputStyle = OutputStyle.SHORT_DIRECT
+    goal_probs: Dict[str, float] = Field(default_factory=dict)
+
+
+def default_dimensions_for_intent(
+    intent: IntentClass,
+    scope: RetrievalScope,
+    sub_intent: Optional[str] = None,
+) -> RoutingDimensions:
+    """Derive coherent baseline 5D state from canonical intent, scope, and sub_intent."""
+    sub = (sub_intent or "").strip().lower()
+    if sub == "greeting":
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.CASUAL_SOCIAL,
+            knowledge_source=KnowledgeSource.PARAMETRIC_PRIMARY,
+            grounding_policy=GroundingPolicy.PARAMETRIC_ONLY,
+            reasoning_mode=ReasoningMode.FAST_DIRECT,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.WARM_COMPANION,
+            output_style=OutputStyle.CONVERSATIONAL_PROSE,
+        )
+    if sub == "ats_resume":
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.ANALYZE_DATA,
+            knowledge_source=KnowledgeSource.INTERNAL_RAG,
+            grounding_policy=GroundingPolicy.STRICT_GROUNDING,
+            reasoning_mode=ReasoningMode.STRUCTURED_SYNTHESIS,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.EXECUTIVE_BRIEF,
+            output_style=OutputStyle.INTERACTIVE_ARTIFACT,
+        )
+    if sub == "generate_notes":
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.SUMMARIZE_DISTILL,
+            knowledge_source=KnowledgeSource.INTERNAL_RAG,
+            grounding_policy=GroundingPolicy.STRICT_GROUNDING,
+            reasoning_mode=ReasoningMode.STRUCTURED_SYNTHESIS,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.SOCRATIC_TUTOR,
+            output_style=OutputStyle.STUDY_GUIDE_NOTES,
+        )
+    if sub == "summarize":
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.SUMMARIZE_DISTILL,
+            knowledge_source=KnowledgeSource.INTERNAL_RAG,
+            grounding_policy=GroundingPolicy.STRICT_GROUNDING,
+            reasoning_mode=ReasoningMode.STRUCTURED_SYNTHESIS,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.EXECUTIVE_BRIEF,
+            output_style=OutputStyle.EXECUTIVE_BRIEF,
+        )
+    if intent == IntentClass.CREATIVE_CHAT:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.CREATIVE_DRAFT,
+            knowledge_source=KnowledgeSource.PARAMETRIC_PRIMARY,
+            grounding_policy=GroundingPolicy.PARAMETRIC_ONLY,
+            reasoning_mode=ReasoningMode.STRUCTURED_SYNTHESIS,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.CREATIVE_PARTNER,
+            output_style=OutputStyle.CONVERSATIONAL_PROSE,
+        )
+    if intent == IntentClass.CODE_AGENT:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.IMPLEMENT_CODE,
+            knowledge_source=KnowledgeSource.INTERNAL_RAG if scope != RetrievalScope.NONE else KnowledgeSource.PARAMETRIC_PRIMARY,
+            grounding_policy=GroundingPolicy.STRICT_GROUNDING if scope != RetrievalScope.NONE else GroundingPolicy.PARAMETRIC_ONLY,
+            reasoning_mode=ReasoningMode.STRUCTURED_SYNTHESIS,
+            ambiguity_policy=AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+            persona_posture=PersonaPosture.PEER_ENGINEER,
+            output_style=OutputStyle.RUNNABLE_CODE,
+        )
+    if intent == IntentClass.LOCAL_RAG:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.FACT_LOOKUP,
+            knowledge_source=KnowledgeSource.HYBRID_WEB_INTERNAL if scope == RetrievalScope.HYBRID_RAG_WEB else KnowledgeSource.INTERNAL_RAG,
+            grounding_policy=GroundingPolicy.STRICT_GROUNDING,
+            reasoning_mode=ReasoningMode.STRUCTURED_SYNTHESIS,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.RESEARCH_ANALYST,
+            output_style=OutputStyle.EVIDENCE_CITED_REPORT,
+        )
+    if intent == IntentClass.GRAPH_RAG:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
+            secondary_goals=[CognitiveGoal.SYNTHESIZE_RESEARCH],
+            knowledge_source=KnowledgeSource.INTERNAL_RAG,
+            grounding_policy=GroundingPolicy.STRICT_GROUNDING,
+            reasoning_mode=ReasoningMode.DEEP_REASONING,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.RESEARCH_ANALYST,
+            output_style=OutputStyle.COMPARISON_TABLE,
+        )
+    if intent == IntentClass.WEB_SEARCH:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.FACT_LOOKUP,
+            knowledge_source=KnowledgeSource.LIVE_WEB,
+            grounding_policy=GroundingPolicy.ENRICHMENT_BLEND,
+            reasoning_mode=ReasoningMode.FAST_DIRECT,
+            ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+            persona_posture=PersonaPosture.RESEARCH_ANALYST,
+            output_style=OutputStyle.SHORT_DIRECT,
+        )
+    if intent == IntentClass.DEEP_RESEARCH:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.SYNTHESIZE_RESEARCH,
+            secondary_goals=[CognitiveGoal.COMPARE_EVALUATE],
+            knowledge_source=KnowledgeSource.HYBRID_WEB_INTERNAL if scope == RetrievalScope.HYBRID_RAG_WEB else KnowledgeSource.LIVE_WEB,
+            grounding_policy=GroundingPolicy.ENRICHMENT_BLEND,
+            reasoning_mode=ReasoningMode.DEEP_REASONING,
+            ambiguity_policy=AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+            persona_posture=PersonaPosture.RESEARCH_ANALYST,
+            output_style=OutputStyle.EVIDENCE_CITED_REPORT,
+        )
+    if intent == IntentClass.CLARIFY_USER:
+        return RoutingDimensions(
+            cognitive_goal=CognitiveGoal.FACT_LOOKUP,
+            knowledge_source=KnowledgeSource.INTERNAL_RAG if scope != RetrievalScope.NONE else KnowledgeSource.PARAMETRIC_PRIMARY,
+            grounding_policy=GroundingPolicy.PARAMETRIC_ONLY,
+            reasoning_mode=ReasoningMode.FAST_DIRECT,
+            ambiguity_policy=AmbiguityPolicy.CLARIFY_FIRST,
+            persona_posture=PersonaPosture.DIRECT_CONCISE,
+            output_style=OutputStyle.SHORT_DIRECT,
+        )
+    return RoutingDimensions()
+
+
 ALL_CAPABILITY_INTENTS: List[str] = [
     IntentClass.DIRECT.value,
     IntentClass.CREATIVE_CHAT.value,
@@ -174,6 +401,7 @@ class Stage0Result(BaseModel):
     entity_patterns: List[str] = Field(default_factory=list)
     cleaned_query: str = ""
     adversarial_detected: bool = False
+    dimensions: Optional[RoutingDimensions] = None
     latency_ms: float = 0.0
 
 
@@ -183,6 +411,9 @@ class Stage1Result(BaseModel):
     second_prob: float = 0.0
     margin: float = 0.0
     all_probs: Dict[str, float] = Field(default_factory=dict)
+    dimension_probs: Dict[str, Dict[str, float]] = Field(default_factory=dict)
+    comparison_scores: Dict[str, float] = Field(default_factory=dict)
+    dimensions: Optional[RoutingDimensions] = None
     single_clause: bool = True
     has_unresolved_pronoun: bool = False
     early_exit: bool = False
@@ -206,6 +437,7 @@ class Stage2Result(BaseModel):
     is_safe: bool = True
     needs_stage3_escalation: bool = False
     escalation_reasons: List[str] = Field(default_factory=list)
+    dimensions: Optional[RoutingDimensions] = None
     backend_used: str = "calibrated_surrogate"
     latency_ms: float = 0.0
 
@@ -218,6 +450,7 @@ class Stage3Result(BaseModel):
     primary_intent: Optional[IntentClass] = None
     model_tier: Optional[ModelTier] = None
     reasoning_effort: Optional[ReasoningEffort] = None
+    dimensions: Optional[RoutingDimensions] = None
     latency_ms: float = 0.0
     error: Optional[str] = None
 
@@ -243,6 +476,7 @@ class RoutingDecision(BaseModel):
     requires_vision: bool = False
     code_sandbox: bool = False
     requires_fresh_web: bool = False
+    dimensions: RoutingDimensions = Field(default_factory=RoutingDimensions)
     scoped_tools: List[str] = Field(default_factory=list)
     dag: ExecutionDAG = Field(default_factory=ExecutionDAG)
     stage_latencies_ms: Dict[str, float] = Field(default_factory=dict)
@@ -268,6 +502,7 @@ class RoutingDecision(BaseModel):
             "incognito": self.incognito,
             "requires_vision": self.requires_vision,
             "code_sandbox": self.code_sandbox,
+            "dimensions": self.dimensions.model_dump(mode="json"),
             "scoped_tools": self.scoped_tools,
             "dag_steps": [s.model_dump() for s in self.dag.steps],
             "stage_latencies_ms": {k: round(v, 3) for k, v in self.stage_latencies_ms.items()},

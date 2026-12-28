@@ -661,5 +661,109 @@ def test_attached_doc_summary_typo_routes_to_full_document_and_transcribe_exclud
     assert "transcribe" in _EXCLUDED_DYNAMIC_PATTERNS
 
 
+def test_5d_routing_oidc_architecture_vs_live_web_and_comparisons():
+    from app.rag.prompts import build_conversational_prompts
+    from app.routing.pipeline import IntentPipeline
+    from app.routing.taxonomy import (
+        AmbiguityPolicy,
+        CognitiveGoal,
+        GroundingPolicy,
+        IntentClass,
+        KnowledgeSource,
+        OutputStyle,
+        PersonaPosture,
+        PipelineRequest,
+        ReasoningMode,
+        RetrievalScope,
+    )
+
+    pipe = IntentPipeline()
+
+    # 1. Evergreen architecture / implementation guide -> parametric_primary + structured_blueprint (NOT web_search!)
+    oidc_dec = pipe.classify_and_plan(
+        PipelineRequest(question="oidc and oauth 2.0, give steps to implement it in your system")
+    )
+    assert oidc_dec.intent == IntentClass.DIRECT
+    assert oidc_dec.retrieval_scope == RetrievalScope.NONE
+    assert oidc_dec.requires_fresh_web is False
+    assert oidc_dec.dimensions.cognitive_goal in (
+        CognitiveGoal.IMPLEMENT_GUIDANCE,
+        CognitiveGoal.DESIGN_ARCHITECTURE,
+    )
+    assert oidc_dec.dimensions.knowledge_source == KnowledgeSource.PARAMETRIC_PRIMARY
+    assert oidc_dec.dimensions.reasoning_mode == ReasoningMode.STRUCTURED_SYNTHESIS
+    assert oidc_dec.dimensions.ambiguity_policy == AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER
+    assert oidc_dec.dimensions.persona_posture == PersonaPosture.SENIOR_ARCHITECT_MENTOR
+    assert oidc_dec.dimensions.output_style == OutputStyle.STRUCTURED_BLUEPRINT
+
+    _, prompt, _, max_tok = build_conversational_prompts(
+        "oidc and oauth 2.0, give steps to implement it in your system",
+        intent=oidc_dec.intent.value.upper(),
+        dimensions=oidc_dec.dimensions,
+    )
+    assert max_tok >= 3000
+    assert "PKCE" in prompt
+
+    # 2. Evergreen tech comparison -> direct + comparison_table (NOT forced web_search)
+    cmp_dec = pipe.classify_and_plan(
+        PipelineRequest(question="compare OAuth 2.0 vs OpenID Connect OIDC")
+    )
+    assert cmp_dec.intent == IntentClass.DIRECT
+    assert cmp_dec.retrieval_scope == RetrievalScope.NONE
+    assert cmp_dec.dimensions.cognitive_goal == CognitiveGoal.COMPARE_EVALUATE
+    assert cmp_dec.dimensions.knowledge_source == KnowledgeSource.PARAMETRIC_PRIMARY
+    assert cmp_dec.dimensions.output_style == OutputStyle.COMPARISON_TABLE
+
+    # 3. Live fresh comparison -> web_search + live_web + comparison_table
+    live_cmp = pipe.classify_and_plan(
+        PipelineRequest(question="compare current Nvidia vs AMD stock price today")
+    )
+    assert live_cmp.intent == IntentClass.WEB_SEARCH
+    assert live_cmp.retrieval_scope == RetrievalScope.LIVE_WEB
+    assert live_cmp.dimensions.cognitive_goal == CognitiveGoal.COMPARE_EVALUATE
+    assert live_cmp.dimensions.knowledge_source == KnowledgeSource.LIVE_WEB
+    assert live_cmp.dimensions.output_style == OutputStyle.COMPARISON_TABLE
+
+    # 4. Document comparison -> graph_rag + internal_rag + strict_grounding + comparison_table
+    doc_cmp = pipe.classify_and_plan(
+        PipelineRequest(
+            question="compare vendor SLA terms across contract A and B",
+            filename="contracts.pdf",
+        )
+    )
+    assert doc_cmp.intent == IntentClass.GRAPH_RAG
+    assert doc_cmp.dimensions.cognitive_goal == CognitiveGoal.COMPARE_EVALUATE
+    assert doc_cmp.dimensions.knowledge_source == KnowledgeSource.INTERNAL_RAG
+    assert doc_cmp.dimensions.grounding_policy == GroundingPolicy.STRICT_GROUNDING
+    assert doc_cmp.dimensions.output_style == OutputStyle.COMPARISON_TABLE
+
+
+def test_stage1_semantic_comparison_examples_and_seed_5d_samples():
+    from app.routing.stage1_semantic import Stage1SemanticRouter
+    from app.routing.taxonomy import Stage0Result
+    from app.routing.utterances import SEMANTIC_COMPARISON_UTTERANCES
+    from scripts.train_stage2_modernbert import build_seed_samples
+
+    assert len(SEMANTIC_COMPARISON_UTTERANCES) >= 7
+    assert "compare_tech_evergreen" in SEMANTIC_COMPARISON_UTTERANCES
+    assert "compare_live_web" in SEMANTIC_COMPARISON_UTTERANCES
+    assert "compare_documents" in SEMANTIC_COMPARISON_UTTERANCES
+    assert len(SEMANTIC_COMPARISON_UTTERANCES["compare_tech_evergreen"]) >= 10
+
+    s1 = Stage1SemanticRouter()
+    r1 = s1.evaluate(
+        PipelineRequest(question="compare REST vs GraphQL vs gRPC for backend APIs"),
+        Stage0Result(cleaned_query="compare REST vs GraphQL vs gRPC for backend APIs"),
+    )
+    assert r1.comparison_scores
+    assert r1.comparison_scores["compare_tech_evergreen"] > r1.comparison_scores["compare_live_web"]
+    assert r1.dimensions is not None
+
+    samples = build_seed_samples()
+    assert len(samples) >= len(SEMANTIC_COMPARISON_UTTERANCES) + 100
+    assert all("goals" in s and "output_style" in s and "grounding_policy" in s for s in samples)
+
+
+
 
 

@@ -23,19 +23,35 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..config import Config
 from ..services.model_service import model_service
 from .taxonomy import (
+    ALL_AMBIGUITY_POLICIES,
     ALL_CAPABILITY_INTENTS,
+    ALL_COGNITIVE_GOALS,
+    ALL_GROUNDING_POLICIES,
+    ALL_KNOWLEDGE_SOURCES,
+    ALL_OUTPUT_STYLES,
+    ALL_PERSONA_POSTURES,
+    ALL_REASONING_MODES,
     INTENT_TO_DEFAULT_SCOPE,
     SCOPED_TOOL_CATALOG,
+    AmbiguityPolicy,
+    CognitiveGoal,
     DAGStep,
     ExecutionDAG,
+    GroundingPolicy,
     IntentClass,
+    KnowledgeSource,
     ModelTier,
+    OutputStyle,
+    PersonaPosture,
     PipelineRequest,
     ReasoningEffort,
+    ReasoningMode,
     RetrievalScope,
+    RoutingDimensions,
     Stage0Result,
     Stage2Result,
     Stage3Result,
+    default_dimensions_for_intent,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,6 +77,23 @@ class _PlannerResponsePayload(BaseModel):
     clarification_question: Optional[str] = None
     scoped_tools: List[str] = Field(default_factory=list)
     steps: List[_PlannerStepPayload] = Field(default_factory=list)
+    cognitive_goal: Optional[str] = None
+    knowledge_source: Optional[str] = None
+    grounding_policy: Optional[str] = None
+    reasoning_mode: Optional[str] = None
+    ambiguity_policy: Optional[str] = None
+    persona_posture: Optional[str] = None
+    output_style: Optional[str] = None
+
+
+def _safe_enum(enum_cls, val: Optional[str], fallback):
+    if not val:
+        return fallback
+    low = str(val).strip().lower()
+    for item in enum_cls:
+        if item.value == low:
+            return item
+    return fallback
 
 
 def _trim_recent_turns(conversation_context: Optional[str], max_turns: int = 5) -> str:
@@ -126,12 +159,19 @@ def _build_deterministic_dag_fallback(
             scoped_tools=[],
             steps=[],
         )
+        clarify_dims = (
+            stage2.dimensions.model_copy()
+            if stage2.dimensions is not None
+            else default_dimensions_for_intent(IntentClass.CLARIFY_USER, RetrievalScope.NONE)
+        )
+        clarify_dims.ambiguity_policy = AmbiguityPolicy.CLARIFY_FIRST
         return Stage3Result(
             used=True,
             dag=dag,
             primary_intent=IntentClass.CLARIFY_USER,
             model_tier=ModelTier.FAST_WORKHORSE,
             reasoning_effort=ReasoningEffort.LOW,
+            dimensions=clarify_dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
@@ -187,12 +227,18 @@ def _build_deterministic_dag_fallback(
         scoped_tools=scoped,
         steps=steps,
     )
+    fallback_dims = (
+        stage2.dimensions.model_copy()
+        if stage2.dimensions is not None
+        else default_dimensions_for_intent(stage2.top_intent, stage2.retrieval_scope)
+    )
     return Stage3Result(
         used=True,
         dag=dag,
         primary_intent=stage2.top_intent,
         model_tier=stage2.model_tier,
         reasoning_effort=stage2.reasoning_effort,
+        dimensions=fallback_dims,
         latency_ms=(time.perf_counter() - t0) * 1000.0,
     )
 
@@ -260,6 +306,7 @@ def evaluate_stage3(
         "requires_vision": stage0.requires_vision,
         "code_sandbox": stage0.code_sandbox,
         "stage2_candidates": stage2.active_capabilities,
+        "stage2_dimensions": stage2.dimensions.model_dump(mode="json") if stage2.dimensions else None,
         "escalation_reasons": stage2.escalation_reasons,
     }
 
@@ -288,6 +335,13 @@ Valid intents: {ALL_CAPABILITY_INTENTS + ["clarify_user"]}
 Valid retrieval_scope: ["none", "local_fact_rag", "full_document", "global_synthesis_graphrag", "live_web", "hybrid_rag_web"]
 Valid model_tier: ["fast_workhorse", "balanced_flagship", "deep_reasoning"]
 Valid reasoning_effort: ["low", "medium", "high"]
+Valid cognitive_goal: {ALL_COGNITIVE_GOALS}
+Valid knowledge_source: {ALL_KNOWLEDGE_SOURCES}
+Valid grounding_policy: {ALL_GROUNDING_POLICIES}
+Valid reasoning_mode: {ALL_REASONING_MODES}
+Valid ambiguity_policy: {ALL_AMBIGUITY_POLICIES}
+Valid persona_posture: {ALL_PERSONA_POSTURES}
+Valid output_style: {ALL_OUTPUT_STYLES}
 
 Return ONLY valid JSON:
 {{
@@ -295,6 +349,13 @@ Return ONLY valid JSON:
   "primary_intent": "one of valid intents",
   "model_tier": "fast_workhorse|balanced_flagship|deep_reasoning",
   "reasoning_effort": "low|medium|high",
+  "cognitive_goal": "one of valid cognitive_goal",
+  "knowledge_source": "one of valid knowledge_source",
+  "grounding_policy": "one of valid grounding_policy",
+  "reasoning_mode": "one of valid reasoning_mode",
+  "ambiguity_policy": "one of valid ambiguity_policy",
+  "persona_posture": "one of valid persona_posture",
+  "output_style": "one of valid output_style",
   "clarify_user": false,
   "clarification_question": null,
   "scoped_tools": ["rag.local.search"],
@@ -369,12 +430,34 @@ Return ONLY valid JSON:
             steps=dag_steps,
         )
 
+        base_dims = (
+            stage2.dimensions.model_copy()
+            if stage2.dimensions is not None
+            else default_dimensions_for_intent(primary_intent, stage2.retrieval_scope)
+        )
+        dims = RoutingDimensions(
+            cognitive_goal=_safe_enum(CognitiveGoal, payload.cognitive_goal, base_dims.cognitive_goal),
+            secondary_goals=base_dims.secondary_goals,
+            knowledge_source=_safe_enum(KnowledgeSource, payload.knowledge_source, base_dims.knowledge_source),
+            grounding_policy=_safe_enum(GroundingPolicy, payload.grounding_policy, base_dims.grounding_policy),
+            reasoning_mode=_safe_enum(ReasoningMode, payload.reasoning_mode, base_dims.reasoning_mode),
+            ambiguity_policy=(
+                AmbiguityPolicy.CLARIFY_FIRST
+                if payload.clarify_user
+                else _safe_enum(AmbiguityPolicy, payload.ambiguity_policy, base_dims.ambiguity_policy)
+            ),
+            persona_posture=_safe_enum(PersonaPosture, payload.persona_posture, base_dims.persona_posture),
+            output_style=_safe_enum(OutputStyle, payload.output_style, base_dims.output_style),
+            goal_probs=base_dims.goal_probs,
+        )
+
         return Stage3Result(
             used=True,
             dag=dag,
             primary_intent=primary_intent,
             model_tier=model_tier,
             reasoning_effort=effort,
+            dimensions=dims,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
     except Exception as exc:
