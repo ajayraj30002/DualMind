@@ -160,8 +160,9 @@ INTENT_STYLE_PROFILES: Dict[str, Dict[str, object]] = {
         "formatting": (
             "Lead directly with a crisp 2–3 sentence answer. Vary structure naturally—use clean prose, compact "
             "bullets, or numbered points rather than repeating '**Label:** paragraph' on every bullet. Cite facts "
-            "inline using ONLY short bracket markers matching the numbered web sources (e.g. `[1]` or `[1][2]`) "
-            "instead of raw URLs or domain names, and never use single # headings."
+            "inline using ONLY plain bracket markers matching the numbered web sources (e.g. [1] or [1][2]) "
+            "directly before punctuation—never wrap markers in backticks, never output raw URLs or domain names, "
+            "and never use single # headings."
         ),
     },
     "web_compare": {
@@ -173,7 +174,7 @@ INTENT_STYLE_PROFILES: Dict[str, Dict[str, object]] = {
         "formatting": (
             "Open with a 2-sentence overview, immediately present a clean Markdown comparison table "
             "(| Feature | Option A | Option B |), follow with 2–3 concise takeaways or caveats, and cite "
-            "facts inline using ONLY short bracket markers like `[1]` or `[1][2]`. Never use single # headings."
+            "facts inline using ONLY plain bracket markers like [1] or [1][2] without backticks. Never use single # headings."
         ),
     },
     "hybrid_rag_web": {
@@ -683,7 +684,7 @@ Research Question: "{question}"
 
 INSTRUCTIONS:
 1. Conduct a clear, accurate synthesis grounded strictly in the retrieved sources above—never guess career transitions, employers, dates, or stats not supported by the sources
-2. {compare_structure}Cite web sources inline using short bracket numbers (`[1]` or `[1][2]`) matching the numbered sources above—never invent URLs or domain names in prose
+2. {compare_structure}Cite web sources inline using plain short bracket numbers ([1] or [1][2], never in backticks) matching the numbered sources above—never invent URLs or domain names in prose
 {hybrid_rule}
 4. Do NOT fabricate facts or citations beyond the provided sources
 
@@ -746,7 +747,7 @@ User asked: "{question}"
 INSTRUCTIONS:
 1. Answer thoroughly and accurately using the sources above—anchor every job title, organization, founder/employer claim, date, and statistic strictly in the retrieved evidence (never guess or backfill career timelines from memory)
 2. Synthesize and paraphrase facts naturally in your own original wording — NEVER copy source or web snippets verbatim
-3. When numbered web sources (`[1]`, `[2]`, ...) are provided above, cite key facts inline with short bracket markers like `[1]` or `[1][2]` right at the end of claims — never output raw URLs or standalone domain strings in prose, and never invent source numbers
+3. When numbered web sources ([1], [2], ...) are provided above, cite key facts inline with plain bracket markers like [1] or [1][2] directly before punctuation (never wrap markers in backticks, never output raw URLs or standalone domain strings in prose, and never invent source numbers)
 4. If both PDF and web sources exist, prioritize PDF and synthesize cleanly with web evidence
 5. Resolve pronouns and follow-up references from conversation context without repeating earlier small-talk/mood callbacks
 6. Only add a brief 1-sentence follow-up question if there is a genuinely useful next direction{length_rule}

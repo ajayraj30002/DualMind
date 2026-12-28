@@ -757,9 +757,64 @@ function renderSourcesDrawer(messageEl, sources, highlightIndices = null) {
     requestAnimationFrame(() => overlay.classList.add('visible'));
 }
 
+function buildCitePillElement(nums, sources) {
+    const primary = getSourceDisplayMeta(sources[nums[0]], nums[0]);
+    if (nums.length === 1 && primary.href) {
+        const link = document.createElement('a');
+        link.className = 'cite-pill';
+        link.href = primary.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.title = primary.title;
+        link.innerHTML = `<span class="cite-pill-domain">${escapeHtml(primary.domain)}</span>`;
+        return link;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cite-pill cite-pill-group';
+    btn.dataset.citeIndices = nums.join(',');
+    btn.title = nums.map(i => getSourceDisplayMeta(sources[i], i).title).join(' · ');
+    const extra = nums.length > 1 ? `<span class="cite-pill-more">+${nums.length - 1}</span>` : '';
+    btn.innerHTML = `<span class="cite-pill-domain">${escapeHtml(primary.domain)}</span>${extra}`;
+    return btn;
+}
+
+function parseCitationIndices(rawText, totalSources) {
+    const nums = [];
+    const numMatches = String(rawText || '').match(/\d+/g) || [];
+    for (const rawNum of numMatches) {
+        const idx = parseInt(rawNum, 10) - 1;
+        if (idx >= 0 && idx < totalSources && !nums.includes(idx)) {
+            nums.push(idx);
+        }
+    }
+    return nums;
+}
+
+function trimTrailingPunctuationGap(nodeAfterPill) {
+    if (nodeAfterPill && nodeAfterPill.nodeType === Node.TEXT_NODE && nodeAfterPill.nodeValue) {
+        nodeAfterPill.nodeValue = nodeAfterPill.nodeValue.replace(/^\s+([.,;:!?])/, '$1');
+    }
+}
+
 function hydrateInlineCitations(containerEl, sources) {
     if (!containerEl || !Array.isArray(sources) || sources.length === 0) return;
     const mdRoot = containerEl.querySelector('.md-body') || containerEl;
+    const exactCodeCiteRe = /^(?:\[\s*\d+(?:\s*,\s*\d+)*\s*\](?:\s*)?)+$/;
+
+    // Fallback: convert standalone inline <code>[1][2]</code> citations if LLM wrapped markers in backticks
+    mdRoot.querySelectorAll('code').forEach((codeEl) => {
+        if (codeEl.closest('pre, a, button, .cite-pill')) return;
+        const txt = (codeEl.textContent || '').trim();
+        if (!txt || !exactCodeCiteRe.test(txt)) return;
+        const nums = parseCitationIndices(txt, sources.length);
+        if (nums.length === 0) return;
+        const pill = buildCitePillElement(nums, sources);
+        const nextSib = codeEl.nextSibling;
+        codeEl.replaceWith(pill);
+        trimTrailingPunctuationGap(nextSib);
+    });
+
     const walker = document.createTreeWalker(mdRoot, NodeFilter.SHOW_TEXT, null);
     const textNodes = [];
     let node;
@@ -781,47 +836,26 @@ function hydrateInlineCitations(containerEl, sources) {
         let replacedAny = false;
 
         while ((match = groupRe.exec(val)) !== null) {
-            const nums = [];
-            const numMatches = match[0].match(/\d+/g) || [];
-            for (const rawNum of numMatches) {
-                const idx = parseInt(rawNum, 10) - 1;
-                if (idx >= 0 && idx < sources.length && !nums.includes(idx)) {
-                    nums.push(idx);
-                }
-            }
+            const nums = parseCitationIndices(match[0], sources.length);
             if (nums.length === 0) continue;
 
             if (match.index > lastIdx) {
                 frag.appendChild(document.createTextNode(val.slice(lastIdx, match.index)));
             }
-            const primary = getSourceDisplayMeta(sources[nums[0]], nums[0]);
-            if (nums.length === 1 && primary.href) {
-                const link = document.createElement('a');
-                link.className = 'cite-pill';
-                link.href = primary.href;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.title = primary.title;
-                link.innerHTML = `<span class="cite-pill-domain">${escapeHtml(primary.domain)}</span>`;
-                frag.appendChild(link);
-            } else {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'cite-pill cite-pill-group';
-                btn.dataset.citeIndices = nums.join(',');
-                btn.title = nums.map(i => getSourceDisplayMeta(sources[i], i).title).join(' · ');
-                const extra = nums.length > 1 ? `<span class="cite-pill-more">+${nums.length - 1}</span>` : '';
-                btn.innerHTML = `<span class="cite-pill-domain">${escapeHtml(primary.domain)}</span>${extra}`;
-                frag.appendChild(btn);
-            }
+            frag.appendChild(buildCitePillElement(nums, sources));
             lastIdx = match.index + match[0].length;
             replacedAny = true;
         }
         if (replacedAny) {
             if (lastIdx < val.length) {
-                frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+                const tail = val.slice(lastIdx).replace(/^\s+([.,;:!?])/, '$1');
+                frag.appendChild(document.createTextNode(tail));
             }
+            const nextSib = txtNode.nextSibling;
             txtNode.parentNode?.replaceChild(frag, txtNode);
+            if (lastIdx === val.length) {
+                trimTrailingPunctuationGap(nextSib);
+            }
         }
     }
 }

@@ -1060,6 +1060,8 @@ def test_web_rag_prompts_include_urls_date_entity_guards_and_compare_table_style
     assert "Markdown comparison table" in cmp_prompt
     assert "never guess or backfill career timelines" in cmp_prompt
     assert "[1]" in cmp_prompt
+    assert "`[1]`" not in cmp_prompt
+    assert "`[1][2]`" not in cmp_prompt
 
     # Local web authority ranking filters AI-aggregator spam domains and promotes authoritative docs
     ranked = hybrid._rank_web_sources_locally(
