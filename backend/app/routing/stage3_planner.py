@@ -209,7 +209,10 @@ def _build_deterministic_dag_fallback(
 
     for idx, cap in enumerate(active[:3], 1):
         ic = IntentClass(cap)
-        sc = stage2.retrieval_scope if idx == 1 else INTENT_TO_DEFAULT_SCOPE.get(cap, RetrievalScope.NONE)
+        default_sc = INTENT_TO_DEFAULT_SCOPE.get(cap, RetrievalScope.NONE)
+        if cap == "deep_research" and stage2.retrieval_scope == RetrievalScope.LIVE_WEB:
+            default_sc = RetrievalScope.LIVE_WEB
+        sc = stage2.retrieval_scope if idx == 1 else default_sc
         tool = intent_tool_map.get(cap, "llm.direct.respond")
         if tool not in scoped:
             scoped.append(tool)
@@ -347,7 +350,7 @@ YOUR FOUR JOBS:
 1. Coreference & Follow-Up Resolution: Rewrite ambiguous pronouns ("it", "that clause", "their pricing") into a self-contained `resolved_query`.
 2. Compound Multi-Intent Decomposition: Split multi-part queries into `steps` forming a DAG. Independent steps have `depends_on: []` (executed concurrently); final synthesis step has `depends_on: ["s1", "s2"]`.
 3. Clarification Gate: Set `clarify_user: true` ONLY if the request is genuinely ambiguous and missing a mandatory parameter (e.g. multiple files exist and user asks "compare the files" without naming which, or underspecified action). Otherwise `clarify_user: false`.
-4. Scoped Tool Pre-Filtering: Populate `scoped_tools` with only the 1-4 needed tool category IDs from the permitted list.
+4. Scoped Tool Pre-Filtering: Populate `scoped_tools` with only the 1-4 needed tool category IDs from the permitted list. For fresh live-web queries that do not reference prior session files, keep `retrieval_scope` as `live_web` and omit `rag.local.search`.
 
 Valid intents: {ALL_CAPABILITY_INTENTS + ["clarify_user"]}
 Valid retrieval_scope: ["none", "local_fact_rag", "full_document", "global_synthesis_graphrag", "live_web", "hybrid_rag_web"]

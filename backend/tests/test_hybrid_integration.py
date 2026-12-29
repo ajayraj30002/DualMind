@@ -1188,6 +1188,61 @@ def test_large_pdf_multi_page_note_triggers_parallel_sections_and_scales_tokens(
     assert evs[-1]["type"] == "done"
 
 
+def test_chat_with_zero_pdfs_never_leaks_other_chats_documents(monkeypatch):
+    from app.cache import get_cache_manager
+
+    get_cache_manager().clear_all()
+    hybrid._query_cache.clear()
+    closed_calls = []
+
+    def forbidden_closed(q, user_id, top_k=5, filename=None):
+        closed_calls.append((q, user_id, filename))
+        return [
+            {
+                "filename": "OtherChatSecret.pdf",
+                "chunk_index": 0,
+                "content": "Unrelated PDF from another chat session.",
+                "similarity": 0.91,
+            }
+        ]
+
+    monkeypatch.setattr(hybrid, "search_closed_domain", forbidden_closed)
+    monkeypatch.setattr(hybrid, "search_graph_rag", forbidden_closed)
+    monkeypatch.setattr(
+        hybrid,
+        "search_open_domain",
+        lambda q, top_k=5, **_kw: [
+            {
+                "title": "PostgreSQL vs MySQL vs SQLite 2026",
+                "url": "https://example.com/db-2026",
+                "content": "PostgreSQL 17, MySQL 8.4, SQLite 3.50 comparison.",
+                "score": 0.95,
+            }
+        ],
+    )
+
+    async def fake_stream(sys_p, user_p, temp, max_tok, model=None):
+        yield "| Engine | Note |\n|---|---|\n| PostgreSQL | MVCC [1] |"
+
+    monkeypatch.setattr(hybrid, "_stream_unified_llm", fake_stream)
+
+    res = asyncio.run(
+        hybrid.hybrid_search(
+            question="Compare the latest 2026 PostgreSQL vs MySQL vs SQLite trade-offs, comparison and export it as a CSV",
+            user_id="u_isolation",
+            search_type="hybrid",
+            filename=None,
+            attachments=[],
+            available_documents=[],
+        )
+    )
+    assert closed_calls == []
+    assert res["closed_source_count"] == 0
+    assert res["search_type_used"] == "Web Search"
+    assert res["routing_metadata"]["retrieval_scope"] == "live_web"
+
+
+
 
 
 

@@ -2081,6 +2081,20 @@ async def hybrid_search_stream(
     rewritten_query = decision.rewritten_query
     scope = decision.retrieval_scope
 
+    # Strict per-chat PDF isolation: when this chat session has NO attached or uploaded
+    # documents, never query other chats' files via filename=None fallback.
+    if not session_or_attached_filenames:
+        if scope == RetrievalScope.HYBRID_RAG_WEB and search_type != "closed":
+            scope = RetrievalScope.LIVE_WEB
+            routing_meta["retrieval_scope"] = scope.value
+            if decision.dag and decision.dag.steps:
+                for st in decision.dag.steps:
+                    if st.retrieval_scope == RetrievalScope.HYBRID_RAG_WEB:
+                        st.retrieval_scope = RetrievalScope.LIVE_WEB
+        elif scope in (RetrievalScope.LOCAL_FACT_RAG, RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG, RetrievalScope.FULL_DOCUMENT) and search_type == "hybrid":
+            scope = RetrievalScope.LIVE_WEB
+            routing_meta["retrieval_scope"] = scope.value
+
     print(
         f"🎯 [4-TIER] Exit:S{decision.exit_stage} | Intent:{decision.intent.value} | "
         f"Scope:{scope.value} | Tier:{decision.model_tier.value} ({active_model}) | "
@@ -2480,14 +2494,17 @@ async def hybrid_search_stream(
         yield _status_event("doc_search", {"files": [fn[:40] for fn in session_or_attached_filenames[:3]]})
 
     try:
+        def _no_session_docs_search(*_args, **_kwargs):
+            return []
+
         dag_exec = await asyncio.wait_for(
             execute_dag_retrieval(
                 dag=decision.dag,
                 user_id=user_id,
                 filename=dag_single_filename,
                 search_type=search_type,
-                local_search_fn=cached_closed_search,
-                graph_search_fn=cached_graph_search,
+                local_search_fn=cached_closed_search if session_or_attached_filenames else _no_session_docs_search,
+                graph_search_fn=cached_graph_search if session_or_attached_filenames else _no_session_docs_search,
                 web_search_fn=cached_open_search,
                 filenames=session_or_attached_filenames or None,
             ),

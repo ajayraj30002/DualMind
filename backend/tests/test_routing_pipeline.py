@@ -812,7 +812,19 @@ def test_5d_multiselect_dimensions_decimal_guard_and_rag_wiring():
     assert "5D ROUTING DIRECTIVES:" in rag_prompt
     assert "comparison_table" in rag_prompt
     assert "interactive_artifact" in rag_prompt
-    assert "CSV export" in rag_prompt
+    assert "downloadable CSV artifact" in rag_prompt
+
+    # Temporal 2026 live-web query inside a session with prior unrelated PDFs stays LIVE_WEB (no session PDF bleed)
+    live_with_old_doc = pipe.classify_and_plan(
+        PipelineRequest(
+            question="Compare the latest 2026 PostgreSQL vs MySQL vs SQLite trade-offs, comparison and export it as a CSV",
+            search_type="hybrid",
+            available_documents=["AI's Biggest Opportunity Lies In Paying For Outcomes, Not Tokens.pdf"],
+        )
+    )
+    assert live_with_old_doc.intent == IntentClass.WEB_SEARCH
+    assert live_with_old_doc.retrieval_scope == RetrievalScope.LIVE_WEB
+    assert live_with_old_doc.dimensions.artifact_format == "csv"
 
 
 

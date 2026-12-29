@@ -786,12 +786,21 @@ def render_csv_bytes(
             writer.writerow([current_section, str(markdown_content or "").strip()])
 
     if sources:
-        writer.writerow([])
-        writer.writerow(["Sources", "Reference"])
+        unique_source_rows: List[Tuple[str, str]] = []
+        seen_source_keys = set()
         for s_idx, src in enumerate(sources, start=1):
-            if isinstance(src, dict):
-                label = str(src.get("filename") or src.get("title") or src.get("url") or f"Source {s_idx}").strip()
-                ref = str(src.get("url") or src.get("filename") or "").strip()
+            if not isinstance(src, dict):
+                continue
+            label = str(src.get("filename") or src.get("title") or src.get("url") or f"Source {s_idx}").strip()
+            ref = str(src.get("url") or src.get("filename") or "").strip()
+            dedup_key = (label.lower(), ref.lower())
+            if dedup_key not in seen_source_keys:
+                seen_source_keys.add(dedup_key)
+                unique_source_rows.append((label, ref))
+        if unique_source_rows:
+            writer.writerow([])
+            writer.writerow(["Sources", "Reference"])
+            for label, ref in unique_source_rows:
                 writer.writerow([label, ref])
 
     return ("\ufeff" + buf.getvalue()).encode("utf-8")

@@ -395,7 +395,7 @@ def format_5d_directives(dimensions: Any) -> str:
             lines.append("  * Include complete, copy-paste-ready fenced code blocks alongside prose.")
         if "interactive_artifact" in styles:
             if art_fmt == "csv":
-                lines.append("  * Ensure key data/comparisons are structured in a crisp Markdown table (`| Col1 | Col2 | ... |`) so CSV export preserves every row cleanly.")
+                lines.append("  * Include a clean Markdown table (`| Col1 | Col2 | ... |`) in the body; do NOT output a redundant raw ```csv fenced code block—DualMind exports the Markdown table automatically as the downloadable CSV artifact.")
             elif art_fmt in ("pdf", "docx"):
                 lines.append(f"  * Format with clear ## section headings and clean tables for crisp {art_fmt.upper()} report export.")
 
@@ -880,12 +880,13 @@ Answer:"""
 User asked: "{question}"
 
 INSTRUCTIONS:
-1. Answer COMPLETELY and THOROUGHLY from `FROM UPLOADED DOCUMENT(S)` first — extract every relevant figure, condition, name, and detail supported by the uploaded document(s) without omitting anything in favor of web snippets
-2. Keep document facts and external web facts STRICTLY SEPARATE: NEVER blend numbers, quotes, or claims from `ADDITIONAL WEB CONTEXT` silently into your document-based bullets or attribute them to the uploaded document(s)
-3. Put any helpful supplementary details, external context, or gaps filled by web results in a dedicated `## Additional Context from the Web` section clearly noting they come from external web sources (omit that section if the document already covers everything and web adds nothing new)
-4. Resolve pronouns and follow-up references using the conversation context above
-5. Do NOT fabricate — if the uploaded document omits or cuts off part of a detail, state clearly what the document itself contains and do not mention internal labels like "chunk" or "PDF Document"
-6. End with a brief, context-aware conversational follow-up question offering 1–2 relevant next topics
+1. First check whether `FROM UPLOADED DOCUMENT(S)` is genuinely relevant to the user's question:
+   - If the uploaded document(s) ARE relevant, answer COMPLETELY and THOROUGHLY from `FROM UPLOADED DOCUMENT(S)` first, extracting every relevant figure, condition, name, and detail, and keep external web facts in a dedicated `## Additional Context from the Web` section (NEVER blend unattributed web claims into document facts).
+   - If the uploaded document(s) are OFF-TOPIC or unrelated to the question, IGNORE `FROM UPLOADED DOCUMENT(S)` completely (do NOT write a note or section summarizing off-topic files) and answer directly from `ADDITIONAL WEB CONTEXT`.
+2. When citing numbered web sources ([1], [2], ...), use plain inline bracket markers like [1] or [1][2] directly before punctuation (never wrap markers in backticks, never output raw URLs in prose, and never invent source numbers).
+3. Resolve pronouns and follow-up references using the conversation context above.
+4. Do NOT fabricate — if neither source covers a detail, state so plainly without mentioning internal labels like "chunk" or "PDF Document".
+5. End cleanly (brief 1-sentence follow-up question only when genuinely helpful).
 
 {style_block}
 

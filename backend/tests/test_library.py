@@ -220,7 +220,10 @@ def test_csv_artifact_creation_from_table_and_prose(tmp_path, monkeypatch):
         title="Auth Protocol Comparison",
         content=md_table,
         fmt="csv",
-        sources=[{"title": "OAuth RFC", "url": "https://oauth.net"}],
+        sources=[
+            {"title": "OAuth RFC", "url": "https://oauth.net"},
+            {"title": "OAuth RFC", "url": "https://oauth.net"},
+        ],
     )
     assert art_table["format"] == "csv"
     assert art_table["filename"].endswith(".csv")
@@ -232,7 +235,7 @@ def test_csv_artifact_creation_from_table_and_prose(tmp_path, monkeypatch):
     assert rows[0] == ["Protocol", "Token", "Best For"]
     assert rows[1] == ["OAuth 2.0", "Access Token", "Authorization"]
     assert rows[2] == ["OIDC", "ID Token", "Authentication"]
-    assert ["OAuth RFC", "https://oauth.net"] in rows
+    assert rows.count(["OAuth RFC", "https://oauth.net"]) == 1
 
     art_prose = library_service.create_artifact(
         user_id="user_csv",

@@ -541,7 +541,7 @@ class Stage2ModernBERTClassifier:
             if not (is_evergreen_arch and not has_temporal and not has_doc):
                 probs["deep_research"] = max(probs["deep_research"], 0.82)
 
-        if has_doc or (has_workspace_docs and (has_local_rag or has_full_doc or has_graph)):
+        if has_doc or (has_workspace_docs and (has_local_rag or has_full_doc or (has_graph and not has_temporal))):
             if has_graph:
                 probs["graph_rag"] = max(probs["graph_rag"], 0.85)
             elif has_local_rag or has_full_doc:
@@ -549,9 +549,17 @@ class Stage2ModernBERTClassifier:
             elif not has_temporal and not has_code and not has_creative:
                 # With an attached document, factual questions default toward local_rag
                 probs["local_rag"] = max(probs["local_rag"], 0.78)
-        elif has_workspace_docs and request.search_type != "open" and not stage0.force_web and not is_chitchat and not has_code and not has_creative:
+        elif (
+            has_workspace_docs
+            and not has_temporal
+            and request.search_type != "open"
+            and not stage0.force_web
+            and not is_chitchat
+            and not has_code
+            and not has_creative
+        ):
             # Follow-up question inside a session that already has uploaded documents:
-            # keep local_rag active instead of suppressing docs to web-only.
+            # keep local_rag active for non-temporal queries instead of dropping docs to web-only.
             probs["local_rag"] = max(probs["local_rag"], 0.78)
             if has_deep:
                 probs["deep_research"] = max(probs["deep_research"], 0.80)
