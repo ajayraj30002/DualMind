@@ -4,10 +4,10 @@
 
 # DualMind
 
-**Agentic Hybrid GraphRAG Assistant — Bi-Temporal Memory — 4-Tier Intent & DAG Routing**
+**Agentic Hybrid GraphRAG Assistant — Bi-Temporal Memory — 5-Dimensional 4-Tier & DAG Routing**
 
 An enterprise-ready conversational AI that unifies multi-format document intelligence (PyMuPDF + dedicated Gemini OCR), Neo4j GraphRAG, and real-time web search,<br/>
-powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SHA-256 caching, quota-aware Gemini + Groq orchestration, and live SSE streaming.
+powered by a 5-dimensional 4-tier agentic router, parallel large-PDF synthesis, a bi-temporal user memory engine, 4-layer SHA-256 caching, quota-aware Gemini + Groq orchestration, and live SSE streaming.
 
 <br/>
 
@@ -39,7 +39,7 @@ powered by a 4-tier agentic router, a bi-temporal user memory engine, 4-layer SH
 <td width="50%" valign="top">
 
 <img src="assets/badges/feat_router.svg" alt="4-Tier Agentic Router & DAG" height="18" /><br/>
-Cascading Stage 0 safety/fast-path gate → Stage 1 semantic router (`BAAI/bge-small-en-v1.5`) → Stage 2 ModernBERT classifier → Stage 3 DAG planner across 7 canonical intents
+5-dimensional intent classification across Stage 0 safety/fast-path → Stage 1 semantic & comparison prototypes (`BAAI/bge-small-en-v1.5`) → Stage 2 12-head Multi-LoRA ModernBERT → Stage 3 DAG planner
 
 <br/>
 
@@ -49,12 +49,12 @@ Extracts digital PDFs, DOCX, PPTX, XLSX, CSV, HTML, RTF, EPUB, and routes scanne
 <br/>
 
 <img src="assets/badges/feat_rag.svg" alt="Hybrid RAG + Lazy GraphRAG" height="18" /><br/>
-Combines `pgvector` HNSW semantic search, BM25 keyword retrieval, Neo4j 2-hop lazy GraphRAG + evolving ontology, Cohere `rerank-v3.5`, and automatic hybrid web fallback
+Combines `pgvector` HNSW semantic search, BM25 keyword retrieval, Neo4j 2-hop lazy GraphRAG + evolving ontology, Cohere `rerank-v3.5`, and parallel large-PDF section synthesis
 
 <br/>
 
 <img src="assets/badges/feat_sse.svg" alt="Backend-Driven SSE Status & Citations" height="18" /><br/>
-Emits truthful pipeline `status` stage events mapped to UI progress cycles, inline domain citations, and a scrollable source inspection popup
+Emits truthful pipeline `status` stage events mapped to UI progress cycles, inline clickable domain pills, and a scrollable source inspection popup
 
 </td>
 <td width="50%" valign="top">
@@ -70,12 +70,12 @@ Preemptive bucketed model fallback, per-model cooldown tracking, native Gemini S
 <br/>
 
 <img src="assets/badges/feat_library.svg" alt="Workspace Library & Report Artifacts" height="18" /><br/>
-Dedicated sidebar Library to download uploaded files (`Your files`) and DualMind-generated PDF/DOCX reports (`Artifacts`) with parallel large-PDF synthesis, plus Dark & Light themes
+Chat-triggered multi-page PDF/DOCX report synthesis (with Markdown tables & running footers) saved in Library › `Artifacts` alongside uploaded `Your files`, plus Dark & Light themes
 
 <br/>
 
 <img src="assets/badges/feat_security.svg" alt="Enterprise Auth, RLS & Security" height="18" /><br/>
-Google OIDC sign-in verification (allowlisted DB users), Email OTP, rotating refresh tokens, PostgreSQL forced RLS (`tenant_id`), incognito mode, and GDPR erasure
+Seamless Google OIDC sign-in (allowlisted DB users), Email OTP, rotating refresh tokens, PostgreSQL forced RLS (`tenant_id`), incognito mode, and GDPR erasure
 
 </td>
 </tr>
@@ -89,14 +89,24 @@ Google OIDC sign-in verification (allowlisted DB users), Email OTP, rotating ref
 
 ## <img src="assets/badges/sec_router.svg" alt="How the 4-Tier Router & Context Engine Work" height="22" />
 
-DualMind routes every query through a cascading **4-tier intent & model-tier pipeline** (`Auto` selects across verified quota-aware Gemini pools automatically per query complexity):
+DualMind routes every query through a cascading **4-tier, 5-dimensional pipeline** (`RoutingDimensions`) while `ModelService` handles quota-aware pre-emptive Gemini model selection dynamically per logical tier:
 
 | Stage / Component | Purpose | Typical Latency |
 |---|---|---|
-| **Stage 0 — Fast Gate & WAF** | Prompt-injection guard, slash commands, greeting/meta bypass, attachment & modality routing | `< 2 ms` |
-| **Stage 1 — Semantic Router** | Calibrated embedding similarity (`BAAI/bge-small-en-v1.5`) with single-clause guard | `< 5 ms` |
-| **Stage 2 — Multi-Head Classifier** | Shared-base ModernBERT intent, retrieval scope, tier, freshness & safety scoring | `CPU / ONNX` |
-| **Stage 3 — DAG Planner** | Coreference resolution, clarification gate, and parallel multi-step DAG decomposition | `On escalation` |
+| **Stage 0 — Fast Gate & WAF** | Prompt-injection guard, slash commands, greeting/meta/ATS bypass, attachment routing & baseline 5D state | `< 2 ms` |
+| **Stage 1 — Semantic Router** | Calibrated `ROUTE_UTTERANCES` + `SEMANTIC_COMPARISON_UTTERANCES` (blueprint vs live-web vs doc comparisons) | `~10–40 ms` |
+| **Stage 2 — 12-Head Multi-LoRA Classifier** | Shared ModernBERT backbone predicting 7 intents, tier, freshness, scope, safety + all 5 dimensions (`goal`, `source`, `grounding`, `reasoning`, `ambiguity`, `persona`, `style`) | `< 5 ms` surrogate / CPU ONNX |
+| **Stage 3 — DAG Planner** | Coreference resolution, clarification gate, 5D refinement & parallel multi-step DAG decomposition | `On escalation` |
+
+### 5-Dimensional Intent Space
+
+| Dimension | Possible States |
+|---|---|
+| **1. Cognitive Goal** | `casual_social`, `fact_lookup`, `learn_concept`, `design_architecture`, `implement_guidance`, `implement_code`, `debug_troubleshoot`, `compare_evaluate`, `summarize_distill`, `synthesize_research`, `analyze_data`, `execute_action`, `creative_draft`, `recall_memory` |
+| **2. Knowledge Source & Grounding** | Sources: `parametric_primary`, `internal_rag`, `workspace_memory`, `live_web`, `hybrid_web_internal`, `hybrid_web_parametric` · Grounding: `parametric_only`, `web_optional_verify`, `enrichment_blend`, `strict_grounding`, `memory_grounded` |
+| **3. Reasoning & Ambiguity** | Reasoning: `fast_direct`, `structured_synthesis`, `deep_reasoning`, `parallel_map_reduce` · Ambiguity: `answer_directly`, `state_assumptions_and_answer`, `clarify_first`, `scope_then_deepen` |
+| **4. Persona Posture** | `warm_companion`, `direct_concise`, `senior_architect_mentor`, `peer_engineer`, `socratic_tutor`, `research_analyst`, `executive_brief`, `creative_partner` |
+| **5. Output Style & Calibration** | `short_direct`, `conversational_prose`, `structured_blueprint`, `comparison_table`, `runnable_code`, `executive_brief`, `study_guide_notes`, `evidence_cited_report`, `interactive_artifact` |
 
 ### Canonical Intent Classes
 
@@ -408,17 +418,19 @@ DualMind/
 │   │   │   ├── prompts.py               # Intent-adaptive system & RAG prompt builders
 │   │   │   └── response_formatter.py    # Grounded formatting & inline source citation handling
 │   │   ├── routing/
-│   │   │   ├── pipeline.py              # 4-tier routing orchestrator
-│   │   │   ├── stage0_gate.py           # Deterministic safety, slash & fast-path gate
-│   │   │   ├── stage1_semantic.py       # Calibrated embedding router
-│   │   │   ├── stage2_modernbert.py     # Multi-head classifier
-│   │   │   ├── stage3_planner.py        # Small-LLM query rewriter & DAG planner
-│   │   │   ├── taxonomy.py              # Canonical intents, retrieval scopes & model tiers
-│   │   │   └── utterances.py            # Stage 1 semantic route utterances
+│   │   │   ├── pipeline.py              # 4-tier, 5-dimensional routing orchestrator
+│   │   │   ├── stage0_gate.py           # Deterministic safety, slash, modality & 5D fast gate
+│   │   │   ├── stage1_semantic.py       # Calibrated route + comparison-prototype semantic router
+│   │   │   ├── stage2_modernbert.py     # 12-head Multi-LoRA ModernBERT & 5D surrogate classifier
+│   │   │   ├── stage3_planner.py        # Small-LLM query rewriter, 5D refiner & DAG planner
+│   │   │   ├── taxonomy.py              # Canonical intents, 5D RoutingDimensions, scopes & tiers
+│   │   │   └── utterances.py            # Route utterances, comparison prototypes & calibration set
 │   │   └── services/
 │   │       ├── groq_service.py          # Quota-isolated Groq adapter for chat titling
-│   │       ├── library_service.py       # Library file manager & PDF/DOCX report artifact generator
-│   │       └── model_service.py         # Quota-aware Gemini catalog discovery & bucketed fallback
+│   │       ├── library_service.py       # Library manager & PDF/DOCX renderer (tables + footers)
+│   │       └── model_service.py         # Quota-aware Gemini catalog discovery & pre-emptive fallback
+│   ├── scripts/
+│   │   └── train_stage2_modernbert.py   # 12-head Multi-LoRA ModernBERT training & ONNX export script
 │   ├── tests/
 │   │   ├── test_caches.py
 │   │   ├── test_dag_and_graphrag.py
@@ -446,6 +458,9 @@ DualMind/
 │   └── workflows/
 │       └── deploy.yaml                  # CI/CD — pytest → Docker Hub → Render & HF Spaces
 └── assets/
+    ├── badges/                          # Local flat-square section & feature SVG badges
+    ├── badge_gemini.svg
+    ├── badge_groq.svg
     ├── dualmind_brain_tight.png
     └── dualmind_logo.png
 ```
