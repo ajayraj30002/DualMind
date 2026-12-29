@@ -78,12 +78,30 @@ class _PlannerResponsePayload(BaseModel):
     scoped_tools: List[str] = Field(default_factory=list)
     steps: List[_PlannerStepPayload] = Field(default_factory=list)
     cognitive_goal: Optional[str] = None
+    secondary_goals: List[str] = Field(default_factory=list)
     knowledge_source: Optional[str] = None
+    knowledge_sources: List[str] = Field(default_factory=list)
     grounding_policy: Optional[str] = None
+    grounding_policies: List[str] = Field(default_factory=list)
     reasoning_mode: Optional[str] = None
+    reasoning_modes: List[str] = Field(default_factory=list)
     ambiguity_policy: Optional[str] = None
     persona_posture: Optional[str] = None
+    persona_postures: List[str] = Field(default_factory=list)
     output_style: Optional[str] = None
+    output_styles: List[str] = Field(default_factory=list)
+    artifact_format: Optional[str] = None
+
+
+def _safe_enum_list(enum_cls, vals: Optional[List[str]], fallback_single) -> List[Any]:
+    out = []
+    seen = set()
+    for v in (vals or []):
+        parsed = _safe_enum(enum_cls, v, None)
+        if parsed is not None and parsed.value not in seen:
+            seen.add(parsed.value)
+            out.append(parsed)
+    return out or [fallback_single]
 
 
 def _safe_enum(enum_cls, val: Optional[str], fallback):
@@ -343,19 +361,21 @@ Valid ambiguity_policy: {ALL_AMBIGUITY_POLICIES}
 Valid persona_posture: {ALL_PERSONA_POSTURES}
 Valid output_style: {ALL_OUTPUT_STYLES}
 
-Return ONLY valid JSON:
+Return ONLY valid JSON (use arrays for multi-select dimensions whenever >=1 value applies):
 {{
   "resolved_query": "self-contained query",
   "primary_intent": "one of valid intents",
   "model_tier": "fast_workhorse|balanced_flagship|deep_reasoning",
   "reasoning_effort": "low|medium|high",
   "cognitive_goal": "one of valid cognitive_goal",
-  "knowledge_source": "one of valid knowledge_source",
-  "grounding_policy": "one of valid grounding_policy",
-  "reasoning_mode": "one of valid reasoning_mode",
+  "secondary_goals": [],
+  "knowledge_sources": ["one or more valid knowledge_source"],
+  "grounding_policies": ["one or more valid grounding_policy"],
+  "reasoning_modes": ["one or more valid reasoning_mode"],
   "ambiguity_policy": "one of valid ambiguity_policy",
-  "persona_posture": "one of valid persona_posture",
-  "output_style": "one of valid output_style",
+  "persona_postures": ["one or more valid persona_posture"],
+  "output_styles": ["one or more valid output_style"],
+  "artifact_format": null,
   "clarify_user": false,
   "clarification_question": null,
   "scoped_tools": ["rag.local.search"],
@@ -435,19 +455,54 @@ Return ONLY valid JSON:
             if stage2.dimensions is not None
             else default_dimensions_for_intent(primary_intent, stage2.retrieval_scope)
         )
+        p_goal = _safe_enum(CognitiveGoal, payload.cognitive_goal, base_dims.cognitive_goal)
+        sec_goals = [
+            g for g in _safe_enum_list(CognitiveGoal, payload.secondary_goals, p_goal) if g != p_goal
+        ] or base_dims.secondary_goals
+        k_srcs = _safe_enum_list(
+            KnowledgeSource,
+            payload.knowledge_sources or ([payload.knowledge_source] if payload.knowledge_source else []),
+            _safe_enum(KnowledgeSource, payload.knowledge_source, base_dims.knowledge_source),
+        )
+        g_pols = _safe_enum_list(
+            GroundingPolicy,
+            payload.grounding_policies or ([payload.grounding_policy] if payload.grounding_policy else []),
+            _safe_enum(GroundingPolicy, payload.grounding_policy, base_dims.grounding_policy),
+        )
+        r_mods = _safe_enum_list(
+            ReasoningMode,
+            payload.reasoning_modes or ([payload.reasoning_mode] if payload.reasoning_mode else []),
+            _safe_enum(ReasoningMode, payload.reasoning_mode, base_dims.reasoning_mode),
+        )
+        p_poss = _safe_enum_list(
+            PersonaPosture,
+            payload.persona_postures or ([payload.persona_posture] if payload.persona_posture else []),
+            _safe_enum(PersonaPosture, payload.persona_posture, base_dims.persona_posture),
+        )
+        o_stys = _safe_enum_list(
+            OutputStyle,
+            payload.output_styles or ([payload.output_style] if payload.output_style else []),
+            _safe_enum(OutputStyle, payload.output_style, base_dims.output_style),
+        )
+        art_fmt = (payload.artifact_format or base_dims.artifact_format or "").strip().lower() or None
+        if art_fmt in ("pdf", "docx", "csv") and OutputStyle.INTERACTIVE_ARTIFACT not in o_stys:
+            o_stys.append(OutputStyle.INTERACTIVE_ARTIFACT)
+
         dims = RoutingDimensions(
-            cognitive_goal=_safe_enum(CognitiveGoal, payload.cognitive_goal, base_dims.cognitive_goal),
-            secondary_goals=base_dims.secondary_goals,
-            knowledge_source=_safe_enum(KnowledgeSource, payload.knowledge_source, base_dims.knowledge_source),
-            grounding_policy=_safe_enum(GroundingPolicy, payload.grounding_policy, base_dims.grounding_policy),
-            reasoning_mode=_safe_enum(ReasoningMode, payload.reasoning_mode, base_dims.reasoning_mode),
+            cognitive_goal=p_goal,
+            secondary_goals=sec_goals,
+            knowledge_sources=k_srcs,
+            grounding_policies=g_pols,
+            reasoning_modes=r_mods,
             ambiguity_policy=(
                 AmbiguityPolicy.CLARIFY_FIRST
                 if payload.clarify_user
                 else _safe_enum(AmbiguityPolicy, payload.ambiguity_policy, base_dims.ambiguity_policy)
             ),
-            persona_posture=_safe_enum(PersonaPosture, payload.persona_posture, base_dims.persona_posture),
-            output_style=_safe_enum(OutputStyle, payload.output_style, base_dims.output_style),
+            persona_postures=p_poss,
+            output_styles=o_stys,
+            artifact_format=art_fmt,
+            target_pages=base_dims.target_pages,
             goal_probs=base_dims.goal_probs,
         )
 

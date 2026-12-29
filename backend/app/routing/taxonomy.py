@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class IntentClass(str, Enum):
@@ -131,19 +131,112 @@ ALL_PERSONA_POSTURES: List[str] = [e.value for e in PersonaPosture]
 ALL_OUTPUT_STYLES: List[str] = [e.value for e in OutputStyle]
 
 
+def _dedupe_preserve_order(items: List[Any]) -> List[Any]:
+    seen = set()
+    out: List[Any] = []
+    for item in items:
+        key = item.value if isinstance(item, Enum) else item
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out
+
+
 class RoutingDimensions(BaseModel):
-    """Full 5-Dimensional intent evaluation passed across Stage 0 -> 1 -> 2 -> 3 -> Prompts."""
+    """Full 5-Dimensional multi-select intent evaluation passed across Stage 0 -> 1 -> 2 -> 3 -> Prompts."""
     model_config = ConfigDict(protected_namespaces=())
 
+    # Dimension 1: Cognitive Goal (>= 1)
     cognitive_goal: CognitiveGoal = CognitiveGoal.FACT_LOOKUP
     secondary_goals: List[CognitiveGoal] = Field(default_factory=list)
+
+    # Dimension 2: Knowledge Sources & Grounding Policies (>= 1 each)
     knowledge_source: KnowledgeSource = KnowledgeSource.PARAMETRIC_PRIMARY
+    knowledge_sources: List[KnowledgeSource] = Field(default_factory=list)
     grounding_policy: GroundingPolicy = GroundingPolicy.PARAMETRIC_ONLY
+    grounding_policies: List[GroundingPolicy] = Field(default_factory=list)
+
+    # Dimension 3: Reasoning Modes & Ambiguity Policy (>= 1 each)
     reasoning_mode: ReasoningMode = ReasoningMode.FAST_DIRECT
+    reasoning_modes: List[ReasoningMode] = Field(default_factory=list)
     ambiguity_policy: AmbiguityPolicy = AmbiguityPolicy.ANSWER_DIRECTLY
+
+    # Dimension 4: Persona & Pedagogical Postures (>= 1)
     persona_posture: PersonaPosture = PersonaPosture.DIRECT_CONCISE
+    persona_postures: List[PersonaPosture] = Field(default_factory=list)
+
+    # Dimension 5: Expected Output Styles & Artifact Target (>= 1)
     output_style: OutputStyle = OutputStyle.SHORT_DIRECT
+    output_styles: List[OutputStyle] = Field(default_factory=list)
+    artifact_format: Optional[str] = None
+    target_pages: Optional[int] = None
+
     goal_probs: Dict[str, float] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _sync_multidim_lists(self) -> "RoutingDimensions":
+        fields_set = self.model_fields_set
+        pairs = (
+            ("knowledge_source", "knowledge_sources"),
+            ("grounding_policy", "grounding_policies"),
+            ("reasoning_mode", "reasoning_modes"),
+            ("persona_posture", "persona_postures"),
+            ("output_style", "output_styles"),
+        )
+        for single_attr, list_attr in pairs:
+            lst = _dedupe_preserve_order(list(getattr(self, list_attr) or []))
+            single_val = getattr(self, single_attr)
+            if list_attr in fields_set and lst and single_attr not in fields_set:
+                setattr(self, single_attr, lst[0])
+                setattr(self, list_attr, lst)
+            elif not lst:
+                setattr(self, list_attr, [single_val])
+            elif single_attr in fields_set and single_val not in lst:
+                setattr(self, list_attr, _dedupe_preserve_order([single_val, *lst]))
+            else:
+                setattr(self, list_attr, lst)
+        self.secondary_goals = _dedupe_preserve_order(
+            [g for g in (self.secondary_goals or []) if g != self.cognitive_goal]
+        )
+        if self.artifact_format:
+            fmt = str(self.artifact_format).strip().lower()
+            self.artifact_format = fmt if fmt in ("pdf", "docx", "csv") else None
+        return self
+
+    def all_goals(self) -> List[CognitiveGoal]:
+        return _dedupe_preserve_order([self.cognitive_goal, *(self.secondary_goals or [])])
+
+    def resolved_knowledge_sources(self) -> List[KnowledgeSource]:
+        return _dedupe_preserve_order(list(self.knowledge_sources or [self.knowledge_source]))
+
+    def resolved_grounding_policies(self) -> List[GroundingPolicy]:
+        return _dedupe_preserve_order(list(self.grounding_policies or [self.grounding_policy]))
+
+    def resolved_reasoning_modes(self) -> List[ReasoningMode]:
+        return _dedupe_preserve_order(list(self.reasoning_modes or [self.reasoning_mode]))
+
+    def resolved_persona_postures(self) -> List[PersonaPosture]:
+        return _dedupe_preserve_order(list(self.persona_postures or [self.persona_posture]))
+
+    def resolved_output_styles(self) -> List[OutputStyle]:
+        return _dedupe_preserve_order(list(self.output_styles or [self.output_style]))
+
+    def missing_dimensions(self) -> List[str]:
+        missing: List[str] = []
+        if not self.cognitive_goal:
+            missing.append("dim1_cognitive_goal")
+        if not self.resolved_knowledge_sources() or not self.resolved_grounding_policies():
+            missing.append("dim2_knowledge_source")
+        if not self.resolved_reasoning_modes() or not self.ambiguity_policy:
+            missing.append("dim3_reasoning_mode")
+        if not self.resolved_persona_postures():
+            missing.append("dim4_persona_posture")
+        if not self.resolved_output_styles():
+            missing.append("dim5_output_style")
+        return missing
+
+    def all_dimensions_populated(self) -> bool:
+        return len(self.missing_dimensions()) == 0
 
 
 def default_dimensions_for_intent(

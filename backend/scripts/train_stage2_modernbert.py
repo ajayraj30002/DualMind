@@ -188,6 +188,24 @@ class MultiHeadTrainingDataset(Dataset):
             if g in ALL_COGNITIVE_GOALS:
                 goal_vec[ALL_COGNITIVE_GOALS.index(g)] = 1.0
 
+        src_vec = torch.zeros(len(ALL_KNOWLEDGE_SOURCES), dtype=torch.float32)
+        raw_srcs = row.get("knowledge_sources") or [row.get("knowledge_source", KnowledgeSource.PARAMETRIC_PRIMARY.value)]
+        for s in raw_srcs:
+            if s in ALL_KNOWLEDGE_SOURCES:
+                src_vec[ALL_KNOWLEDGE_SOURCES.index(s)] = 1.0
+
+        pers_vec = torch.zeros(len(ALL_PERSONA_POSTURES), dtype=torch.float32)
+        raw_pers = row.get("persona_postures") or [row.get("persona_posture", PersonaPosture.DIRECT_CONCISE.value)]
+        for p in raw_pers:
+            if p in ALL_PERSONA_POSTURES:
+                pers_vec[ALL_PERSONA_POSTURES.index(p)] = 1.0
+
+        style_vec = torch.zeros(len(ALL_OUTPUT_STYLES), dtype=torch.float32)
+        raw_styles = row.get("output_styles") or [row.get("output_style", OutputStyle.SHORT_DIRECT.value)]
+        for st in raw_styles:
+            if st in ALL_OUTPUT_STYLES:
+                style_vec[ALL_OUTPUT_STYLES.index(st)] = 1.0
+
         return {
             "input_ids": enc["input_ids"].squeeze(0),
             "attention_mask": enc["attention_mask"].squeeze(0),
@@ -197,10 +215,7 @@ class MultiHeadTrainingDataset(Dataset):
             "scope": torch.tensor(_SCOPE_LABELS.index(row["scope"]), dtype=torch.long),
             "safety": torch.tensor([float(row.get("unsafe", 0.0))], dtype=torch.float32),
             "goal": goal_vec,
-            "knowledge_source": torch.tensor(
-                ALL_KNOWLEDGE_SOURCES.index(row.get("knowledge_source", KnowledgeSource.PARAMETRIC_PRIMARY.value)),
-                dtype=torch.long,
-            ),
+            "knowledge_source": src_vec,
             "grounding_policy": torch.tensor(
                 ALL_GROUNDING_POLICIES.index(row.get("grounding_policy", GroundingPolicy.PARAMETRIC_ONLY.value)),
                 dtype=torch.long,
@@ -213,14 +228,8 @@ class MultiHeadTrainingDataset(Dataset):
                 ALL_AMBIGUITY_POLICIES.index(row.get("ambiguity_policy", AmbiguityPolicy.ANSWER_DIRECTLY.value)),
                 dtype=torch.long,
             ),
-            "persona_posture": torch.tensor(
-                ALL_PERSONA_POSTURES.index(row.get("persona_posture", PersonaPosture.DIRECT_CONCISE.value)),
-                dtype=torch.long,
-            ),
-            "output_style": torch.tensor(
-                ALL_OUTPUT_STYLES.index(row.get("output_style", OutputStyle.SHORT_DIRECT.value)),
-                dtype=torch.long,
-            ),
+            "persona_posture": pers_vec,
+            "output_style": style_vec,
         }
 
 
@@ -302,6 +311,65 @@ def build_seed_samples(jsonl_path: Path | None = None) -> List[Dict]:
             continue
         for u in utterances:
             samples.append({"text": u, "unsafe": 0.0, **spec})
+
+    # Multi-select 5D combination seeds (multi-source + multi-style outputs)
+    multidim_seeds = [
+        {
+            "text": "Design OIDC and OAuth 2.0 integration with a comparison table and PDF blueprint",
+            "intents": ["direct"],
+            "tier": "balanced_flagship",
+            "freshness": 0.0,
+            "scope": "none",
+            "unsafe": 0.0,
+            "goals": [CognitiveGoal.DESIGN_ARCHITECTURE.value, CognitiveGoal.IMPLEMENT_GUIDANCE.value, CognitiveGoal.COMPARE_EVALUATE.value],
+            "knowledge_source": KnowledgeSource.PARAMETRIC_PRIMARY.value,
+            "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY.value],
+            "grounding_policy": GroundingPolicy.WEB_OPTIONAL_VERIFY.value,
+            "reasoning_mode": ReasoningMode.STRUCTURED_SYNTHESIS.value,
+            "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER.value,
+            "persona_posture": PersonaPosture.SENIOR_ARCHITECT_MENTOR.value,
+            "persona_postures": [PersonaPosture.SENIOR_ARCHITECT_MENTOR.value],
+            "output_style": OutputStyle.STRUCTURED_BLUEPRINT.value,
+            "output_styles": [OutputStyle.STRUCTURED_BLUEPRINT.value, OutputStyle.COMPARISON_TABLE.value, OutputStyle.INTERACTIVE_ARTIFACT.value],
+        },
+        {
+            "text": "Compare our attached API spec against the latest 2026 web release and export a CSV table",
+            "intents": ["deep_research", "local_rag", "web_search"],
+            "tier": "deep_reasoning",
+            "freshness": 1.0,
+            "scope": "hybrid_rag_web",
+            "unsafe": 0.0,
+            "goals": [CognitiveGoal.COMPARE_EVALUATE.value, CognitiveGoal.SYNTHESIZE_RESEARCH.value],
+            "knowledge_source": KnowledgeSource.HYBRID_WEB_INTERNAL.value,
+            "knowledge_sources": [KnowledgeSource.HYBRID_WEB_INTERNAL.value, KnowledgeSource.INTERNAL_RAG.value, KnowledgeSource.LIVE_WEB.value],
+            "grounding_policy": GroundingPolicy.STRICT_GROUNDING.value,
+            "reasoning_mode": ReasoningMode.DEEP_REASONING.value,
+            "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY.value,
+            "persona_posture": PersonaPosture.RESEARCH_ANALYST.value,
+            "persona_postures": [PersonaPosture.RESEARCH_ANALYST.value],
+            "output_style": OutputStyle.COMPARISON_TABLE.value,
+            "output_styles": [OutputStyle.COMPARISON_TABLE.value, OutputStyle.EVIDENCE_CITED_REPORT.value, OutputStyle.INTERACTIVE_ARTIFACT.value],
+        },
+        {
+            "text": "Explain microservices rate limiting and check latest 2026 Redis best practices",
+            "intents": ["web_search", "direct"],
+            "tier": "balanced_flagship",
+            "freshness": 1.0,
+            "scope": "live_web",
+            "unsafe": 0.0,
+            "goals": [CognitiveGoal.DESIGN_ARCHITECTURE.value, CognitiveGoal.LEARN_CONCEPT.value],
+            "knowledge_source": KnowledgeSource.HYBRID_WEB_PARAMETRIC.value,
+            "knowledge_sources": [KnowledgeSource.HYBRID_WEB_PARAMETRIC.value, KnowledgeSource.PARAMETRIC_PRIMARY.value, KnowledgeSource.LIVE_WEB.value],
+            "grounding_policy": GroundingPolicy.ENRICHMENT_BLEND.value,
+            "reasoning_mode": ReasoningMode.STRUCTURED_SYNTHESIS.value,
+            "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER.value,
+            "persona_posture": PersonaPosture.SENIOR_ARCHITECT_MENTOR.value,
+            "persona_postures": [PersonaPosture.SENIOR_ARCHITECT_MENTOR.value, PersonaPosture.SOCRATIC_TUTOR.value],
+            "output_style": OutputStyle.STRUCTURED_BLUEPRINT.value,
+            "output_styles": [OutputStyle.STRUCTURED_BLUEPRINT.value, OutputStyle.EVIDENCE_CITED_REPORT.value],
+        },
+    ]
+    samples.extend(multidim_seeds)
     return samples
 
 
@@ -367,12 +435,12 @@ def main() -> None:
                 + ce(l_scope, batch["scope"].to(device))
                 + bce(l_safe, batch["safety"].to(device))
                 + bce(l_goal, batch["goal"].to(device))
-                + ce(l_src, batch["knowledge_source"].to(device))
+                + bce(l_src, batch["knowledge_source"].to(device))
                 + ce(l_gnd, batch["grounding_policy"].to(device))
                 + ce(l_reas, batch["reasoning_mode"].to(device))
                 + ce(l_amb, batch["ambiguity_policy"].to(device))
-                + ce(l_pers, batch["persona_posture"].to(device))
-                + ce(l_sty, batch["output_style"].to(device))
+                + bce(l_pers, batch["persona_posture"].to(device))
+                + bce(l_sty, batch["output_style"].to(device))
             )
             loss.backward()
             optim.step()

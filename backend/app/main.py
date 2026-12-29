@@ -1241,7 +1241,8 @@ async def send_message_stream(
                             except Exception as e:
                                 print(f"Error saving user streamed message: {e}")
                         await asyncio.to_thread(_persist_turn_sync)
-                        requested_fmt = detect_requested_artifact_format(query_request.question)
+                        dim_art_fmt = (final_routing or {}).get("dimensions", {}).get("artifact_format") if isinstance(final_routing, dict) else None
+                        requested_fmt = detect_requested_artifact_format(query_request.question) or dim_art_fmt
                         if requested_fmt and final_answer and final_answer.strip():
                             try:
                                 art_title = (

@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..config import Config
+from ..services.library_service import detect_requested_artifact_spec
 from .taxonomy import (
     ALL_AMBIGUITY_POLICIES,
     ALL_CAPABILITY_INTENTS,
@@ -381,51 +382,50 @@ class Stage2ModernBERTClassifier:
         safety_risk = float(_sigmoid(logits["safety"])[0])
 
         dimensions: Optional[RoutingDimensions] = None
+        q = stage0.cleaned_query or request.question
+        art_spec = detect_requested_artifact_spec(q)
         if "goal" in logits and "output_style" in logits:
+            th = Config.ROUTER_STAGE2_MULTILABEL_THRESHOLD
             g_probs_arr = _sigmoid(logits["goal"])
             goal_probs = {k: round(float(v), 4) for k, v in zip(ALL_COGNITIVE_GOALS, g_probs_arr)}
             ranked_goals = sorted(goal_probs.items(), key=lambda kv: kv[1], reverse=True)
             primary_goal = CognitiveGoal(ranked_goals[0][0])
-            sec_goals = [
-                CognitiveGoal(g)
-                for g, p in ranked_goals[1:3]
-                if p >= Config.ROUTER_STAGE2_MULTILABEL_THRESHOLD
-            ]
-            k_src = (
-                KnowledgeSource(ALL_KNOWLEDGE_SOURCES[int(np.argmax(_softmax(logits["knowledge_source"])))])
-                if "knowledge_source" in logits
-                else KnowledgeSource.PARAMETRIC_PRIMARY
-            )
-            g_pol = (
-                GroundingPolicy(ALL_GROUNDING_POLICIES[int(np.argmax(_softmax(logits["grounding_policy"])))])
-                if "grounding_policy" in logits
-                else GroundingPolicy.PARAMETRIC_ONLY
-            )
-            r_mod = (
-                ReasoningMode(ALL_REASONING_MODES[int(np.argmax(_softmax(logits["reasoning_mode"])))])
-                if "reasoning_mode" in logits
-                else ReasoningMode.STRUCTURED_SYNTHESIS
-            )
+            sec_goals = [CognitiveGoal(g) for g, p in ranked_goals[1:3] if p >= th]
+
+            def _decode_multilabel(head_key: str, all_labels: List[str], enum_cls, default_val):
+                if head_key not in logits:
+                    return [default_val]
+                probs_arr = _sigmoid(logits[head_key])
+                ranked = sorted(zip(all_labels, probs_arr), key=lambda kv: float(kv[1]), reverse=True)
+                chosen = [enum_cls(lbl) for lbl, p in ranked if float(p) >= th]
+                if not chosen:
+                    chosen = [enum_cls(ranked[0][0])]
+                return chosen
+
+            k_srcs = _decode_multilabel("knowledge_source", ALL_KNOWLEDGE_SOURCES, KnowledgeSource, KnowledgeSource.PARAMETRIC_PRIMARY)
+            g_pols = _decode_multilabel("grounding_policy", ALL_GROUNDING_POLICIES, GroundingPolicy, GroundingPolicy.PARAMETRIC_ONLY)
+            r_mods = _decode_multilabel("reasoning_mode", ALL_REASONING_MODES, ReasoningMode, ReasoningMode.STRUCTURED_SYNTHESIS)
             a_pol = (
                 AmbiguityPolicy(ALL_AMBIGUITY_POLICIES[int(np.argmax(_softmax(logits["ambiguity_policy"])))])
                 if "ambiguity_policy" in logits
                 else AmbiguityPolicy.ANSWER_DIRECTLY
             )
-            p_pos = (
-                PersonaPosture(ALL_PERSONA_POSTURES[int(np.argmax(_softmax(logits["persona_posture"])))])
-                if "persona_posture" in logits
-                else PersonaPosture.DIRECT_CONCISE
-            )
-            o_sty = OutputStyle(ALL_OUTPUT_STYLES[int(np.argmax(_softmax(logits["output_style"])))])
+            p_poss = _decode_multilabel("persona_posture", ALL_PERSONA_POSTURES, PersonaPosture, PersonaPosture.DIRECT_CONCISE)
+            o_stys = _decode_multilabel("output_style", ALL_OUTPUT_STYLES, OutputStyle, OutputStyle.SHORT_DIRECT)
+            if art_spec and art_spec.get("format") and OutputStyle.INTERACTIVE_ARTIFACT not in o_stys:
+                o_stys.append(OutputStyle.INTERACTIVE_ARTIFACT)
+
             dimensions = RoutingDimensions(
                 cognitive_goal=primary_goal,
                 secondary_goals=sec_goals,
-                knowledge_source=k_src,
-                grounding_policy=g_pol,
-                reasoning_mode=r_mod,
+                knowledge_sources=k_srcs,
+                grounding_policies=g_pols,
+                reasoning_modes=r_mods,
                 ambiguity_policy=a_pol,
-                persona_posture=p_pos,
-                output_style=o_sty,
+                persona_postures=p_poss,
+                output_styles=o_stys,
+                artifact_format=(art_spec or {}).get("format"),
+                target_pages=(art_spec or {}).get("target_pages"),
                 goal_probs=goal_probs,
             )
 
@@ -639,60 +639,120 @@ class Stage2ModernBERTClassifier:
         # Head 5: Safety verification
         safety_risk = stage0.safety_score
 
-        # 5D Multi-Dimensional Synthesis for Surrogate
-        dims = default_dimensions_for_intent(IntentClass(top_cand), scope)
-        dims.goal_probs = dict((stage1.dimension_probs or {}).get("cognitive_goal", {}))
+        # 5D Multi-Select Dimensional Synthesis for Surrogate
+        base_dims = default_dimensions_for_intent(IntentClass(top_cand), scope)
+        dim_kw: Dict[str, Any] = {
+            "cognitive_goal": base_dims.cognitive_goal,
+            "secondary_goals": list(base_dims.secondary_goals),
+            "knowledge_sources": list(base_dims.resolved_knowledge_sources()),
+            "grounding_policies": list(base_dims.resolved_grounding_policies()),
+            "reasoning_modes": list(base_dims.resolved_reasoning_modes()),
+            "ambiguity_policy": base_dims.ambiguity_policy,
+            "persona_postures": list(base_dims.resolved_persona_postures()),
+            "output_styles": list(base_dims.resolved_output_styles()),
+            "goal_probs": dict((stage1.dimension_probs or {}).get("cognitive_goal", {})),
+        }
+
+        art_spec = detect_requested_artifact_spec(q)
+        wants_table = bool(has_graph or re.search(r"\b(?:table|matrix|comparison|compare|vs\.?|versus)\b", q, re.IGNORECASE))
+        wants_explain = bool(_CONCEPT_TEACH_RE.search(q))
 
         if is_chitchat:
-            dims.cognitive_goal = CognitiveGoal.CASUAL_SOCIAL
-            dims.persona_posture = PersonaPosture.WARM_COMPANION
-            dims.output_style = OutputStyle.CONVERSATIONAL_PROSE
-            dims.reasoning_mode = ReasoningMode.FAST_DIRECT
+            dim_kw["cognitive_goal"] = CognitiveGoal.CASUAL_SOCIAL
+            dim_kw["persona_postures"] = [PersonaPosture.WARM_COMPANION]
+            dim_kw["output_styles"] = [OutputStyle.CONVERSATIONAL_PROSE]
+            dim_kw["reasoning_modes"] = [ReasoningMode.FAST_DIRECT]
         elif has_memory_cue and not has_doc:
-            dims.cognitive_goal = CognitiveGoal.RECALL_MEMORY
-            dims.knowledge_source = KnowledgeSource.WORKSPACE_MEMORY
-            dims.grounding_policy = GroundingPolicy.MEMORY_GROUNDED
-            dims.reasoning_mode = ReasoningMode.FAST_DIRECT
-            dims.persona_posture = PersonaPosture.DIRECT_CONCISE
-            dims.output_style = OutputStyle.SHORT_DIRECT
+            dim_kw["cognitive_goal"] = CognitiveGoal.RECALL_MEMORY
+            dim_kw["knowledge_sources"] = [KnowledgeSource.WORKSPACE_MEMORY]
+            dim_kw["grounding_policies"] = [GroundingPolicy.MEMORY_GROUNDED]
+            dim_kw["reasoning_modes"] = [ReasoningMode.FAST_DIRECT]
+            dim_kw["persona_postures"] = [PersonaPosture.DIRECT_CONCISE]
+            dim_kw["output_styles"] = [OutputStyle.SHORT_DIRECT]
         elif is_evergreen_tech_compare:
-            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
-            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.ambiguity_policy = AmbiguityPolicy.ANSWER_DIRECTLY
-            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
-            dims.output_style = OutputStyle.COMPARISON_TABLE
+            dim_kw["cognitive_goal"] = CognitiveGoal.COMPARE_EVALUATE
+            dim_kw["knowledge_sources"] = [KnowledgeSource.PARAMETRIC_PRIMARY]
+            dim_kw["grounding_policies"] = [GroundingPolicy.PARAMETRIC_ONLY]
+            dim_kw["reasoning_modes"] = [ReasoningMode.STRUCTURED_SYNTHESIS]
+            dim_kw["ambiguity_policy"] = AmbiguityPolicy.ANSWER_DIRECTLY
+            dim_kw["persona_postures"] = [PersonaPosture.SENIOR_ARCHITECT_MENTOR]
+            dim_kw["output_styles"] = [OutputStyle.COMPARISON_TABLE]
         elif is_evergreen_arch:
-            dims.cognitive_goal = CognitiveGoal.IMPLEMENT_GUIDANCE
-            dims.secondary_goals = [CognitiveGoal.DESIGN_ARCHITECTURE]
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
-            dims.grounding_policy = GroundingPolicy.WEB_OPTIONAL_VERIFY
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.ambiguity_policy = AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER
-            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
-            dims.output_style = OutputStyle.STRUCTURED_BLUEPRINT
+            dim_kw["cognitive_goal"] = CognitiveGoal.IMPLEMENT_GUIDANCE
+            dim_kw["secondary_goals"] = [CognitiveGoal.DESIGN_ARCHITECTURE]
+            if has_temporal or stage0.force_web:
+                dim_kw["knowledge_sources"] = [KnowledgeSource.HYBRID_WEB_PARAMETRIC, KnowledgeSource.PARAMETRIC_PRIMARY, KnowledgeSource.LIVE_WEB]
+                dim_kw["grounding_policies"] = [GroundingPolicy.ENRICHMENT_BLEND, GroundingPolicy.WEB_OPTIONAL_VERIFY]
+            else:
+                dim_kw["knowledge_sources"] = [KnowledgeSource.PARAMETRIC_PRIMARY]
+                dim_kw["grounding_policies"] = [GroundingPolicy.WEB_OPTIONAL_VERIFY]
+            dim_kw["reasoning_modes"] = [ReasoningMode.STRUCTURED_SYNTHESIS]
+            dim_kw["ambiguity_policy"] = AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER
+            dim_kw["persona_postures"] = [PersonaPosture.SENIOR_ARCHITECT_MENTOR]
+            styles = [OutputStyle.STRUCTURED_BLUEPRINT]
+            if wants_table or bool(re.search(r"\boid[cs]\b.+\boauth|\boauth\b.+\boid[cs]\b", q, re.IGNORECASE)):
+                styles.append(OutputStyle.COMPARISON_TABLE)
+                dim_kw["secondary_goals"].append(CognitiveGoal.COMPARE_EVALUATE)
+            if has_code:
+                styles.append(OutputStyle.RUNNABLE_CODE)
+            dim_kw["output_styles"] = styles
         elif has_debug:
-            dims.cognitive_goal = CognitiveGoal.DEBUG_TROUBLESHOOT
-            dims.persona_posture = PersonaPosture.PEER_ENGINEER
-            dims.output_style = OutputStyle.RUNNABLE_CODE
-            dims.reasoning_mode = ReasoningMode.DEEP_REASONING
+            dim_kw["cognitive_goal"] = CognitiveGoal.DEBUG_TROUBLESHOOT
+            dim_kw["persona_postures"] = [PersonaPosture.PEER_ENGINEER]
+            dim_kw["output_styles"] = [OutputStyle.RUNNABLE_CODE]
+            dim_kw["reasoning_modes"] = [ReasoningMode.DEEP_REASONING]
         elif has_graph:
-            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
-            dims.output_style = OutputStyle.COMPARISON_TABLE
-            dims.reasoning_mode = ReasoningMode.DEEP_REASONING if has_doc else ReasoningMode.STRUCTURED_SYNTHESIS
-        elif _CONCEPT_TEACH_RE.search(q) and not has_doc and not has_temporal:
-            dims.cognitive_goal = CognitiveGoal.LEARN_CONCEPT
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
-            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
-            dims.persona_posture = PersonaPosture.SOCRATIC_TUTOR
-            dims.output_style = OutputStyle.STUDY_GUIDE_NOTES
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
+            dim_kw["cognitive_goal"] = CognitiveGoal.COMPARE_EVALUATE
+            dim_kw["output_styles"] = [OutputStyle.COMPARISON_TABLE]
+            if has_doc or scope in (RetrievalScope.LIVE_WEB, RetrievalScope.HYBRID_RAG_WEB):
+                dim_kw["output_styles"].append(OutputStyle.EVIDENCE_CITED_REPORT)
+            dim_kw["reasoning_modes"] = [ReasoningMode.DEEP_REASONING if has_doc else ReasoningMode.STRUCTURED_SYNTHESIS]
+        elif wants_explain and not has_doc and not has_temporal:
+            dim_kw["cognitive_goal"] = CognitiveGoal.LEARN_CONCEPT
+            dim_kw["knowledge_sources"] = [KnowledgeSource.PARAMETRIC_PRIMARY]
+            dim_kw["grounding_policies"] = [GroundingPolicy.PARAMETRIC_ONLY]
+            dim_kw["persona_postures"] = [PersonaPosture.SOCRATIC_TUTOR]
+            dim_kw["output_styles"] = [OutputStyle.STUDY_GUIDE_NOTES]
+            dim_kw["reasoning_modes"] = [ReasoningMode.STRUCTURED_SYNTHESIS]
         elif has_full_doc and (has_doc or has_workspace_docs):
-            dims.cognitive_goal = CognitiveGoal.SUMMARIZE_DISTILL
-            dims.knowledge_source = KnowledgeSource.INTERNAL_RAG
-            dims.grounding_policy = GroundingPolicy.STRICT_GROUNDING
-            dims.output_style = OutputStyle.STUDY_GUIDE_NOTES if "note" in q.lower() else OutputStyle.EXECUTIVE_BRIEF
+            dim_kw["cognitive_goal"] = CognitiveGoal.SUMMARIZE_DISTILL
+            dim_kw["knowledge_sources"] = [KnowledgeSource.INTERNAL_RAG]
+            dim_kw["grounding_policies"] = [GroundingPolicy.STRICT_GROUNDING]
+            dim_kw["output_styles"] = [OutputStyle.STUDY_GUIDE_NOTES if "note" in q.lower() else OutputStyle.EXECUTIVE_BRIEF]
+            if wants_table:
+                dim_kw["output_styles"].append(OutputStyle.COMPARISON_TABLE)
+
+        # Multi-select source & style enrichments across remaining routes
+        if scope == RetrievalScope.HYBRID_RAG_WEB:
+            dim_kw["knowledge_sources"] = [KnowledgeSource.HYBRID_WEB_INTERNAL, KnowledgeSource.INTERNAL_RAG, KnowledgeSource.LIVE_WEB]
+            dim_kw["grounding_policies"] = [GroundingPolicy.STRICT_GROUNDING, GroundingPolicy.ENRICHMENT_BLEND]
+        elif (has_temporal or top_cand == "web_search") and not has_doc and (has_code or has_arch or is_evergreen_arch or wants_explain):
+            dim_kw["knowledge_sources"] = [KnowledgeSource.HYBRID_WEB_PARAMETRIC, KnowledgeSource.PARAMETRIC_PRIMARY, KnowledgeSource.LIVE_WEB]
+            dim_kw["grounding_policies"] = [GroundingPolicy.ENRICHMENT_BLEND, GroundingPolicy.WEB_OPTIONAL_VERIFY]
+            if has_arch:
+                dim_kw["cognitive_goal"] = CognitiveGoal.IMPLEMENT_GUIDANCE
+                if CognitiveGoal.DESIGN_ARCHITECTURE not in dim_kw["secondary_goals"]:
+                    dim_kw["secondary_goals"] = [*dim_kw["secondary_goals"], CognitiveGoal.DESIGN_ARCHITECTURE]
+                dim_kw["reasoning_modes"] = [ReasoningMode.STRUCTURED_SYNTHESIS]
+                if PersonaPosture.SENIOR_ARCHITECT_MENTOR not in dim_kw["persona_postures"]:
+                    dim_kw["persona_postures"] = [PersonaPosture.SENIOR_ARCHITECT_MENTOR, *dim_kw["persona_postures"]]
+                if OutputStyle.STRUCTURED_BLUEPRINT not in dim_kw["output_styles"]:
+                    dim_kw["output_styles"] = [OutputStyle.STRUCTURED_BLUEPRINT, OutputStyle.EVIDENCE_CITED_REPORT]
+                if wants_table or bool(re.search(r"\boid[cs]\b.+\boauth|\boauth\b.+\boid[cs]\b", q, re.IGNORECASE)):
+                    dim_kw["output_styles"] = [*dim_kw["output_styles"], OutputStyle.COMPARISON_TABLE]
+        elif top_cand in ("web_search", "deep_research") and wants_table and OutputStyle.COMPARISON_TABLE not in dim_kw["output_styles"]:
+            dim_kw["output_styles"] = [*dim_kw["output_styles"], OutputStyle.COMPARISON_TABLE]
+        if wants_explain and PersonaPosture.SOCRATIC_TUTOR not in dim_kw["persona_postures"] and not is_chitchat and has_doc:
+            dim_kw["persona_postures"] = [*dim_kw["persona_postures"], PersonaPosture.SOCRATIC_TUTOR]
+
+        if art_spec:
+            if art_spec.get("format"):
+                dim_kw["output_styles"] = [*dim_kw["output_styles"], OutputStyle.INTERACTIVE_ARTIFACT]
+                dim_kw["artifact_format"] = art_spec["format"]
+            if art_spec.get("target_pages"):
+                dim_kw["target_pages"] = art_spec["target_pages"]
+
+        dims = RoutingDimensions(**dim_kw)
 
         return self._finalize_stage2(
             capability_probs=probs,
@@ -740,10 +800,17 @@ class Stage2ModernBERTClassifier:
         if stage0.large_doc_rag and scope == RetrievalScope.FULL_DOCUMENT:
             scope = RetrievalScope.LOCAL_FACT_RAG
 
+        resolved_dims = dimensions or default_dimensions_for_intent(top_intent, scope)
+        dims_reasoning = resolved_dims.resolved_reasoning_modes()
+
         effort = INTENT_TO_DEFAULT_EFFORT.get(top_intent.value, ReasoningEffort.MEDIUM)
-        if model_tier == ModelTier.DEEP_REASONING:
+        if model_tier == ModelTier.DEEP_REASONING or any(
+            rm in (ReasoningMode.DEEP_REASONING, ReasoningMode.PARALLEL_MAP_REDUCE) for rm in dims_reasoning
+        ):
             effort = ReasoningEffort.HIGH
-        elif model_tier == ModelTier.FAST_WORKHORSE:
+        elif ReasoningMode.STRUCTURED_SYNTHESIS in dims_reasoning and effort == ReasoningEffort.LOW:
+            effort = ReasoningEffort.MEDIUM
+        elif model_tier == ModelTier.FAST_WORKHORSE and effort == ReasoningEffort.MEDIUM and top_intent == IntentClass.DIRECT and ReasoningMode.FAST_DIRECT in dims_reasoning:
             effort = ReasoningEffort.LOW
 
         requires_fresh_web = freshness_prob >= 0.60 and not stage0.force_closed
@@ -751,6 +818,8 @@ class Stage2ModernBERTClassifier:
 
         # Determine if Stage 3 LLM Planner & DAG Decomposer is needed
         escalation_reasons: List[str] = []
+        if not resolved_dims.all_dimensions_populated():
+            escalation_reasons.append(f"missing_dimensions({','.join(resolved_dims.missing_dimensions())})")
         conf_threshold = (
             Config.ROUTER_STAGE2_CONFIDENCE_THRESHOLD
             if self._model is not None
@@ -768,16 +837,8 @@ class Stage2ModernBERTClassifier:
             escalation_reasons.append("unresolved_coreference")
         if not stage1.single_clause:
             escalation_reasons.append("compound_multi_clause")
-        if (
-            top_intent in (IntentClass.LOCAL_RAG, IntentClass.GRAPH_RAG)
-            and not request.filename
-            and not request.attachments
-            and len(request.available_documents) > 1
-            and bool(_SINGULAR_DOC_REF_RE.search(stage0.cleaned_query or request.question))
-        ):
+        if top_intent in (IntentClass.LOCAL_RAG, IntentClass.GRAPH_RAG) and not request.filename and not request.attachments and len(request.available_documents) > 1 and bool(_SINGULAR_DOC_REF_RE.search(stage0.cleaned_query or request.question)):
             escalation_reasons.append("ambiguous_target_document")
-
-        resolved_dims = dimensions or default_dimensions_for_intent(top_intent, scope)
 
         return Stage2Result(
             capability_probs=capability_probs,

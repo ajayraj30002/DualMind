@@ -7,6 +7,7 @@ path-traversal protection.
 """
 from __future__ import annotations
 
+import csv
 import html
 import io
 import json
@@ -32,10 +33,10 @@ _ARTIFACT_GEN_VERB_RE = re.compile(
     re.IGNORECASE,
 )
 _ARTIFACT_AS_FORMAT_RE = re.compile(
-    r"\b(?:in|as|into|to)\s+(?:a\s+|an\s+)?(?P<fmt>pdf|docx|word(?:\s+document)?)(?:\s+(?:format|file|report|notes?|document|copy))?\b"
-    r"|\b(?:\d{1,2}\s*[-]?\s*pages?\s+)?(?P<fmt2>pdf|docx)\s+(?:report|notes?|document|file|brief|summary|study\s+guide|copy|version)\b"
+    r"\b(?:in|as|into|to)\s+(?:a\s+|an\s+)?(?P<fmt>pdf|docx|csv|word(?:\s+document)?|spreadsheet)(?:\s+(?:format|file|report|notes?|document|copy|table|sheet))?\b"
+    r"|\b(?:\d{1,2}\s*[-]?\s*pages?\s+)?(?P<fmt2>pdf|docx|csv)\s+(?:report|notes?|document|file|brief|summary|study\s+guide|copy|version|table|sheet|export)\b"
     r"|\b(?P<word>word\s+document(?:\s+report)?)\b"
-    r"|\b(?:create|generate|make|build|export|save|prepare|write|draft|compile|produce)\s+(?:a\s+|an\s+|me\s+a\s+)?(?:\d{1,2}\s*[-]?\s*pages?\s+)?(?:\w+\s+){0,3}?(?P<fmt3>pdf|docx)\b",
+    r"|\b(?:create|generate|make|build|export|save|prepare|write|draft|compile|produce)\s+(?:a\s+|an\s+|me\s+a\s+)?(?:\d{1,2}\s*[-]?\s*pages?\s+)?(?:\w+\s+){0,3}?(?P<fmt3>pdf|docx|csv)\b",
     re.IGNORECASE,
 )
 _TARGET_PAGES_RE = re.compile(r"\b(\d{1,2})\s*[-]?\s*pages?\b", re.IGNORECASE)
@@ -129,7 +130,7 @@ def detect_requested_page_count(question: str) -> Optional[int]:
 
 
 def detect_requested_artifact_format(question: str) -> Optional[str]:
-    """Return 'pdf' or 'docx' when the user explicitly requests a downloadable report."""
+    """Return 'pdf', 'docx', or 'csv' when the user explicitly requests a downloadable artifact."""
     q = str(question or "").strip()
     if not q or not _ARTIFACT_GEN_VERB_RE.search(q):
         return None
@@ -139,7 +140,9 @@ def detect_requested_artifact_format(question: str) -> Optional[str]:
     raw_fmt = (m.group("fmt") or m.group("fmt2") or m.group("word") or m.group("fmt3") or "").lower()
     if "word" in raw_fmt:
         return "docx"
-    return raw_fmt if raw_fmt in ("pdf", "docx") else None
+    if "spreadsheet" in raw_fmt:
+        return "csv"
+    return raw_fmt if raw_fmt in ("pdf", "docx", "csv") else None
 
 
 def detect_requested_artifact_spec(question: str) -> Optional[Dict[str, Any]]:
@@ -716,6 +719,84 @@ def _write_artifact_index(user_id: str, items: List[Dict[str, Any]]) -> None:
     idx_path.write_text(json.dumps(items, indent=2), encoding="utf-8")
 
 
+def render_csv_bytes(
+    title: str,
+    markdown_content: str,
+    sources: Optional[List[Dict[str, Any]]] = None,
+    created_at: Optional[str] = None,
+) -> bytes:
+    """Extract markdown tables into CSV, or fall back to structured section rows."""
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+
+    lines = str(markdown_content or "").splitlines()
+    table_blocks: List[List[List[str]]] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        stripped = lines[i].strip()
+        if (
+            "|" in stripped
+            and i + 1 < n
+            and _is_md_table_separator(lines[i + 1])
+        ):
+            headers = _split_md_table_row(lines[i])
+            rows: List[List[str]] = []
+            i += 2
+            while i < n and "|" in lines[i].strip():
+                row_line = lines[i].strip()
+                if not _is_md_table_separator(row_line):
+                    cells = _split_md_table_row(lines[i])
+                    if len(cells) < len(headers):
+                        cells.extend([""] * (len(headers) - len(cells)))
+                    elif len(cells) > len(headers) and headers:
+                        cells = cells[: len(headers)]
+                    rows.append(cells)
+                i += 1
+            if headers:
+                table_blocks.append([headers, *rows])
+            continue
+        i += 1
+
+    if table_blocks:
+        for idx, block in enumerate(table_blocks):
+            if idx > 0:
+                writer.writerow([])
+            for row in block:
+                writer.writerow([re.sub(r"[*_`]", "", cell).strip() for cell in row])
+    else:
+        writer.writerow(["Section", "Content"])
+        current_section = title or "Summary"
+        written = 0
+        for raw_line in lines:
+            s = raw_line.strip()
+            if not s or s.startswith("```"):
+                continue
+            heading_match = re.match(r"^#{1,6}\s+(.+)$", s)
+            if heading_match:
+                current_section = heading_match.group(1).strip()
+                continue
+            cleaned = re.sub(r"^[-*•]\s+", "", s)
+            cleaned = re.sub(r"^\d+[.)]\s+", "", cleaned)
+            cleaned = re.sub(r"[*_`]", "", cleaned).strip()
+            if cleaned:
+                writer.writerow([current_section, cleaned])
+                written += 1
+        if written == 0:
+            writer.writerow([current_section, str(markdown_content or "").strip()])
+
+    if sources:
+        writer.writerow([])
+        writer.writerow(["Sources", "Reference"])
+        for s_idx, src in enumerate(sources, start=1):
+            if isinstance(src, dict):
+                label = str(src.get("filename") or src.get("title") or src.get("url") or f"Source {s_idx}").strip()
+                ref = str(src.get("url") or src.get("filename") or "").strip()
+                writer.writerow([label, ref])
+
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
 def create_artifact(
     user_id: str,
     title: str,
@@ -725,8 +806,8 @@ def create_artifact(
     sources: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     normalized_fmt = str(fmt or "pdf").strip().lower()
-    if normalized_fmt not in ("pdf", "docx"):
-        raise ValueError("Unsupported artifact format. Use 'pdf' or 'docx'.")
+    if normalized_fmt not in ("pdf", "docx", "csv"):
+        raise ValueError("Unsupported artifact format. Use 'pdf', 'docx', or 'csv'.")
 
     clean_title = str(title or "").strip()[:140] or "DualMind Report"
     clean_content = str(content or "").strip()
@@ -740,11 +821,12 @@ def create_artifact(
     stem = _slug_stem(clean_title)
     stored_filename = f"{stem}_{artifact_id[-6:]}.{normalized_fmt}"
 
-    payload = (
-        render_pdf_bytes(clean_title, clean_content, sources=sources, created_at=ts_readable)
-        if normalized_fmt == "pdf"
-        else render_docx_bytes(clean_title, clean_content, sources=sources, created_at=ts_readable)
-    )
+    if normalized_fmt == "pdf":
+        payload = render_pdf_bytes(clean_title, clean_content, sources=sources, created_at=ts_readable)
+    elif normalized_fmt == "docx":
+        payload = render_docx_bytes(clean_title, clean_content, sources=sources, created_at=ts_readable)
+    else:
+        payload = render_csv_bytes(clean_title, clean_content, sources=sources, created_at=ts_readable)
 
     artifacts_dir = get_user_artifacts_dir(user_id)
     target_path = _ensure_within(artifacts_dir / stored_filename, artifacts_dir)

@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..config import Config
+from ..services.library_service import detect_requested_artifact_spec
 from .taxonomy import (
     AmbiguityPolicy,
     CognitiveGoal,
@@ -59,8 +60,8 @@ def is_single_clause(text: str) -> bool:
         return True
     if _MULTI_CLAUSE_RE.search(q):
         return False
-    # Multiple independent sentences with >3 words each
-    sentences = [s.strip() for s in re.split(r"[.!?]+", q) if len(s.strip().split()) >= 3]
+    # Multiple independent sentences with >=3 words each (preserve decimals like "2.0" or "3.11")
+    sentences = [s.strip() for s in re.split(r"[.!?]+(?:\s+|$)", q) if len(s.strip().split()) >= 3]
     return len(sentences) <= 1
 
 
@@ -259,12 +260,19 @@ class _SemanticComparisonIndex:
         return {k: round(v / denom, 4) for k, v in exp_vals.items()}
 
 
+_S1_COMPARE_STYLE_RE = re.compile(
+    r"\b(?:compare|comparison|contrast|versus|vs\.?|table|matrix|trade-?offs?)\b",
+    re.IGNORECASE,
+)
+
+
 def _build_stage1_dimensions(
     comparison_scores: Dict[str, float],
     top_route: Optional[str],
     has_doc: bool,
+    query: str = "",
 ) -> Tuple[Dict[str, Dict[str, float]], RoutingDimensions]:
-    """Map Stage 1 semantic comparison prototypes + route into preliminary 5D predictions."""
+    """Map Stage 1 semantic comparison prototypes + route into preliminary multi-select 5D predictions."""
     best_cluster, best_score = (
         max(comparison_scores.items(), key=lambda kv: kv[1])
         if comparison_scores
@@ -291,63 +299,134 @@ def _build_stage1_dimensions(
     except ValueError:
         ic = IntentClass.DIRECT
     scope = RetrievalScope.LOCAL_FACT_RAG if (ic == IntentClass.LOCAL_RAG or has_doc) else RetrievalScope.NONE
-    dims = default_dimensions_for_intent(ic, scope)
+    base = default_dimensions_for_intent(ic, scope)
+    kwargs = base.model_dump()
+    kwargs["goal_probs"] = goal_probs
+
+    has_compare_cue = bool(_S1_COMPARE_STYLE_RE.search(query or "")) or goal_probs[CognitiveGoal.COMPARE_EVALUATE.value] >= 0.22
 
     if best_score >= 0.24:
         if best_cluster == "design_architecture" and not has_doc:
-            dims.cognitive_goal = CognitiveGoal.DESIGN_ARCHITECTURE
-            dims.secondary_goals = [CognitiveGoal.IMPLEMENT_GUIDANCE]
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
-            dims.grounding_policy = GroundingPolicy.WEB_OPTIONAL_VERIFY
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.ambiguity_policy = AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER
-            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
-            dims.output_style = OutputStyle.STRUCTURED_BLUEPRINT
+            styles = [OutputStyle.STRUCTURED_BLUEPRINT]
+            if has_compare_cue:
+                styles.append(OutputStyle.COMPARISON_TABLE)
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.DESIGN_ARCHITECTURE,
+                secondary_goals=[CognitiveGoal.IMPLEMENT_GUIDANCE] + ([CognitiveGoal.COMPARE_EVALUATE] if has_compare_cue else []),
+                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY],
+                grounding_policies=[GroundingPolicy.WEB_OPTIONAL_VERIFY],
+                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
+                ambiguity_policy=AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+                persona_postures=[PersonaPosture.SENIOR_ARCHITECT_MENTOR],
+                output_styles=styles,
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
         elif best_cluster == "compare_tech_evergreen" and not has_doc:
-            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
-            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.ambiguity_policy = AmbiguityPolicy.ANSWER_DIRECTLY
-            dims.persona_posture = PersonaPosture.SENIOR_ARCHITECT_MENTOR
-            dims.output_style = OutputStyle.COMPARISON_TABLE
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
+                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY],
+                grounding_policies=[GroundingPolicy.PARAMETRIC_ONLY],
+                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
+                ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
+                persona_postures=[PersonaPosture.SENIOR_ARCHITECT_MENTOR],
+                output_styles=[OutputStyle.COMPARISON_TABLE],
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
         elif best_cluster == "compare_live_web":
-            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
-            dims.knowledge_source = KnowledgeSource.LIVE_WEB
-            dims.grounding_policy = GroundingPolicy.ENRICHMENT_BLEND
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.persona_posture = PersonaPosture.RESEARCH_ANALYST
-            dims.output_style = OutputStyle.COMPARISON_TABLE
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
+                knowledge_sources=[KnowledgeSource.LIVE_WEB],
+                grounding_policies=[GroundingPolicy.ENRICHMENT_BLEND],
+                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
+                persona_postures=[PersonaPosture.RESEARCH_ANALYST],
+                output_styles=[OutputStyle.COMPARISON_TABLE, OutputStyle.EVIDENCE_CITED_REPORT],
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
         elif best_cluster == "compare_documents" or (has_doc and goal_probs[CognitiveGoal.COMPARE_EVALUATE.value] >= 0.24):
-            dims.cognitive_goal = CognitiveGoal.COMPARE_EVALUATE
-            dims.knowledge_source = KnowledgeSource.INTERNAL_RAG
-            dims.grounding_policy = GroundingPolicy.STRICT_GROUNDING
-            dims.reasoning_mode = ReasoningMode.DEEP_REASONING
-            dims.persona_posture = PersonaPosture.RESEARCH_ANALYST
-            dims.output_style = OutputStyle.COMPARISON_TABLE
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
+                knowledge_sources=[KnowledgeSource.INTERNAL_RAG],
+                grounding_policies=[GroundingPolicy.STRICT_GROUNDING],
+                reasoning_modes=[ReasoningMode.DEEP_REASONING],
+                persona_postures=[PersonaPosture.RESEARCH_ANALYST],
+                output_styles=[OutputStyle.COMPARISON_TABLE, OutputStyle.EVIDENCE_CITED_REPORT],
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
         elif best_cluster == "learn_concept" and not has_doc:
-            dims.cognitive_goal = CognitiveGoal.LEARN_CONCEPT
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY
-            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.persona_posture = PersonaPosture.SOCRATIC_TUTOR
-            dims.output_style = OutputStyle.STUDY_GUIDE_NOTES
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.LEARN_CONCEPT,
+                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY],
+                grounding_policies=[GroundingPolicy.PARAMETRIC_ONLY],
+                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
+                persona_postures=[PersonaPosture.SOCRATIC_TUTOR],
+                output_styles=[OutputStyle.STUDY_GUIDE_NOTES],
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
         elif best_cluster == "debug_troubleshoot":
-            dims.cognitive_goal = CognitiveGoal.DEBUG_TROUBLESHOOT
-            dims.knowledge_source = KnowledgeSource.PARAMETRIC_PRIMARY if not has_doc else KnowledgeSource.INTERNAL_RAG
-            dims.grounding_policy = GroundingPolicy.PARAMETRIC_ONLY if not has_doc else GroundingPolicy.STRICT_GROUNDING
-            dims.reasoning_mode = ReasoningMode.DEEP_REASONING
-            dims.persona_posture = PersonaPosture.PEER_ENGINEER
-            dims.output_style = OutputStyle.RUNNABLE_CODE
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.DEBUG_TROUBLESHOOT,
+                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY if not has_doc else KnowledgeSource.INTERNAL_RAG],
+                grounding_policies=[GroundingPolicy.PARAMETRIC_ONLY if not has_doc else GroundingPolicy.STRICT_GROUNDING],
+                reasoning_modes=[ReasoningMode.DEEP_REASONING],
+                persona_postures=[PersonaPosture.PEER_ENGINEER],
+                output_styles=[OutputStyle.RUNNABLE_CODE],
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
         elif best_cluster == "summarize_distill" and has_doc:
-            dims.cognitive_goal = CognitiveGoal.SUMMARIZE_DISTILL
-            dims.knowledge_source = KnowledgeSource.INTERNAL_RAG
-            dims.grounding_policy = GroundingPolicy.STRICT_GROUNDING
-            dims.reasoning_mode = ReasoningMode.STRUCTURED_SYNTHESIS
-            dims.persona_posture = PersonaPosture.EXECUTIVE_BRIEF
-            dims.output_style = OutputStyle.EXECUTIVE_BRIEF
+            styles = [OutputStyle.STUDY_GUIDE_NOTES if "note" in (query or "").lower() else OutputStyle.EXECUTIVE_BRIEF]
+            if has_compare_cue:
+                styles.append(OutputStyle.COMPARISON_TABLE)
+            kwargs.update(
+                cognitive_goal=CognitiveGoal.SUMMARIZE_DISTILL,
+                knowledge_sources=[KnowledgeSource.INTERNAL_RAG],
+                grounding_policies=[GroundingPolicy.STRICT_GROUNDING],
+                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
+                persona_postures=[PersonaPosture.EXECUTIVE_BRIEF],
+                output_styles=styles,
+            )
+            kwargs.pop("knowledge_source", None)
+            kwargs.pop("grounding_policy", None)
+            kwargs.pop("reasoning_mode", None)
+            kwargs.pop("persona_posture", None)
+            kwargs.pop("output_style", None)
 
-    dims.goal_probs = goal_probs
+    art_spec = detect_requested_artifact_spec(query)
+    if art_spec:
+        cur_styles = list(kwargs.get("output_styles") or [kwargs.get("output_style") or OutputStyle.SHORT_DIRECT])
+        if art_spec.get("format"):
+            if OutputStyle.INTERACTIVE_ARTIFACT not in cur_styles:
+                cur_styles.append(OutputStyle.INTERACTIVE_ARTIFACT)
+            kwargs["output_styles"] = cur_styles
+            kwargs.pop("output_style", None)
+            kwargs["artifact_format"] = art_spec["format"]
+        if art_spec.get("target_pages"):
+            kwargs["target_pages"] = art_spec["target_pages"]
+
+    dims = RoutingDimensions(**kwargs)
     return {"cognitive_goal": goal_probs, "comparison_cluster": comparison_scores}, dims
 
 
@@ -495,7 +574,7 @@ class Stage1SemanticRouter:
         doc_mismatch = (top_route in ("local_rag", "graph_rag")) and not has_doc
 
         comparison_scores = self._comparison_index.score(query)
-        dim_probs, s1_dims = _build_stage1_dimensions(comparison_scores, top_route, has_doc=has_doc)
+        dim_probs, s1_dims = _build_stage1_dimensions(comparison_scores, top_route, has_doc=has_doc, query=query)
 
         # Calibrated TF-IDF + L2 logistic fallback distributes mass over 8 classes and typically
         # peaks around 0.50-0.80 on clear queries vs Aurelio's sharp 0.92 softmax. Only allow

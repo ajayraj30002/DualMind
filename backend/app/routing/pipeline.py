@@ -27,6 +27,7 @@ from .taxonomy import (
     ModelTier,
     PipelineRequest,
     ReasoningEffort,
+    ReasoningMode,
     RetrievalScope,
     RoutingDecision,
     RoutingDimensions,
@@ -161,15 +162,24 @@ class IntentPipeline:
         s1 = get_stage1_router().evaluate(request, s0)
         latencies["stage1"] = s1.latency_ms
 
-        if s1.early_exit and s1.route_name is not None:
+        s1_dims = s1.dimensions or default_dimensions_for_intent(
+            IntentClass(s1.route_name) if s1.route_name else IntentClass.DIRECT,
+            RetrievalScope.NONE,
+        )
+        if s1.early_exit and s1.route_name is not None and s1_dims.all_dimensions_populated():
             intent = IntentClass(s1.route_name)
             scope = INTENT_TO_DEFAULT_SCOPE.get(intent.value, RetrievalScope.NONE)
             if s0.large_doc_rag and scope == RetrievalScope.FULL_DOCUMENT:
                 scope = RetrievalScope.LOCAL_FACT_RAG
             tier = s0.model_tier_override or INTENT_TO_DEFAULT_TIER.get(intent.value, ModelTier.BALANCED_FLAGSHIP)
             effort = INTENT_TO_DEFAULT_EFFORT.get(intent.value, ReasoningEffort.MEDIUM)
-            if tier == ModelTier.DEEP_REASONING:
+            dims_rmodes = s1_dims.resolved_reasoning_modes()
+            if tier == ModelTier.DEEP_REASONING or any(
+                rm in (ReasoningMode.DEEP_REASONING, ReasoningMode.PARALLEL_MAP_REDUCE) for rm in dims_rmodes
+            ):
                 effort = ReasoningEffort.HIGH
+            elif ReasoningMode.STRUCTURED_SYNTHESIS in dims_rmodes and effort == ReasoningEffort.LOW:
+                effort = ReasoningEffort.MEDIUM
 
             query = s0.cleaned_query or request.question
             dag = _single_step_dag(intent, scope, query, code_sandbox=s0.code_sandbox)
@@ -279,10 +289,16 @@ class IntentPipeline:
         if dag.clarify_user:
             final_intent = IntentClass.CLARIFY_USER
 
+        final_dims = s3.dimensions or s2.dimensions or default_dimensions_for_intent(final_intent, final_scope)
         final_tier = s0.model_tier_override or s3.model_tier or s2.model_tier
         final_effort = s3.reasoning_effort or s2.reasoning_effort
-        if final_tier == ModelTier.DEEP_REASONING:
+        final_rmodes = final_dims.resolved_reasoning_modes()
+        if final_tier == ModelTier.DEEP_REASONING or any(
+            rm in (ReasoningMode.DEEP_REASONING, ReasoningMode.PARALLEL_MAP_REDUCE) for rm in final_rmodes
+        ):
             final_effort = ReasoningEffort.HIGH
+        elif ReasoningMode.STRUCTURED_SYNTHESIS in final_rmodes and final_effort == ReasoningEffort.LOW:
+            final_effort = ReasoningEffort.MEDIUM
 
         step_scopes = [st.retrieval_scope for st in dag.steps if st.retrieval_scope != RetrievalScope.NONE]
         if len(set(step_scopes)) > 1:

@@ -1594,6 +1594,7 @@ def get_full_document_prompts(
     intent: str,
     conversation_context: Optional[str] = None,
     target_pages: Optional[int] = None,
+    dimensions: Any = None,
 ):
     return build_full_document_prompts(
         question,
@@ -1602,6 +1603,7 @@ def get_full_document_prompts(
         intent,
         conversation_context=conversation_context,
         target_pages=target_pages,
+        dimensions=dimensions,
     )
 
 
@@ -1743,6 +1745,7 @@ def get_rag_prompts(
     conversation_context: Optional[str] = None,
     intent: str = "FACTUAL_LOOKUP",
     target_pages: Optional[int] = None,
+    dimensions: Any = None,
 ):
     return build_rag_prompts(
         question,
@@ -1750,6 +1753,7 @@ def get_rag_prompts(
         conversation_context=conversation_context,
         intent=intent,
         target_pages=target_pages,
+        dimensions=dimensions,
     )
 
 
@@ -2408,6 +2412,7 @@ async def hybrid_search_stream(
                     conversation_context=conversation_context,
                     intent=full_intent,
                     target_pages=requested_pages,
+                    dimensions=decision.dimensions,
                 )
             elif combined_len <= 22000 and (len(report_candidate_files) == 1 or artifact_spec or scope == RetrievalScope.FULL_DOCUMENT):
                 yield {"type": "metadata", "search_type_used": "PDF Document", "sources": sources, "routing_metadata": routing_meta}
@@ -2418,6 +2423,7 @@ async def hybrid_search_stream(
                     full_intent,
                     conversation_context,
                     target_pages=requested_pages,
+                    dimensions=decision.dimensions,
                 )
             else:
                 system_prompt = None
@@ -2651,6 +2657,7 @@ async def hybrid_search_stream(
         conversation_context,
         prompt_intent,
         target_pages=requested_pages,
+        dimensions=decision.dimensions,
     )
     system_prompt = _append_cached_zone_b(
         system_prompt,

@@ -330,12 +330,88 @@ def format_conversation_context(
     )
 
 
-def format_style_block(style_profile: Dict[str, object]) -> str:
-    """Render the intent-decided talking style and formatting block for user-turn prompts."""
+def format_5d_directives(dimensions: Any) -> str:
+    """Format multi-select 5D routing dimensions into concrete generation directives."""
+    if dimensions is None:
+        return ""
+
+    def _vals(single_attr: str, list_attr: str) -> List[str]:
+        if isinstance(dimensions, dict):
+            raw_list = dimensions.get(list_attr)
+            raw_single = dimensions.get(single_attr)
+        else:
+            raw_list = getattr(dimensions, list_attr, None)
+            raw_single = getattr(dimensions, single_attr, None)
+        out: List[str] = []
+        for item in (raw_list if isinstance(raw_list, list) and raw_list else ([raw_single] if raw_single is not None else [])):
+            v = getattr(item, "value", item)
+            if v and str(v) not in out:
+                out.append(str(v))
+        return out
+
+    primary_goal = getattr(
+        dimensions.get("cognitive_goal") if isinstance(dimensions, dict) else getattr(dimensions, "cognitive_goal", None),
+        "value",
+        dimensions.get("cognitive_goal") if isinstance(dimensions, dict) else getattr(dimensions, "cognitive_goal", None),
+    )
+    sec_goals = _vals("cognitive_goal", "secondary_goals")
+    goals = [g for g in ([str(primary_goal)] if primary_goal else []) + sec_goals if g]
+    # Deduplicate preserving order
+    goals = list(dict.fromkeys(goals))
+
+    sources = _vals("knowledge_source", "knowledge_sources")
+    grounding = _vals("grounding_policy", "grounding_policies")
+    reasoning = _vals("reasoning_mode", "reasoning_modes")
+    personas = _vals("persona_posture", "persona_postures")
+    styles = _vals("output_style", "output_styles")
+    art_fmt = (
+        dimensions.get("artifact_format") if isinstance(dimensions, dict) else getattr(dimensions, "artifact_format", None)
+    )
+
+    lines: List[str] = []
+    if len(goals) > 1:
+        lines.append(f"- Multi-goal focus: {', '.join(goals)}")
+    if "hybrid_web_parametric" in sources or ("parametric_primary" in sources and "live_web" in sources):
+        lines.append(
+            "- Hybrid Parametric + Web synthesis: build the foundational architecture/concepts from core engineering "
+            "principles and ground recent specs, versions, or live facts in numbered web citations [1]."
+        )
+    elif "hybrid_web_internal" in sources or ("internal_rag" in sources and "live_web" in sources):
+        lines.append(
+            "- Hybrid Document + Web synthesis: anchor primary facts in uploaded document(s) first and keep external "
+            "web context cleanly separated and cited [1]."
+        )
+    if len(grounding) > 1:
+        lines.append(f"- Grounding policies: {', '.join(grounding)}")
+    if "deep_reasoning" in reasoning or "parallel_map_reduce" in reasoning:
+        lines.append("- Reasoning depth: perform thorough step-by-step analysis covering edge cases and trade-offs.")
+    if len(personas) > 1:
+        lines.append(f"- Blended posture: combine {', '.join(personas)}.")
+    if len(styles) > 1 or "comparison_table" in styles or "interactive_artifact" in styles:
+        lines.append(f"- Combined output formats: {', '.join(styles)}")
+        if "comparison_table" in styles:
+            lines.append("  * Include a clean Markdown comparison table (`| Dimension | ... |`) integrated cleanly into the answer.")
+        if "runnable_code" in styles:
+            lines.append("  * Include complete, copy-paste-ready fenced code blocks alongside prose.")
+        if "interactive_artifact" in styles:
+            if art_fmt == "csv":
+                lines.append("  * Ensure key data/comparisons are structured in a crisp Markdown table (`| Col1 | Col2 | ... |`) so CSV export preserves every row cleanly.")
+            elif art_fmt in ("pdf", "docx"):
+                lines.append(f"  * Format with clear ## section headings and clean tables for crisp {art_fmt.upper()} report export.")
+
+    if not lines:
+        return ""
+    return "\n5D ROUTING DIRECTIVES:\n" + "\n".join(lines)
+
+
+def format_style_block(style_profile: Dict[str, object], dimensions: Any = None) -> str:
+    """Render the intent-decided talking style, formatting, and multi-select 5D block."""
+    directives = format_5d_directives(dimensions)
     return (
         f"STYLE & FORMATTING:\n"
         f"- Talking style: {style_profile['talking_style']}\n"
         f"- Formatting: {style_profile['formatting']}"
+        f"{directives}"
     )
 
 
@@ -394,7 +470,7 @@ def build_conversational_prompts(
         return system_prompt, task, temp, max_tokens
 
     context_section = format_conversation_context(conversation_context, max_chars=1500)
-    style_block = format_style_block(profile)
+    style_block = format_style_block(profile, dimensions=dimensions)
 
     if style_key == "code_agent":
         sandbox_note = (
@@ -524,11 +600,12 @@ def build_full_document_prompts(
     intent: str,
     conversation_context: Optional[str] = None,
     target_pages: Optional[int] = None,
+    dimensions: Any = None,
 ):
     context_section = format_conversation_context(conversation_context, max_chars=1500, header="Previous conversation")
     norm = (intent or "SUMMARIZE").upper()
-    _, profile = resolve_intent_style(norm, question=question, has_pdf=True)
-    style_block = format_style_block(profile)
+    _, profile = resolve_intent_style(norm, question=question, has_pdf=True, dimensions=dimensions)
+    style_block = format_style_block(profile, dimensions=dimensions)
     length_rule = _format_target_length_rule(target_pages)
     max_tokens = resolve_report_token_budget(target_pages, int(profile["max_tokens"]))
 
@@ -591,12 +668,13 @@ def build_large_report_synthesis_prompts(
     conversation_context: Optional[str] = None,
     intent: str = "GENERATE_NOTES",
     target_pages: Optional[int] = None,
+    dimensions: Any = None,
 ):
     """Synthesize parallel large-document section notes into one cohesive multi-page report/note."""
     context_section = format_conversation_context(conversation_context, max_chars=1200, header="Previous conversation")
     norm = (intent or "GENERATE_NOTES").upper()
-    _, profile = resolve_intent_style(norm, question=question, has_pdf=True)
-    style_block = format_style_block(profile)
+    _, profile = resolve_intent_style(norm, question=question, has_pdf=True, dimensions=dimensions)
+    style_block = format_style_block(profile, dimensions=dimensions)
     effective_pages = target_pages or 3
     max_tokens = resolve_report_token_budget(effective_pages, max(int(profile["max_tokens"]), 2400))
     length_rule = _format_target_length_rule(target_pages)
@@ -632,19 +710,20 @@ def build_rag_prompts(
     conversation_context: Optional[str] = None,
     intent: str = "FACTUAL_LOOKUP",
     target_pages: Optional[int] = None,
+    dimensions: Any = None,
 ):
     context_section = format_conversation_context(conversation_context, max_chars=1000, header="Previous conversation")
     norm_intent = (intent or "FACTUAL_LOOKUP").upper()
 
     if not sources:
-        _, profile = resolve_intent_style(norm_intent, question=question)
+        _, profile = resolve_intent_style(norm_intent, question=question, dimensions=dimensions)
         prompt = f"""{context_section}User asked: "{question}"
 
 No relevant sources were found. Answer from your general knowledge if you can, warmly and plainly.
 Be honest — if you are not certain, say so clearly. Do not hallucinate.
 If this is a follow-up question, use the conversation context above.
 
-{format_style_block(profile)}
+{format_style_block(profile, dimensions=dimensions)}
 
 Answer:"""
         return DUALMIND_CORE_PERSONA, prompt, 0.35, 1536
@@ -696,8 +775,9 @@ Answer:"""
         question=question,
         has_pdf=bool(pdf_sources),
         has_web=bool(web_sources),
+        dimensions=dimensions,
     )
-    style_block = format_style_block(profile)
+    style_block = format_style_block(profile, dimensions=dimensions)
     temp = float(profile["temperature"])
     max_tokens = resolve_report_token_budget(target_pages, int(profile["max_tokens"]))
     length_rule = _format_target_length_rule(target_pages)

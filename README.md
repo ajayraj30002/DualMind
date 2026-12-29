@@ -98,15 +98,17 @@ DualMind routes every query through a cascading **4-tier, 5-dimensional pipeline
 | **Stage 2 — 12-Head Multi-LoRA Classifier** | Shared ModernBERT backbone predicting 7 intents, tier, freshness, scope, safety + all 5 dimensions (`goal`, `source`, `grounding`, `reasoning`, `ambiguity`, `persona`, `style`) | `< 5 ms` surrogate / CPU ONNX |
 | **Stage 3 — DAG Planner** | Coreference resolution, clarification gate, 5D refinement & parallel multi-step DAG decomposition | `On escalation` |
 
-### 5-Dimensional Intent Space
+### 5-Dimensional Multi-Select Intent Space
+
+Each of the 5 dimensions supports **multi-select** (`>= 1` values per dimension, e.g. combining `structured_blueprint` + `comparison_table` + `interactive_artifact` or `parametric_primary` + `live_web`), while preserving early-exit whenever all 5 dimension slots are populated with high confidence.
 
 | Dimension | Possible States |
 |---|---|
-| **1. Cognitive Goal** | `casual_social`, `fact_lookup`, `learn_concept`, `design_architecture`, `implement_guidance`, `implement_code`, `debug_troubleshoot`, `compare_evaluate`, `summarize_distill`, `synthesize_research`, `analyze_data`, `execute_action`, `creative_draft`, `recall_memory` |
-| **2. Knowledge Source & Grounding** | Sources: `parametric_primary`, `internal_rag`, `workspace_memory`, `live_web`, `hybrid_web_internal`, `hybrid_web_parametric` · Grounding: `parametric_only`, `web_optional_verify`, `enrichment_blend`, `strict_grounding`, `memory_grounded` |
-| **3. Reasoning & Ambiguity** | Reasoning: `fast_direct`, `structured_synthesis`, `deep_reasoning`, `parallel_map_reduce` · Ambiguity: `answer_directly`, `state_assumptions_and_answer`, `clarify_first`, `scope_then_deepen` |
-| **4. Persona Posture** | `warm_companion`, `direct_concise`, `senior_architect_mentor`, `peer_engineer`, `socratic_tutor`, `research_analyst`, `executive_brief`, `creative_partner` |
-| **5. Output Style & Calibration** | `short_direct`, `conversational_prose`, `structured_blueprint`, `comparison_table`, `runnable_code`, `executive_brief`, `study_guide_notes`, `evidence_cited_report`, `interactive_artifact` |
+| **1. Cognitive Goal (`>= 1`)** | `casual_social`, `fact_lookup`, `learn_concept`, `design_architecture`, `implement_guidance`, `implement_code`, `debug_troubleshoot`, `compare_evaluate`, `summarize_distill`, `synthesize_research`, `analyze_data`, `execute_action`, `creative_draft`, `recall_memory` |
+| **2. Knowledge Source & Grounding (`>= 1`)** | Sources: `parametric_primary`, `internal_rag`, `workspace_memory`, `live_web`, `hybrid_web_internal`, `hybrid_web_parametric` · Grounding: `parametric_only`, `web_optional_verify`, `enrichment_blend`, `strict_grounding`, `memory_grounded` |
+| **3. Reasoning & Ambiguity (`>= 1`)** | Reasoning: `fast_direct`, `structured_synthesis`, `deep_reasoning`, `parallel_map_reduce` · Ambiguity: `answer_directly`, `state_assumptions_and_answer`, `clarify_first`, `scope_then_deepen` |
+| **4. Persona Posture (`>= 1`)** | `warm_companion`, `direct_concise`, `senior_architect_mentor`, `peer_engineer`, `socratic_tutor`, `research_analyst`, `executive_brief`, `creative_partner` |
+| **5. Output Style & Export (`>= 1`)** | `short_direct`, `conversational_prose`, `structured_blueprint`, `comparison_table`, `runnable_code`, `executive_brief`, `study_guide_notes`, `evidence_cited_report`, `interactive_artifact` (`PDF` / `DOCX` / `CSV`) |
 
 ### Canonical Intent Classes
 

@@ -764,6 +764,58 @@ def test_stage1_semantic_comparison_examples_and_seed_5d_samples():
     assert all("goals" in s and "output_style" in s and "grounding_policy" in s for s in samples)
 
 
+def test_5d_multiselect_dimensions_decimal_guard_and_rag_wiring():
+    from app.rag.prompts import build_rag_prompts
+    from app.routing.stage1_semantic import is_single_clause
+    from app.routing.taxonomy import (
+        KnowledgeSource,
+        OutputStyle,
+        ReasoningEffort,
+    )
+
+    # Decimal version strings like "2.0" must NOT trigger false multi-clause splitting
+    assert is_single_clause("oidc and oauth 2.0, give steps to implement it in your system") is True
+    assert is_single_clause("First analyze the PDF. Then search the web for updates.") is False
+
+    pipe = IntentPipeline()
+
+    # Combined Blueprint + Comparison Table + Effort alignment (STRUCTURED_SYNTHESIS -> >= MEDIUM)
+    oidc_dec = pipe.classify_and_plan(
+        PipelineRequest(question="oidc and oauth 2.0, give steps to implement it in your system")
+    )
+    assert oidc_dec.exit_stage < 3
+    assert oidc_dec.reasoning_effort in (ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+    assert oidc_dec.dimensions.all_dimensions_populated()
+    assert OutputStyle.STRUCTURED_BLUEPRINT in oidc_dec.dimensions.resolved_output_styles()
+    assert OutputStyle.COMPARISON_TABLE in oidc_dec.dimensions.resolved_output_styles()
+
+    # Combined Artifact Export + Comparison Table -> multi-select output_styles + artifact_format
+    csv_dec = pipe.classify_and_plan(
+        PipelineRequest(question="compare latest 2026 Redis vs Dragonfly throughput and export as CSV")
+    )
+    assert csv_dec.dimensions.artifact_format == "csv"
+    assert OutputStyle.COMPARISON_TABLE in csv_dec.dimensions.resolved_output_styles()
+    assert OutputStyle.INTERACTIVE_ARTIFACT in csv_dec.dimensions.resolved_output_styles()
+
+    # Hybrid Parametric + Web dimension enrichment wired cleanly into build_rag_prompts
+    hyb_dec = pipe.classify_and_plan(
+        PipelineRequest(question="oidc and oauth 2.0 implementation steps with latest 2026 RFC updates")
+    )
+    assert KnowledgeSource.HYBRID_WEB_PARAMETRIC in hyb_dec.dimensions.resolved_knowledge_sources()
+
+    _, rag_prompt, _, _ = build_rag_prompts(
+        "compare latest 2026 Redis vs Dragonfly throughput and export as CSV",
+        sources=[{"source_type": "Web Search", "title": "Bench", "url": "https://example.com", "content": "Redis vs Dragonfly throughput."}],
+        intent="WEB_SEARCH",
+        dimensions=csv_dec.dimensions,
+    )
+    assert "5D ROUTING DIRECTIVES:" in rag_prompt
+    assert "comparison_table" in rag_prompt
+    assert "interactive_artifact" in rag_prompt
+    assert "CSV export" in rag_prompt
+
+
+
 
 
 

@@ -191,6 +191,8 @@ def test_detect_requested_artifact_format():
     assert library_service.detect_requested_artifact_format("Create a PDF report summarizing these findings") == "pdf"
     assert library_service.detect_requested_artifact_format("Please generate a Word document report of our notes") == "docx"
     assert library_service.detect_requested_artifact_format("Export this comparison as a docx") == "docx"
+    assert library_service.detect_requested_artifact_format("Export this comparison table as a CSV") == "csv"
+    assert library_service.detect_requested_artifact_format("Generate a csv spreadsheet of the metrics") == "csv"
     assert library_service.detect_requested_artifact_format("What does my PDF say about revenue?") is None
     assert library_service.detect_requested_artifact_format("Summarize this PDF") is None
 
@@ -198,6 +200,50 @@ def test_detect_requested_artifact_format():
         "analyse these large pdf and make a 4 page note in pdf format"
     )
     assert spec == {"format": "pdf", "target_pages": 4}
+
+
+def test_csv_artifact_creation_from_table_and_prose(tmp_path, monkeypatch):
+    import csv
+    import io
+
+    monkeypatch.setattr(Config, "UPLOAD_DIR", str(tmp_path))
+
+    md_table = (
+        "## Comparison\n\n"
+        "| Protocol | Token | Best For |\n"
+        "|---|---|---|\n"
+        "| **OAuth 2.0** | Access Token | Authorization |\n"
+        "| **OIDC** | ID Token | Authentication |\n"
+    )
+    art_table = library_service.create_artifact(
+        user_id="user_csv",
+        title="Auth Protocol Comparison",
+        content=md_table,
+        fmt="csv",
+        sources=[{"title": "OAuth RFC", "url": "https://oauth.net"}],
+    )
+    assert art_table["format"] == "csv"
+    assert art_table["filename"].endswith(".csv")
+    csv_path, dl_name, dl_mime = library_service.resolve_artifact_download("user_csv", art_table["id"])
+    assert dl_name.endswith(".csv")
+    assert dl_mime.startswith("text/csv")
+    raw_csv = csv_path.read_text(encoding="utf-8-sig")
+    rows = list(csv.reader(io.StringIO(raw_csv)))
+    assert rows[0] == ["Protocol", "Token", "Best For"]
+    assert rows[1] == ["OAuth 2.0", "Access Token", "Authorization"]
+    assert rows[2] == ["OIDC", "ID Token", "Authentication"]
+    assert ["OAuth RFC", "https://oauth.net"] in rows
+
+    art_prose = library_service.create_artifact(
+        user_id="user_csv",
+        title="Notes Export",
+        content="## Overview\n- Key item one\n- Key item two",
+        fmt="csv",
+    )
+    prose_path, _, _ = library_service.resolve_artifact_download("user_csv", art_prose["id"])
+    prose_rows = list(csv.reader(io.StringIO(prose_path.read_text(encoding="utf-8-sig"))))
+    assert prose_rows[0] == ["Section", "Content"]
+    assert ["Overview", "Key item one"] in prose_rows
 
 
 def test_library_fastapi_endpoints(tmp_path, monkeypatch):
