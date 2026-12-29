@@ -679,10 +679,20 @@ kbd {
   gap: 2px;
 }
 
+.auth-brand {
+  gap: 14px;
+}
+
+.auth-brand .brand-icon-frame {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+}
+
 .auth-brand .brand-title {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  font-size: 31px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
   line-height: 1.05;
   color: var(--text-1);
 }
@@ -865,37 +875,76 @@ kbd {
   margin-bottom: 2px;
 }
 
-.google-btn-host {
+.google-btn-wrap {
+  position: relative;
   width: 100%;
-  min-height: 40px;
+  height: 40px;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.google-btn-visual {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  color: var(--text-1);
+  font: 500 14px var(--font-ui);
+  letter-spacing: -0.005em;
+  pointer-events: none;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+html[data-theme="light"] .google-btn-visual {
+  background: #ffffff;
+}
+
+.google-g-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.google-btn-wrap:has(#googleSignInBtnHost:empty) .google-btn-visual {
+  opacity: 0.72;
+}
+
+.google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):hover .google-btn-visual {
+  background: var(--bg-3);
+  border-color: var(--input-hover-border);
+}
+
+html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):hover .google-btn-visual {
+  background: #f5f7fb;
+}
+
+.google-btn-host {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
   display: flex;
   justify-content: center;
   align-items: center;
-  border-radius: var(--r-md);
-  overflow: hidden;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  opacity: 0.001;
+  cursor: pointer;
 }
 
 .google-btn-host:empty {
-  height: 40px;
-  background: linear-gradient(90deg, var(--gsi-shimmer-a) 25%, var(--gsi-shimmer-b) 50%, var(--gsi-shimmer-a) 75%);
-  background-size: 200% 100%;
-  animation: gsiSkeleton 1.2s ease-in-out infinite;
-  border: 1px solid var(--line-strong);
-  box-shadow: none;
   pointer-events: none;
 }
 
-.google-btn-host:empty::before {
-  content: "Loading Google Sign-In…";
-  font: 500 13px var(--font-ui);
-  color: var(--text-3);
-  letter-spacing: -0.005em;
-}
-
-@keyframes gsiSkeleton {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+.google-btn-host > div,
+.google-btn-host iframe {
+  width: 100% !important;
+  min-height: 40px !important;
 }
 
 .auth-divider {
