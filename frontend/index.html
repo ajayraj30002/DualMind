@@ -596,30 +596,25 @@
                             <textarea id="messageInput" placeholder="Ask about your documents, the web, or a past chat" rows="1" aria-label="Message input"></textarea>
 
                             <div class="composer-bar">
+                                <button type="button" id="attachPdfBtn" class="chip chip-icon-only" aria-label="Attach files" title="Attach files (PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, HTML, JSON, YAML, Images)">
+                                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                                </button>
                                 <div class="composer-plus-wrap">
-                                    <button type="button" id="composerPlusBtn" class="chip chip-icon-only composer-plus-btn" aria-label="Attachments and research tools" aria-haspopup="menu" aria-expanded="false" title="Attach files or toggle Deep Research">
+                                    <button type="button" id="composerPlusBtn" class="chip chip-icon-only composer-plus-btn" aria-label="More capabilities" aria-haspopup="menu" aria-expanded="false" title="Tools &amp; capabilities">
                                         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                                     </button>
                                     <div id="composerPlusMenu" class="dropdown-menu-panel composer-menu-up composer-plus-menu hidden" role="menu">
-                                        <button type="button" id="attachPdfBtn" class="dropdown-menu-item" role="menuitem">
-                                            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                                            <span class="menu-item-body">
-                                                <strong>Add files &amp; PDFs</strong>
-                                                <small>Upload docs, sheets, code, or images</small>
-                                            </span>
-                                        </button>
                                         <button type="button" id="toggleDeepResearchMenuBtn" class="dropdown-menu-item" role="menuitemcheckbox" aria-checked="false">
                                             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>
                                             <span class="menu-item-body">
                                                 <strong>Deep Research</strong>
-                                                <small>Multi-lane Tavily + Exa deep synthesis</small>
+                                                <small>Multi-angle web &amp; source synthesis</small>
                                             </span>
                                             <svg class="ui-icon ui-icon-sm menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
                                         </button>
                                     </div>
                                 </div>
                                 <button type="button" id="deepResearchPill" class="composer-feature-pill hidden" aria-pressed="true" title="Turn off Deep Research">
-                                    <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>
                                     <span>Deep Research</span>
                                     <svg class="ui-icon ui-icon-sm pill-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                                 </button>

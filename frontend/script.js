@@ -2174,7 +2174,7 @@ function buildStatusStepsForStage(stage, detail = {}) {
                 kind: 'hybrid',
                 steps: [
                     { icon: 'search', text: 'Planning multi-angle research queries…' },
-                    { icon: 'globe', text: 'Preparing parallel Tavily & Exa feeds…' },
+                    { icon: 'globe', text: 'Preparing parallel web & research feeds…' },
                 ],
             };
         case 'searching_lanes':
@@ -3889,18 +3889,14 @@ function setupEventListeners() {
         }
     });
 
-    attachBtn?.addEventListener('click', () => {
-        composerPlusMenu?.classList.add('hidden');
-        composerPlusBtn?.setAttribute('aria-expanded', 'false');
-        fileInput?.click();
-    });
+    attachBtn?.addEventListener('click', () => fileInput?.click());
     deepResearchMenuBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
         setDeepResearchMode(!isDeepResearchMode);
         composerPlusMenu?.classList.add('hidden');
         composerPlusBtn?.setAttribute('aria-expanded', 'false');
         showToast(
-            isDeepResearchMode ? 'Deep Research enabled (multi-lane Tavily + Exa)' : 'Deep Research turned off',
+            isDeepResearchMode ? 'Deep Research enabled' : 'Deep Research turned off',
             'info',
             2200
         );
