@@ -24,6 +24,12 @@ except ImportError:
         return []
 
 try:
+    from .exa_domain import search_exa_domain
+except ImportError:
+    def search_exa_domain(query: str, top_k: int = 6, **_kwargs):
+        return []
+
+try:
     from .closed_domain import supabase as closed_supabase
 except ImportError:
     closed_supabase = None
@@ -2350,6 +2356,146 @@ async def hybrid_search_stream(
         }
         return
 
+    # ── Step 2c-bis: Ultra Deep Research Pipeline (Strictly UI-Triggered) ──
+    if (bool(deep_research) or decision.sub_intent == "deep_research_toggle") and search_type != "closed":
+        from .ultra_deep_research import (
+            build_ultra_deep_synthesis_prompts,
+            execute_ultra_deep_search,
+        )
+
+        yield _status_event("planning_research", {"query": (rewritten_query or question)[:90]})
+        ultra_q: asyncio.Queue = asyncio.Queue()
+        _ULTRA_DONE = object()
+
+        async def _emit_ultra_status(stage: str, detail: Dict[str, Any]) -> None:
+            if stage != "planning_research":
+                await ultra_q.put(("status", _status_event(stage, detail)))
+
+        async def _run_ultra_worker():
+            try:
+                res = await execute_ultra_deep_search(
+                    rewritten_query or question,
+                    user_id=user_id,
+                    search_type=search_type,
+                    conversation_context=conversation_context,
+                    filenames=session_or_attached_filenames or None,
+                    closed_search_fn=search_closed_domain if session_or_attached_filenames else None,
+                    graph_search_fn=search_graph_rag if session_or_attached_filenames else None,
+                    tavily_search_fn=search_open_domain,
+                    exa_search_fn=search_exa_domain,
+                    rerank_fn=rerank_with_cohere,
+                    llm_caller=_call_unified_llm,
+                    status_cb=_emit_ultra_status,
+                    top_k_per_lane=6,
+                    final_web_cap=12,
+                    enrich_top_pages=2,
+                )
+                await ultra_q.put(("result", res))
+            except Exception as ultra_err:
+                await ultra_q.put(("error", ultra_err))
+            finally:
+                await ultra_q.put(("done", _ULTRA_DONE))
+
+        ultra_task = asyncio.create_task(_run_ultra_worker())
+        ultra_res = None
+        while True:
+            kind, val = await ultra_q.get()
+            if kind == "status":
+                yield val
+            elif kind == "result":
+                ultra_res = val
+            elif kind == "error":
+                raise val
+            elif kind == "done":
+                break
+        await ultra_task
+
+        ultra_closed = ultra_res.closed_sources
+        ultra_web = ultra_res.web_sources
+        ultra_ui_sources: List[Dict[str, Any]] = []
+        ultra_pick = (ultra_closed[:4] + ultra_web[:8]) if (ultra_closed and ultra_web) else (ultra_closed[:6] + ultra_web[:10])
+        for s in ultra_pick[:10]:
+            is_pdf = s.get("source_type") == "PDF Document"
+            ultra_ui_sources.append({
+                "type": s.get("source_type"),
+                "title": (s.get("filename") or "PDF")[:64] if is_pdf else (s.get("title") or "Web")[:72],
+                "content": (s.get("content") or "")[:240],
+                "url": s.get("url", ""),
+            })
+
+        routing_meta["ultra_deep_research"] = True
+        routing_meta["providers_used"] = ultra_res.providers_used
+        routing_meta["research_lanes"] = [
+            {"id": ln.id, "label": ln.label, "provider": ln.provider, "query": ln.query}
+            for ln in ultra_res.lanes
+        ]
+
+        if ultra_closed and ultra_web:
+            ultra_mode = "Hybrid Search"
+        elif ultra_closed:
+            ultra_mode = "PDF Document"
+        elif ultra_web:
+            ultra_mode = "Web Search"
+        else:
+            ultra_mode = "No results"
+
+        yield _status_event("synthesizing_report", {"sources": len(ultra_web) + len(ultra_closed)})
+        yield {
+            "type": "metadata",
+            "search_type_used": ultra_mode,
+            "sources": ultra_ui_sources,
+            "closed_source_count": len(ultra_closed),
+            "open_source_count": len(ultra_web),
+            "routing_metadata": routing_meta,
+        }
+
+        sys_p, user_p, u_temp, u_max = build_ultra_deep_synthesis_prompts(
+            question,
+            web_sources=ultra_web,
+            closed_sources=ultra_closed,
+            lanes=ultra_res.lanes,
+            conversation_context=conversation_context,
+            dimensions=decision.dimensions,
+        )
+        sys_p = _append_cached_zone_b(
+            sys_p,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            workspace_id=workspace_id,
+            incognito=decision.incognito,
+        )
+        accumulated = ""
+        async for chunk in _stream_unified_llm(sys_p, user_p, u_temp, u_max, model=active_model):
+            accumulated += chunk
+            yield {"type": "token", "chunk": chunk}
+
+        clean_ultra = sanitize_verbose_response(accumulated) if accumulated.strip() else ""
+        if not clean_ultra:
+            raise RuntimeError(
+                _last_llm_error or "LLM returned an empty response. Please check your GEMINI_API_KEY configuration."
+            )
+
+        res_obj = {
+            "answer": clean_ultra,
+            "sources": ultra_ui_sources,
+            "search_type_used": ultra_mode,
+            "closed_source_count": len(ultra_closed),
+            "open_source_count": len(ultra_web),
+            "rewritten_query": rewritten_query,
+            "routing_metadata": routing_meta,
+        }
+        _remember_response(res_obj)
+        yield {
+            "type": "done",
+            "full_answer": clean_ultra,
+            "sources": ultra_ui_sources,
+            "search_type_used": ultra_mode,
+            "rewritten_query": rewritten_query,
+            "routing_metadata": routing_meta,
+        }
+        return
+
     # ── Step 2d: Full Document & Parallel Large-PDF Report/Note Mode ──
     artifact_spec = detect_requested_artifact_spec(question)
     requested_pages = (artifact_spec or {}).get("target_pages")
@@ -2493,6 +2639,7 @@ async def hybrid_search_stream(
     else:
         yield _status_event("doc_search", {"files": [fn[:40] for fn in session_or_attached_filenames[:3]]})
 
+    is_deep_research_mode = (decision.intent == IntentClass.DEEP_RESEARCH) or bool(deep_research)
     try:
         def _no_session_docs_search(*_args, **_kwargs):
             return []
@@ -2507,6 +2654,7 @@ async def hybrid_search_stream(
                 graph_search_fn=cached_graph_search if session_or_attached_filenames else _no_session_docs_search,
                 web_search_fn=cached_open_search,
                 filenames=session_or_attached_filenames or None,
+                deep_research=is_deep_research_mode,
             ),
             timeout=15.0,
         )
@@ -2604,6 +2752,11 @@ async def hybrid_search_stream(
         item["source_type"] = "Web Search"
         open_sources.append(item)
 
+    doc_rerank_cap = 12 if is_deep_research_mode else 8
+    doc_expand_cap = 6 if is_deep_research_mode else 5
+    web_rank_cap = 7 if is_deep_research_mode else 4
+    ui_cap = 8 if is_deep_research_mode else 6
+
     if len(closed_sources) > 1:
         yield _status_event("reranking", {"count": len(closed_sources)})
         # Reserve top anchor hits per decomposed sub-query so secondary entities aren't squeezed out by Cohere rerank
@@ -2619,22 +2772,27 @@ async def hybrid_search_stream(
                 if top_for_sq:
                     anchors.append(top_for_sq[0])
         closed_sources = _dedupe_sources(closed_sources)
-        reranked = await asyncio.to_thread(rerank_with_cohere, rewritten_query, closed_sources, top_n=min(8, len(closed_sources)))
-        closed_sources = _dedupe_sources(anchors + reranked)[:8]
+        reranked = await asyncio.to_thread(
+            rerank_with_cohere, rewritten_query, closed_sources, top_n=min(doc_rerank_cap, len(closed_sources))
+        )
+        closed_sources = _dedupe_sources(anchors + reranked)[:doc_rerank_cap]
 
     if closed_sources:
         closed_sources = await asyncio.to_thread(
-            expand_chunk_neighbors, closed_sources, user_id, max_expand_chunks=5, window=1, max_chars_per_chunk=2200
+            expand_chunk_neighbors, closed_sources, user_id, max_expand_chunks=doc_expand_cap, window=1, max_chars_per_chunk=2200
         )
 
     if open_sources:
         open_sources = _dedupe_sources(open_sources)
-        open_sources = _rank_web_sources_locally(rewritten_query, open_sources, top_n=4)
+        open_sources = _rank_web_sources_locally(rewritten_query, open_sources, top_n=web_rank_cap)
 
     # Build UI response sources preserving document citations alongside web citations
     response_sources = []
-    ui_pick = (closed_sources[:3] + open_sources[:4]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:5])
-    for s in ui_pick[:6]:
+    if is_deep_research_mode:
+        ui_pick = (closed_sources[:4] + open_sources[:5]) if (closed_sources and open_sources) else (closed_sources[:6] + open_sources[:7])
+    else:
+        ui_pick = (closed_sources[:3] + open_sources[:4]) if (closed_sources and open_sources) else (closed_sources[:4] + open_sources[:5])
+    for s in ui_pick[:ui_cap]:
         is_pdf = s.get("source_type") == "PDF Document"
         name = (s.get("filename") or "PDF")[:64] if is_pdf else (s.get("title") or "Web")[:72]
         response_sources.append({

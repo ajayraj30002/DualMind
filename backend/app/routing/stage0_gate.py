@@ -11,6 +11,7 @@ import re
 import time
 from typing import List, Optional, Tuple
 
+from ..services.library_service import detect_requested_artifact_spec
 from .taxonomy import (
     AmbiguityPolicy,
     AttachmentInfo,
@@ -311,13 +312,40 @@ def evaluate_stage0(request: PipelineRequest) -> Stage0Result:
                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                 )
 
-    # 5. Explicit Deep Research Toggle
+    # 5. Explicit UI Deep Research Toggle (`+ -> Deep Research`)
     if force_deep_research and not adversarial:
-        scope = RetrievalScope.HYBRID_RAG_WEB if (request.filename or request.attachments) else RetrievalScope.LIVE_WEB
+        has_chat_docs = bool(request.filename or request.attachments or request.available_documents)
         if force_closed:
             scope = RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG
+        elif force_web or not has_chat_docs:
+            scope = RetrievalScope.LIVE_WEB
+        else:
+            scope = RetrievalScope.HYBRID_RAG_WEB
         dims = default_dimensions_for_intent(IntentClass.DEEP_RESEARCH, scope, sub_intent="deep_research_toggle")
-        dims.reasoning_mode = ReasoningMode.DEEP_REASONING
+        art_spec = detect_requested_artifact_spec(cleaned_q)
+        styles = [OutputStyle.EVIDENCE_CITED_REPORT, OutputStyle.COMPARISON_TABLE]
+        if art_spec and art_spec.get("format"):
+            styles.append(OutputStyle.INTERACTIVE_ARTIFACT)
+        dims = RoutingDimensions(
+            cognitive_goal=CognitiveGoal.SYNTHESIZE_RESEARCH,
+            secondary_goals=[CognitiveGoal.COMPARE_EVALUATE],
+            knowledge_sources=(
+                [KnowledgeSource.HYBRID_WEB_INTERNAL, KnowledgeSource.INTERNAL_RAG, KnowledgeSource.LIVE_WEB]
+                if scope == RetrievalScope.HYBRID_RAG_WEB
+                else ([KnowledgeSource.INTERNAL_RAG] if force_closed else [KnowledgeSource.LIVE_WEB])
+            ),
+            grounding_policies=(
+                [GroundingPolicy.STRICT_GROUNDING, GroundingPolicy.ENRICHMENT_BLEND]
+                if scope == RetrievalScope.HYBRID_RAG_WEB
+                else ([GroundingPolicy.STRICT_GROUNDING] if force_closed else [GroundingPolicy.ENRICHMENT_BLEND])
+            ),
+            reasoning_modes=[ReasoningMode.DEEP_REASONING],
+            ambiguity_policy=AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+            persona_postures=[PersonaPosture.RESEARCH_ANALYST],
+            output_styles=styles,
+            artifact_format=(art_spec or {}).get("format"),
+            target_pages=(art_spec or {}).get("target_pages"),
+        )
         return Stage0Result(
             finalized=True,
             intent=IntentClass.DEEP_RESEARCH,

@@ -48,6 +48,7 @@ _SECRET_PATTERNS = (
     (re.compile(r"([?&]key=)[^&\s\"']+"), r"\1[REDACTED]"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(x-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+", re.IGNORECASE), r"\1[REDACTED]"),
 )
 
 
@@ -77,7 +78,12 @@ class Config:
 
     # API Keys
     TAVILY_API_KEY = _clean_env(os.getenv("TAVILY_API_KEY"))
+    EXA_API_KEY = _clean_env(os.getenv("EXA_API_KEY"))
     COHERE_API_KEY = _clean_env(os.getenv("COHERE_API_KEY"))
+
+    @classmethod
+    def get_exa_key(cls) -> str | None:
+        return cls.EXA_API_KEY or _clean_env(os.getenv("EXA_API_KEY"))
     GROQ_API_KEY = _clean_env(os.getenv("GROQ_API_KEY"))
     GROQ_MODEL = _clean_env(os.getenv("GROQ_MODEL"))
     GOOGLE_CLIENT_ID = _clean_env(os.getenv("GOOGLE_CLIENT_ID"))

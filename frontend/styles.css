@@ -2009,6 +2009,42 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
   justify-content: center;
 }
 
+.composer-plus-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.composer-plus-menu {
+  left: 0;
+  right: auto;
+  min-width: 262px;
+}
+
+.composer-feature-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--web-line);
+  background: var(--web-soft);
+  color: var(--web);
+  font: 500 12px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.composer-feature-pill:hover {
+  filter: brightness(1.08);
+}
+
+.composer-feature-pill .pill-close-icon {
+  opacity: 0.72;
+}
+
 .chip b {
   font-weight: 500;
   color: var(--text-1);
@@ -3892,6 +3928,17 @@ a.source-popup-card:hover .source-popup-ext {
     right: 0;
     min-width: min(260px, calc(100vw - 28px));
     max-width: calc(100vw - 28px);
+  }
+
+  .composer-plus-menu {
+    left: 0;
+    right: auto;
+  }
+
+  .composer-feature-pill {
+    max-width: 138px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .seg {

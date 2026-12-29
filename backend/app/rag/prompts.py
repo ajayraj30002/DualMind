@@ -731,11 +731,15 @@ Answer:"""
     pdf_sources = [s for s in sources if s.get("source_type") == "PDF Document"]
     web_sources = [s for s in sources if s.get("source_type") == "Web Search"]
 
+    max_pdf_sources = 12 if norm_intent == "DEEP_RESEARCH" else 8
+    max_web_sources = 7 if norm_intent == "DEEP_RESEARCH" else 4
+    pdf_ui_prefix = 4 if norm_intent == "DEEP_RESEARCH" else 3
+
     context_parts = []
     if pdf_sources:
         pdf_header = "FROM UPLOADED DOCUMENT(S) (PRIMARY SOURCE):" if web_sources else "FROM UPLOADED DOCUMENT(S):"
         context_parts.append(pdf_header)
-        for s in pdf_sources[:8]:
+        for s in pdf_sources[:max_pdf_sources]:
             content = (s.get("content") or "")[:2400]
             fname = s.get("filename", "Document")
             ents = s.get("graph_entities")
@@ -751,8 +755,8 @@ Answer:"""
             if pdf_sources else f"FROM WEB SEARCH (Retrieved UTC {today_utc}):"
         )
         context_parts.append(label)
-        base_idx = len(pdf_sources[:3]) if pdf_sources else 0
-        for i, s in enumerate(web_sources[:4], 1):
+        base_idx = len(pdf_sources[:pdf_ui_prefix]) if pdf_sources else 0
+        for i, s in enumerate(web_sources[:max_web_sources], 1):
             cite_num = base_idx + i
             content = (s.get("content") or "")[:1600]
             title = (s.get("title") or f"Source {cite_num}").strip()

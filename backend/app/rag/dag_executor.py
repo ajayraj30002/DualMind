@@ -101,11 +101,16 @@ async def _run_step(
     graph_search_fn: Callable[..., List[Dict[str, Any]]],
     web_search_fn: Callable[..., List[Dict[str, Any]]],
     filenames: Optional[List[str]] = None,
+    deep_research: bool = False,
 ) -> Dict[str, Any]:
     """Execute one retrieval step off the event loop."""
     scope = step.retrieval_scope
     allow_closed = search_type != "open"
     allow_web = search_type != "closed"
+    is_deep = bool(deep_research) or (step.intent == IntentClass.DEEP_RESEARCH)
+    web_k = 8 if is_deep else 5
+    doc_single_k, doc_multi_k = (12, 8) if is_deep else (10, 7)
+    hyb_single_k, hyb_multi_k = (12, 8) if is_deep else (8, 6)
 
     closed_out: List[Dict[str, Any]] = []
     open_out: List[Dict[str, Any]] = []
@@ -137,18 +142,18 @@ async def _run_step(
         return merged
 
     if scope == RetrievalScope.LOCAL_FACT_RAG and allow_closed:
-        closed_out = await _run_closed(local_search_fn, 10, 7)
+        closed_out = await _run_closed(local_search_fn, doc_single_k, doc_multi_k)
     elif scope == RetrievalScope.GLOBAL_SYNTHESIS_GRAPHRAG and allow_closed:
-        closed_out = await _run_closed(graph_search_fn, 10, 7)
+        closed_out = await _run_closed(graph_search_fn, doc_single_k, doc_multi_k)
     elif scope == RetrievalScope.LIVE_WEB and allow_web:
-        open_out = await asyncio.to_thread(web_search_fn, step.query, top_k=5)
+        open_out = await asyncio.to_thread(web_search_fn, step.query, top_k=web_k)
     elif scope == RetrievalScope.HYBRID_RAG_WEB:
         tasks = []
         if allow_closed:
             fn = graph_search_fn if step.intent in (IntentClass.DEEP_RESEARCH, IntentClass.GRAPH_RAG) else local_search_fn
-            tasks.append(("closed", _run_closed(fn, 8, 6)))
+            tasks.append(("closed", _run_closed(fn, hyb_single_k, hyb_multi_k)))
         if allow_web:
-            tasks.append(("open", asyncio.to_thread(web_search_fn, step.query, top_k=5)))
+            tasks.append(("open", asyncio.to_thread(web_search_fn, step.query, top_k=web_k)))
 
         if tasks:
             gathered = await asyncio.gather(*(t[1] for t in tasks), return_exceptions=True)
@@ -177,6 +182,7 @@ async def execute_dag_retrieval(
     graph_search_fn: Callable[..., List[Dict[str, Any]]],
     web_search_fn: Callable[..., List[Dict[str, Any]]],
     filenames: Optional[List[str]] = None,
+    deep_research: bool = False,
 ) -> DAGExecutionResult:
     """
     Execute retrieval steps in topological waves.
@@ -215,6 +221,7 @@ async def execute_dag_retrieval(
                     graph_search_fn=graph_search_fn,
                     web_search_fn=web_search_fn,
                     filenames=filenames,
+                    deep_research=deep_research,
                 )
                 for step in ready
             ),

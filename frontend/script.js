@@ -196,6 +196,7 @@ let loginPage, chatPage, sessionListDiv, messagesDiv, messageInput, sendBtn;
 let newChatBtn, logoutBtn, chatTitleSpan, attachBtn, fileInput, fileBadge;
 let modeBtns, loadingOverlay, sidebar, sidebarToggle, scrollBottomBtn;
 let sessionSearchInput, clearSearchBtn;
+let isDeepResearchMode = false;
 
 // Modal references
 let confirmModal, confirmTitle, confirmMessage, confirmActionBtn, confirmCancelBtn;
@@ -1389,6 +1390,7 @@ async function sendMessage() {
                 uploaded_document: primaryUploadedDoc,
                 attachments: attachmentPayloads.length ? attachmentPayloads : undefined,
                 model: currentSelectedModel || undefined,
+                deep_research: Boolean(isDeepResearchMode),
                 incognito: isIncognito
             })
         });
@@ -2165,6 +2167,39 @@ function buildStatusStepsForStage(stage, detail = {}) {
                     { icon: 'file', text: `Searching ${fileLabel} & live web…` },
                     { icon: 'globe', text: 'Checking live web evidence…' },
                     { icon: 'search', text: 'Cross-referencing document & web facts…' },
+                ],
+            };
+        case 'planning_research':
+            return {
+                kind: 'hybrid',
+                steps: [
+                    { icon: 'search', text: 'Planning multi-angle research queries…' },
+                    { icon: 'globe', text: 'Preparing parallel Tavily & Exa feeds…' },
+                ],
+            };
+        case 'searching_lanes':
+            return {
+                kind: 'web',
+                steps: [
+                    { icon: 'globe', text: 'Searching official docs & specifications…' },
+                    { icon: 'search', text: 'Querying neural research & benchmarks…' },
+                    { icon: 'globe', text: 'Scanning recent industry news & field reports…' },
+                ],
+            };
+        case 'extracting_sources':
+            return {
+                kind: 'web',
+                steps: [
+                    { icon: 'file', text: docCount ? `Reading ${docCount} top primary sources in full…` : 'Reading top primary sources in full…' },
+                    { icon: 'search', text: 'Cross-checking facts across providers…' },
+                ],
+            };
+        case 'synthesizing_report':
+            return {
+                kind: 'hybrid',
+                steps: [
+                    { icon: 'search', text: docCount ? `Synthesizing ${docCount} verified sources…` : 'Synthesizing multi-source report…' },
+                    { icon: 'file', text: 'Structuring analysis & inline citations…' },
                 ],
             };
         case 'deep_research':
@@ -3823,8 +3858,58 @@ function setupEventListeners() {
         if (confirmed) doLogout();
     });
 
-    // File attachments
-    attachBtn?.addEventListener('click', () => fileInput?.click());
+    // Composer '+' Menu (Attach files + UI-triggered Deep Research toggle)
+    const composerPlusBtn = document.getElementById('composerPlusBtn');
+    const composerPlusMenu = document.getElementById('composerPlusMenu');
+    const deepResearchMenuBtn = document.getElementById('toggleDeepResearchMenuBtn');
+    const deepResearchPill = document.getElementById('deepResearchPill');
+    const composerShellEl = document.getElementById('composerShell');
+
+    function setDeepResearchMode(enabled) {
+        isDeepResearchMode = Boolean(enabled);
+        deepResearchMenuBtn?.classList.toggle('active', isDeepResearchMode);
+        deepResearchMenuBtn?.setAttribute('aria-checked', String(isDeepResearchMode));
+        deepResearchPill?.classList.toggle('hidden', !isDeepResearchMode);
+        if (composerShellEl) composerShellEl.dataset.deepResearch = String(isDeepResearchMode);
+        if (messageInput) {
+            messageInput.placeholder = isDeepResearchMode
+                ? 'Deep Research active — ask a multi-angle research question'
+                : 'Ask about your documents, the web, or a past chat';
+        }
+    }
+
+    enableMenuArrowNavigation(composerPlusMenu, composerPlusBtn);
+    composerPlusBtn?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const opening = composerPlusMenu?.classList.contains('hidden');
+        composerPlusMenu?.classList.toggle('hidden', !opening);
+        composerPlusBtn.setAttribute('aria-expanded', String(Boolean(opening)));
+        if (opening) {
+            setTimeout(() => composerPlusMenu?.querySelector('.dropdown-menu-item')?.focus(), 0);
+        }
+    });
+
+    attachBtn?.addEventListener('click', () => {
+        composerPlusMenu?.classList.add('hidden');
+        composerPlusBtn?.setAttribute('aria-expanded', 'false');
+        fileInput?.click();
+    });
+    deepResearchMenuBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setDeepResearchMode(!isDeepResearchMode);
+        composerPlusMenu?.classList.add('hidden');
+        composerPlusBtn?.setAttribute('aria-expanded', 'false');
+        showToast(
+            isDeepResearchMode ? 'Deep Research enabled (multi-lane Tavily + Exa)' : 'Deep Research turned off',
+            'info',
+            2200
+        );
+        messageInput?.focus();
+    });
+    deepResearchPill?.addEventListener('click', () => {
+        setDeepResearchMode(false);
+        messageInput?.focus();
+    });
     fileInput?.addEventListener('change', onFileSelect);
 
     // Sidebar / Drawer Navigation
@@ -3972,6 +4057,10 @@ function setupEventListeners() {
         if (!e.target.closest('.chip-dropdown-wrapper')) {
             modelMenu?.classList.add('hidden');
             modelButton?.setAttribute('aria-expanded', 'false');
+        }
+        if (!e.target.closest('.composer-plus-wrap')) {
+            composerPlusMenu?.classList.add('hidden');
+            composerPlusBtn?.setAttribute('aria-expanded', 'false');
         }
         if (!e.target.closest('.export-dropdown-wrapper')) {
             exportDropdown?.classList.add('hidden');

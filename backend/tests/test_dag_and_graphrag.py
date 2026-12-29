@@ -200,3 +200,54 @@ def test_neo4j_ingest_query_delete_and_fallback(monkeypatch):
         ],
     )
     assert any(r["retrieval_type"] == "graph_rag" for r in fallback_res)
+
+
+def test_deep_research_scales_web_and_doc_caps():
+    from app.rag.prompts import build_rag_prompts
+
+    seen_calls = []
+
+    def fake_graph(query, user_id, top_k=8, filename=None):
+        seen_calls.append(("closed", top_k))
+        return [{"content": f"Doc chunk {i}", "filename": filename or "a.pdf", "score": 0.9 - i * 0.01} for i in range(top_k)]
+
+    def fake_web(query, top_k=5):
+        seen_calls.append(("web", top_k))
+        return [{"title": f"Web {i}", "url": f"https://example.com/{i}", "content": f"Snippet {i}", "score": 0.9} for i in range(top_k)]
+
+    dag = ExecutionDAG(
+        resolved_query="Deep research comparison",
+        steps=[
+            DAGStep(
+                id="s1",
+                intent=IntentClass.DEEP_RESEARCH,
+                retrieval_scope=RetrievalScope.HYBRID_RAG_WEB,
+                query="Deep research comparison",
+                depends_on=[],
+            )
+        ],
+    )
+    res = asyncio.run(
+        execute_dag_retrieval(
+            dag=dag,
+            user_id="u1",
+            filename="report.pdf",
+            search_type="hybrid",
+            local_search_fn=fake_graph,
+            graph_search_fn=fake_graph,
+            web_search_fn=fake_web,
+            deep_research=True,
+        )
+    )
+    assert ("closed", 12) in seen_calls
+    assert ("web", 8) in seen_calls
+    assert len(res.open_results) == 8
+    assert len(res.closed_results) == 12
+
+    web_srcs = [{"source_type": "Web Search", "title": f"Web {i}", "url": f"https://example.com/{i}", "content": f"Web body {i}"} for i in range(1, 9)]
+    pdf_srcs = [{"source_type": "PDF Document", "filename": "report.pdf", "content": f"Doc paragraph {i}"} for i in range(1, 13)]
+    _, rag_prompt, _, _ = build_rag_prompts("Deep research comparison", pdf_srcs + web_srcs, intent="DEEP_RESEARCH")
+    assert "Doc paragraph 12" in rag_prompt
+    assert "Web body 7" in rag_prompt
+    assert "Web body 8" not in rag_prompt
+
