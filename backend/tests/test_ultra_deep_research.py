@@ -93,6 +93,10 @@ def test_ultra_deep_planner_limits_to_3_lanes_and_dedupes_domains():
     assert any("Much richer Exa text" in s["content"] for s in balanced)
     # Domain cap (<=2 per vendor.example.com) lets arxiv.org enter top 4
     assert "https://arxiv.org/abs/1" in urls
+    # .html / non-.html variants of identical URL canonicalize to the same key
+    assert ultra_deep_research.canonicalize_url("https://leaper.dev/blog/post.html") == ultra_deep_research.canonicalize_url(
+        "https://www.leaper.dev/blog/post/"
+    )
 
 
 def test_ultra_deep_pipeline_triggers_only_from_ui_flag_not_keywords(monkeypatch):

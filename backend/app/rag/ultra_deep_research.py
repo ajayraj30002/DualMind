@@ -105,7 +105,7 @@ def canonicalize_url(url: str) -> str:
     try:
         parsed = urlparse(raw)
         host = parsed.netloc.lower().removeprefix("www.")
-        path = parsed.path.rstrip("/") or "/"
+        path = re.sub(r"(?:/index)?\.html?$", "", parsed.path, flags=re.IGNORECASE).rstrip("/") or "/"
         kept_qs = [
             (k, v)
             for k, v in parse_qsl(parsed.query, keep_blank_values=False)

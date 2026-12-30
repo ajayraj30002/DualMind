@@ -397,7 +397,11 @@ def format_5d_directives(dimensions: Any) -> str:
             if art_fmt == "csv":
                 lines.append("  * Include a clean Markdown table (`| Col1 | Col2 | ... |`) in the body; do NOT output a redundant raw ```csv fenced code block—DualMind exports the Markdown table automatically as the downloadable CSV artifact.")
             elif art_fmt in ("pdf", "docx"):
-                lines.append(f"  * Format with clear ## section headings and clean tables for crisp {art_fmt.upper()} report export.")
+                lines.append(
+                    f"  * Format with clear ## section headings and clean tables for crisp {art_fmt.upper()} report export; "
+                    f"do NOT add a 'Suggested Next Steps for Export' section advising third-party tools like Pandoc or Typora—"
+                    f"DualMind generates and attaches the downloadable {art_fmt.upper()} artifact automatically."
+                )
 
     if not lines:
         return ""

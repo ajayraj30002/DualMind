@@ -23,10 +23,193 @@ from typing import Any, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
 import pymupdf
+from sqlalchemy import text
 
 from ..config import Config
 
 _ARTIFACT_INDEX_LOCK = threading.Lock()
+_ARTIFACT_DB_LOCK = threading.Lock()
+_ARTIFACT_DB_ENGINES: Dict[str, Any] = {}
+_ARTIFACT_TABLES_READY: set[str] = set()
+
+_CREATE_USER_ARTIFACTS_SQL = """
+CREATE TABLE IF NOT EXISTS user_artifacts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    format TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    session_id TEXT,
+    source_count INTEGER NOT NULL DEFAULT 0,
+    preview TEXT NOT NULL DEFAULT '',
+    content_md TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    payload_bytes BYTEA
+)
+"""
+_CREATE_USER_ARTIFACTS_IDX_SQL = (
+    "CREATE INDEX IF NOT EXISTS idx_user_artifacts_user_created ON user_artifacts (user_id, created_at DESC)"
+)
+
+
+def _get_artifact_db_engine():
+    """Return a cached SQLAlchemy engine for persistent artifact storage when SUPABASE_DB_URL is set."""
+    db_url = (getattr(Config, "SUPABASE_DB_URL", None) or os.getenv("SUPABASE_DB_URL") or "").strip()
+    if not db_url:
+        return None
+    with _ARTIFACT_DB_LOCK:
+        engine = _ARTIFACT_DB_ENGINES.get(db_url)
+        if engine is None:
+            from ..memory.db import build_supabase_engine
+            if db_url.startswith("sqlite"):
+                from sqlalchemy import create_engine
+                engine = create_engine(db_url)
+            else:
+                engine = build_supabase_engine(db_url)
+            _ARTIFACT_DB_ENGINES[db_url] = engine
+        if db_url not in _ARTIFACT_TABLES_READY:
+            with engine.begin() as conn:
+                conn.execute(text(_CREATE_USER_ARTIFACTS_SQL))
+                conn.execute(text(_CREATE_USER_ARTIFACTS_IDX_SQL))
+            _ARTIFACT_TABLES_READY.add(db_url)
+        return engine
+
+
+def _db_save_artifact(
+    record: Dict[str, Any],
+    content_md: str,
+    sources: Optional[List[Dict[str, Any]]],
+    payload: bytes,
+) -> None:
+    try:
+        engine = _get_artifact_db_engine()
+        if engine is None:
+            return
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO user_artifacts "
+                    "(id, user_id, title, filename, format, mime_type, size_bytes, created_at, "
+                    "session_id, source_count, preview, content_md, sources_json, payload_bytes) "
+                    "VALUES (:id, :user_id, :title, :filename, :format, :mime_type, :size_bytes, :created_at, "
+                    ":session_id, :source_count, :preview, :content_md, :sources_json, :payload_bytes)"
+                ),
+                {
+                    "id": record["id"],
+                    "user_id": record["user_id"],
+                    "title": record["title"],
+                    "filename": record["filename"],
+                    "format": record["format"],
+                    "mime_type": record["mime_type"],
+                    "size_bytes": int(record["size_bytes"]),
+                    "created_at": record["created_at"],
+                    "session_id": record.get("session_id"),
+                    "source_count": int(record.get("source_count") or 0),
+                    "preview": record.get("preview") or "",
+                    "content_md": content_md,
+                    "sources_json": json.dumps(sources or []),
+                    "payload_bytes": bytes(payload),
+                },
+            )
+    except Exception as exc:
+        print(f"Persistent artifact DB save warning: {exc}")
+
+
+def _db_list_artifacts(user_id: str) -> List[Dict[str, Any]]:
+    try:
+        engine = _get_artifact_db_engine()
+        if engine is None:
+            return []
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, title, filename, format, mime_type, size_bytes, created_at, "
+                    "session_id, source_count, preview "
+                    "FROM user_artifacts WHERE user_id = :uid ORDER BY created_at DESC"
+                ),
+                {"uid": str(user_id)},
+            ).mappings().all()
+            return [dict(r) for r in rows]
+    except Exception as exc:
+        print(f"Persistent artifact DB list warning: {exc}")
+        return []
+
+
+def _db_load_artifact_payload(user_id: str, artifact_id: str) -> Optional[Tuple[Dict[str, Any], bytes]]:
+    try:
+        engine = _get_artifact_db_engine()
+        if engine is None:
+            return None
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT id, title, filename, format, mime_type, size_bytes, created_at, "
+                    "session_id, source_count, preview, content_md, sources_json, payload_bytes "
+                    "FROM user_artifacts WHERE user_id = :uid AND id = :aid LIMIT 1"
+                ),
+                {"uid": str(user_id), "aid": str(artifact_id)},
+            ).mappings().first()
+            if not row:
+                return None
+            meta = {
+                "id": row["id"],
+                "title": row["title"],
+                "filename": row["filename"],
+                "format": row["format"],
+                "mime_type": row["mime_type"],
+                "size_bytes": int(row["size_bytes"] or 0),
+                "created_at": row["created_at"],
+                "session_id": row["session_id"],
+                "source_count": int(row["source_count"] or 0),
+                "preview": row["preview"] or "",
+            }
+            raw_bytes = row.get("payload_bytes")
+            if raw_bytes is not None:
+                payload = bytes(raw_bytes)
+            else:
+                fmt = str(row["format"] or "pdf").lower()
+                srcs = json.loads(row.get("sources_json") or "[]")
+                ts_read = str(row["created_at"] or "")[:16].replace("T", " ") + " UTC"
+                if fmt == "docx":
+                    payload = render_docx_bytes(row["title"], row["content_md"], sources=srcs, created_at=ts_read)
+                elif fmt == "csv":
+                    payload = render_csv_bytes(row["title"], row["content_md"], sources=srcs, created_at=ts_read)
+                else:
+                    payload = render_pdf_bytes(row["title"], row["content_md"], sources=srcs, created_at=ts_read)
+            return meta, payload
+    except Exception as exc:
+        print(f"Persistent artifact DB fetch warning: {exc}")
+        return None
+
+
+def _db_delete_artifact(user_id: str, artifact_id: str) -> bool:
+    try:
+        engine = _get_artifact_db_engine()
+        if engine is None:
+            return False
+        with engine.begin() as conn:
+            res = conn.execute(
+                text("DELETE FROM user_artifacts WHERE user_id = :uid AND id = :aid"),
+                {"uid": str(user_id), "aid": str(artifact_id)},
+            )
+            return int(res.rowcount or 0) > 0
+    except Exception as exc:
+        print(f"Persistent artifact DB delete warning: {exc}")
+        return False
+
+
+def _db_delete_all_user_artifacts(user_id: str) -> None:
+    try:
+        engine = _get_artifact_db_engine()
+        if engine is None:
+            return
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM user_artifacts WHERE user_id = :uid"), {"uid": str(user_id)})
+    except Exception as exc:
+        print(f"Persistent artifact DB erase warning: {exc}")
 
 _ARTIFACT_GEN_VERB_RE = re.compile(
     r"\b(?:create|generate|make|build|export|save|prepare|write|draft|compile|produce|convert|turn|format|give)\b",
@@ -115,6 +298,7 @@ def erase_user_library_storage(user_id: str) -> None:
             shutil.rmtree(base, ignore_errors=True)
     except Exception:
         pass
+    _db_delete_all_user_artifacts(user_id)
 
 
 def detect_requested_page_count(question: str) -> Optional[int]:
@@ -860,11 +1044,14 @@ def create_artifact(
         items.insert(0, record)
         _write_artifact_index(user_id, items)
 
+    _db_save_artifact({"user_id": str(user_id), **record}, clean_content, sources, payload)
+
     return record
 
 
 def list_artifacts(user_id: str) -> List[Dict[str, Any]]:
     artifacts_dir = get_user_artifacts_dir(user_id)
+    db_items = _db_list_artifacts(user_id)
     with _ARTIFACT_INDEX_LOCK:
         items = _read_artifact_index(user_id)
         valid: List[Dict[str, Any]] = []
@@ -884,7 +1071,18 @@ def list_artifacts(user_id: str) -> List[Dict[str, Any]]:
                 changed = True
         if changed:
             _write_artifact_index(user_id, valid)
+
+    if not db_items:
         return valid
+
+    merged_by_id: Dict[str, Dict[str, Any]] = {}
+    for item in db_items:
+        merged_by_id[str(item["id"])] = item
+    for item in valid:
+        merged_by_id.setdefault(str(item["id"]), item)
+    merged = list(merged_by_id.values())
+    merged.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return merged
 
 
 def resolve_artifact_download(user_id: str, artifact_id: str) -> Tuple[Path, str, str]:
@@ -892,13 +1090,30 @@ def resolve_artifact_download(user_id: str, artifact_id: str) -> Tuple[Path, str
     with _ARTIFACT_INDEX_LOCK:
         items = _read_artifact_index(user_id)
     match = next((it for it in items if str(it.get("id")) == str(artifact_id)), None)
-    if not match:
+    if match:
+        path = _ensure_within(artifacts_dir / str(match["filename"]), artifacts_dir)
+        if path.is_file():
+            fmt = str(match.get("format") or "pdf").lower()
+            download_name = f"{_slug_stem(str(match.get('title') or 'dualmind_report'))}.{fmt}"
+            return path, download_name, _guess_mime_type(download_name)
+
+    recovered = _db_load_artifact_payload(user_id, artifact_id)
+    if not recovered:
         raise FileNotFoundError("Artifact not found")
-    path = _ensure_within(artifacts_dir / str(match["filename"]), artifacts_dir)
-    if not path.is_file():
-        raise FileNotFoundError("Artifact file missing on disk")
-    fmt = str(match.get("format") or "pdf").lower()
-    download_name = f"{_slug_stem(str(match.get('title') or 'dualmind_report'))}.{fmt}"
+
+    meta, payload = recovered
+    safe_stored = safe_filename(str(meta.get("filename") or f"{artifact_id}.{meta.get('format', 'pdf')}"))
+    path = _ensure_within(artifacts_dir / safe_stored, artifacts_dir)
+    path.write_bytes(payload)
+    meta["filename"] = safe_stored
+
+    with _ARTIFACT_INDEX_LOCK:
+        cur_items = [it for it in _read_artifact_index(user_id) if str(it.get("id")) != str(artifact_id)]
+        cur_items.insert(0, meta)
+        _write_artifact_index(user_id, cur_items)
+
+    fmt = str(meta.get("format") or "pdf").lower()
+    download_name = f"{_slug_stem(str(meta.get('title') or 'dualmind_report'))}.{fmt}"
     return path, download_name, _guess_mime_type(download_name)
 
 
@@ -907,10 +1122,10 @@ def delete_artifact(user_id: str, artifact_id: str) -> bool:
     with _ARTIFACT_INDEX_LOCK:
         items = _read_artifact_index(user_id)
         remaining: List[Dict[str, Any]] = []
-        removed = False
+        removed_local = False
         for it in items:
             if str(it.get("id")) == str(artifact_id):
-                removed = True
+                removed_local = True
                 try:
                     p = _ensure_within(artifacts_dir / str(it.get("filename") or ""), artifacts_dir)
                     if p.is_file():
@@ -919,6 +1134,7 @@ def delete_artifact(user_id: str, artifact_id: str) -> bool:
                     pass
             else:
                 remaining.append(it)
-        if removed:
+        if removed_local:
             _write_artifact_index(user_id, remaining)
-        return removed
+    removed_db = _db_delete_artifact(user_id, artifact_id)
+    return bool(removed_local or removed_db)

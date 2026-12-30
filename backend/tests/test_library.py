@@ -298,3 +298,57 @@ def test_library_fastapi_endpoints(tmp_path, monkeypatch):
         assert client.get("/library").json()["artifacts"] == []
     finally:
         app.dependency_overrides.clear()
+
+
+def test_artifacts_persist_in_db_and_survive_ephemeral_disk_wipe(tmp_path, monkeypatch):
+    import shutil
+
+    upload_dir = tmp_path / "uploads"
+    db_file = tmp_path / "artifacts_persist.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+
+    monkeypatch.setattr(Config, "UPLOAD_DIR", str(upload_dir))
+    monkeypatch.setattr(Config, "SUPABASE_DB_URL", db_url)
+    library_service._ARTIFACT_DB_ENGINES.clear()
+    library_service._ARTIFACT_TABLES_READY.clear()
+
+    csv_art = library_service.create_artifact(
+        user_id="user_persist",
+        title="Postgres vs MySQL vs SQLite",
+        content="| DB | License |\n|---|---|\n| PostgreSQL | PostgreSQL License |\n| SQLite | Public Domain |",
+        fmt="csv",
+        session_id="sess_1",
+        sources=[{"title": "Bench", "url": "https://example.com"}],
+    )
+    pdf_art = library_service.create_artifact(
+        user_id="user_persist",
+        title="Deep Research Briefing",
+        content="## Summary\n\nAll storage survived container restart.",
+        fmt="pdf",
+        session_id="sess_1",
+    )
+
+    # Simulate HF Spaces / Render rebuild wiping ephemeral container disk completely
+    shutil.rmtree(upload_dir, ignore_errors=True)
+    assert not upload_dir.exists()
+
+    # Metadata stays intact across disk wipe
+    listed = library_service.list_artifacts("user_persist")
+    assert {a["id"] for a in listed} == {csv_art["id"], pdf_art["id"]}
+    assert library_service.list_artifacts("other_user") == []
+
+    # Downloading re-materializes exact binary payloads from DB
+    csv_path, csv_name, _ = library_service.resolve_artifact_download("user_persist", csv_art["id"])
+    assert csv_name.endswith(".csv")
+    assert "PostgreSQL" in csv_path.read_text(encoding="utf-8-sig")
+
+    pdf_path, pdf_name, _ = library_service.resolve_artifact_download("user_persist", pdf_art["id"])
+    assert pdf_name.endswith(".pdf")
+    assert pdf_path.read_bytes().startswith(b"%PDF")
+
+    with pytest.raises(FileNotFoundError):
+        library_service.resolve_artifact_download("other_user", csv_art["id"])
+
+    assert library_service.delete_artifact("user_persist", csv_art["id"]) is True
+    assert [a["id"] for a in library_service.list_artifacts("user_persist")] == [pdf_art["id"]]
+
