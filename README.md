@@ -6,8 +6,8 @@
 
 **Agentic Hybrid GraphRAG Assistant — Bi-Temporal Memory — 5-Dimensional 4-Tier & DAG Routing**
 
-An enterprise-ready conversational AI that unifies multi-format document intelligence (PyMuPDF + dedicated Gemini OCR), Neo4j GraphRAG, and real-time web search,<br/>
-powered by a 5-dimensional 4-tier agentic router, parallel large-PDF synthesis, a bi-temporal user memory engine, 4-layer SHA-256 caching, quota-aware Gemini + Groq orchestration, and live SSE streaming.
+An enterprise-ready conversational AI that unifies multi-format document intelligence (PyMuPDF + dedicated Gemini OCR), Neo4j GraphRAG, and multi-engine web research (Tavily + Exa),<br/>
+powered by a 5-dimensional 4-tier agentic router, UI-triggered Ultra Deep Research, parallel large-PDF synthesis, a bi-temporal user memory engine, 4-layer SHA-256 caching, quota-aware Gemini + Groq orchestration, and live SSE streaming.
 
 <br/>
 
@@ -19,6 +19,7 @@ powered by a 5-dimensional 4-tier agentic router, parallel large-PDF synthesis, 
 [![Neo4j](https://img.shields.io/badge/Neo4j-GraphRAG%20%2B%20Memory-008CC1?style=for-the-badge&logo=neo4j&logoColor=white)](https://neo4j.com)
 [![Cohere](https://img.shields.io/badge/Cohere-Rerank%20v3.5-FF4D00?style=for-the-badge&logo=cohere&logoColor=white)](https://cohere.com)
 [![Tavily](https://img.shields.io/badge/Tavily-Web%20Search-00B4D8?style=for-the-badge&logo=tavily&logoColor=white)](https://tavily.com)
+[![Exa](https://img.shields.io/badge/Exa-Neural%20Search-1F2937?style=for-the-badge)](https://exa.ai)
 [![Hugging Face](https://img.shields.io/badge/Deploy-HF%20Spaces-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black)](https://huggingface.co/spaces)
 [![Vercel](https://img.shields.io/badge/Frontend-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com)
 [![GitHub Actions](https://img.shields.io/badge/CI%2FCD-Automated-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/features/actions)
@@ -49,7 +50,7 @@ Extracts digital PDFs, DOCX, PPTX, XLSX, CSV, HTML, RTF, EPUB, and routes scanne
 <br/>
 
 <img src="assets/badges/feat_rag.svg" alt="Hybrid RAG + Lazy GraphRAG" height="18" /><br/>
-Combines `pgvector` HNSW semantic search, BM25 keyword retrieval, Neo4j 2-hop lazy GraphRAG + evolving ontology, Cohere `rerank-v3.5`, and parallel large-PDF section synthesis
+Combines `pgvector` HNSW semantic search, BM25 keyword retrieval, Neo4j 2-hop lazy GraphRAG + evolving ontology, Cohere `rerank-v3.5`, strict per-chat PDF isolation, parallel large-PDF synthesis, and UI-triggered multi-engine **Ultra Deep Research** (Tavily + Exa)
 
 <br/>
 
@@ -70,7 +71,7 @@ Preemptive bucketed model fallback, per-model cooldown tracking, native Gemini S
 <br/>
 
 <img src="assets/badges/feat_library.svg" alt="Workspace Library & Report Artifacts" height="18" /><br/>
-Chat-triggered multi-page PDF/DOCX report synthesis (with Markdown tables & running footers) saved in Library › `Artifacts` alongside uploaded `Your files`, plus Dark & Light themes
+Chat-triggered multi-page **PDF**, **DOCX**, and structured **CSV** artifact exports saved in Library › `Artifacts` alongside uploaded `Your files`, plus composer **`+`** tools, Dark & Light themes, and strict per-chat document isolation
 
 <br/>
 
@@ -121,6 +122,14 @@ Each of the 5 dimensions supports **multi-select** (`>= 1` values per dimension,
  code_agent     Code generation, debugging, SQL, and structured data analysis
  deep_research  Multi-step parallel synthesis combining documents, GraphRAG, and live web sources
 ```
+
+### 3-Tier Web & Research Retrieval Depth
+
+| Mode | Trigger | Execution & Caps |
+|---|---|---|
+| **Normal Web Search** | Auto-routed by Stage 1/2 | `1` Tavily query (`top_k=5` → local ranker `4` → prompt `4` / UI `6`) |
+| **Deep Research** | Heavy research cues or `/research` | Tavily `advanced` (`top_k=8` → ranker `7` → prompt `7`) + Doc/GraphRAG `top_k=12` / Cohere `12` (`UI 8`) |
+| **Ultra Deep Research** | Strictly composer **`+ → Deep Research`** UI toggle | Up to `n=3` parallel feed lanes (`official_specs` Tavily `general`, `research_neural` **Exa REST**, `news_discourse` Tavily `news`, `top_k=6` each) + optional session PDFs + canonical dedupe + `max_per_domain=2` + Tavily `/extract` + Cohere Rerank → Prompt `12` web + `12` doc (`UI 10`) |
 
 ### Routing & Execution Flow
 
@@ -189,7 +198,7 @@ flowchart TB
         SEMANTIC["pgvector Semantic + BM25 Search"]
         GRAPHRAG["Neo4j 2-Hop GraphRAG + Evolving Ontology"]
         MEMTOOLS["Memory Tools<br/>conversation_search | memory_search | diary"]
-        WEB["Tavily Web Search"]
+        WEB["Tavily + Exa Multi-Lane Search<br/>Web + Research + /extract"]
         RERANK["Cohere Rerank v3.5"]
     end
 
@@ -202,7 +211,8 @@ flowchart TB
     subgraph EXTERNAL["EXTERNAL AI SERVICES"]
         GEMINI["Google Gemini API (Chat Key + Isolated OCR Key)"]
         GROQ["Groq API (Optional Background Titling)"]
-        TAVILY["Tavily Search API"]
+        TAVILY["Tavily Search + /extract API"]
+        EXA["Exa Neural Search REST API"]
         COHERE["Cohere Rerank API"]
     end
 
@@ -219,7 +229,7 @@ flowchart TB
     GRAPHRAG --> NEO4J
     CTX & RERANK --> GEMINI
     MOD --> GROQ
-    WEB --> TAVILY
+    WEB --> TAVILY & EXA
     RERANK --> COHERE
 
     style CLIENT fill:#667eea,stroke:#5a67d8,stroke-width:2px,color:#fff
@@ -249,8 +259,9 @@ flowchart TB
 | **SQLAlchemy 2 + Alembic + `psycopg`** | Declarative ORM models and automated schema migrations (`001_memory_engine`) |
 | **Neo4j AuraDB** | Document knowledge graph (lazy 2-hop GraphRAG + evolving ontology) and bi-temporal user memory graph |
 | **4-Layer SHA-256 Cache** | In-memory `DirectCache`, partitioned `SemanticCache`, `RetrievalCache`, and `EmbeddingCache` |
-| **Cohere API (`rerank-v3.5`)** | Cross-encoder reranking over retrieved document passages |
-| **Tavily API** | Real-time web search and automatic hybrid web fallback |
+| **Cohere API (`rerank-v3.5`)** | Cross-encoder reranking over retrieved document & Ultra Deep passages |
+| **Tavily API (`/search` + `/extract`)** | Real-time web & news search, domain filtering, full-page extraction, and automatic web fallback |
+| **Exa REST API (`api.exa.ai`)** | Neural/auto technical & research paper search lane inside UI-triggered Ultra Deep Research |
 | **PyMuPDF + `pypdf` + SentenceTransformers** | Multi-format document extraction (`PDF`, `DOCX`, `PPTX`, `XLSX`, `CSV`, etc.), local embeddings, and Stage 1 routing |
 | **Google OIDC + JWT + bcrypt + Pydantic** | Pre-authorized Google sign-in verification, Email OTP, rotating refresh tokens, and strict validation |
 
@@ -311,6 +322,7 @@ GROQ_API_KEY=your_groq_api_key
 
 # Search & Reranking
 TAVILY_API_KEY=your_tavily_api_key
+EXA_API_KEY=your_exa_api_key
 COHERE_API_KEY=your_cohere_api_key
 COHERE_RERANK_MODEL=rerank-v3.5
 
@@ -410,15 +422,17 @@ DualMind/
 │   │   │   └── tools.py                 # Server-side tenant-scoped agent memory tools
 │   │   ├── rag/
 │   │   │   ├── closed_domain.py         # Document retrieval interface
-│   │   │   ├── dag_executor.py          # Concurrent DAG step execution engine
+│   │   │   ├── dag_executor.py          # Concurrent DAG step execution engine (normal + Deep Research scaling)
+│   │   │   ├── exa_domain.py            # Exa REST neural search adapter for Ultra Deep Research
 │   │   │   ├── graph_rag.py             # Lazy 2-hop Neo4j GraphRAG entity bridging
 │   │   │   ├── hybrid.py                # Core hybrid stream, SSE status emitter, Gemini client & memory loop
 │   │   │   ├── neo4j_graph.py           # Neo4j document graph ingestion & query driver
 │   │   │   ├── ontology.py              # Evolving ontology & alias resolution
 │   │   │   ├── ontology_extractor.py    # Structured triple extraction for GraphRAG
-│   │   │   ├── open_domain.py           # Tavily live web search interface
-│   │   │   ├── prompts.py               # Intent-adaptive system & RAG prompt builders
-│   │   │   └── response_formatter.py    # Grounded formatting & inline source citation handling
+│   │   │   ├── open_domain.py           # Tavily search + /extract web interface
+│   │   │   ├── prompts.py               # Intent-adaptive 5D system & RAG prompt builders
+│   │   │   ├── response_formatter.py    # Grounded formatting & inline source citation handling
+│   │   │   └── ultra_deep_research.py   # UI-triggered n<=3 multi-lane Ultra Deep Research orchestrator
 │   │   ├── routing/
 │   │   │   ├── pipeline.py              # 4-tier, 5-dimensional routing orchestrator
 │   │   │   ├── stage0_gate.py           # Deterministic safety, slash, modality & 5D fast gate
@@ -429,7 +443,7 @@ DualMind/
 │   │   │   └── utterances.py            # Route utterances, comparison prototypes & calibration set
 │   │   └── services/
 │   │       ├── groq_service.py          # Quota-isolated Groq adapter for chat titling
-│   │       ├── library_service.py       # Library manager & PDF/DOCX renderer (tables + footers)
+│   │       ├── library_service.py       # Library manager & PDF/DOCX/CSV renderer (tables + footers)
 │   │       └── model_service.py         # Quota-aware Gemini catalog discovery & pre-emptive fallback
 │   ├── scripts/
 │   │   └── train_stage2_modernbert.py   # 12-head Multi-LoRA ModernBERT training & ONNX export script
@@ -445,7 +459,8 @@ DualMind/
 │   │   ├── test_pdf_ocr_fallback.py
 │   │   ├── test_routing_pipeline.py
 │   │   ├── test_security_hardening.py
-│   │   └── test_session_persistence.py
+│   │   ├── test_session_persistence.py
+│   │   └── test_ultra_deep_research.py
 │   ├── Dockerfile
 │   ├── docker-compose.yaml
 │   ├── .env.example
