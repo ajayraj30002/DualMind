@@ -647,8 +647,9 @@ kbd {
 .brand-icon-frame {
   width: 48px;
   height: 48px;
+  padding: 4px;
   border-radius: var(--r-md);
-  background: linear-gradient(135deg, rgba(255, 154, 60, 0.14), rgba(155, 123, 255, 0.14)), var(--bg-1);
+  background: linear-gradient(135deg, rgba(255, 175, 65, 0.12), rgba(255, 154, 60, 0.04)), var(--bg-1);
   border: 1px solid var(--line-strong);
   display: inline-flex;
   align-items: center;
@@ -660,7 +661,8 @@ kbd {
 .brand-icon-frame.small {
   width: 34px;
   height: 34px;
-  border-radius: var(--r-sm);
+  padding: 3px;
+  border-radius: 9px;
 }
 
 .brand-logo-btn {
@@ -715,11 +717,12 @@ kbd {
   flex-shrink: 0;
   color: var(--text-1);
   display: block;
-  object-fit: contain;
 }
 
 .brand-logo-img {
-  transform: scale(1.32);
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .auth-hero {
@@ -1849,6 +1852,20 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
 
 .home-head {
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.home-hero-logo {
+  width: 60px;
+  height: 60px;
+  margin-bottom: 12px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 6px 18px rgba(245, 166, 35, 0.18));
+  pointer-events: none;
+  user-select: none;
 }
 
 .home-head h1 {
@@ -2270,6 +2287,7 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
 .assistant-avatar {
   width: 26px;
   height: 26px;
+  padding: 2px;
   border-radius: 50%;
   background: var(--bg-1);
   border: 1px solid var(--line);
@@ -2279,6 +2297,14 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
   justify-content: center;
   flex-shrink: 0;
   margin-top: 2px;
+  overflow: hidden;
+}
+
+.assistant-avatar-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
 }
 
 .assistant-content-col {
@@ -3839,6 +3865,12 @@ a.source-popup-card:hover .source-popup-ext {
 
   .chat-stage-scroll.is-empty {
     padding: 20px 16px calc(28px + env(safe-area-inset-bottom));
+  }
+
+  .home-hero-logo {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 10px;
   }
 
   .home-head h1 {

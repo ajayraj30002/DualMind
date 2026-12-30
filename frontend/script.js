@@ -234,10 +234,7 @@ function uiIcon(name, extraClass = '') {
     return `<svg class="ui-icon ${extraClass}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 }
 
-const BRAND_MARK_SVG = `<svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-    <circle cx="9.5" cy="12" r="5" stroke="#f2a93b" stroke-width="1.6"/>
-    <circle cx="14.5" cy="12" r="5" stroke="#3cc8e0" stroke-width="1.6"/>
-</svg>`;
+const BRAND_MARK_SVG = `<img class="assistant-avatar-img" src="dualmind_logo.png?v=3.0.1" width="22" height="22" alt="">`;
 
 function getUserDisplayName() {
     if (!user) return '';
