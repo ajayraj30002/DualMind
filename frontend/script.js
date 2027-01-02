@@ -1790,16 +1790,33 @@ function formatRelativeTime(dateInput) {
 }
 
 function getSessionDateGroup(dateInput) {
-    if (!dateInput) return 'Earlier';
+    if (!dateInput) return 'Older';
     const d = new Date(dateInput);
-    if (Number.isNaN(d.getTime())) return 'Earlier';
+    if (Number.isNaN(d.getTime())) return 'Older';
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const startOfYesterday = startOfToday - 86400000;
+    const startOfLast7Days = startOfToday - 7 * 86400000;
     const t = d.getTime();
     if (t >= startOfToday) return 'Today';
     if (t >= startOfYesterday) return 'Yesterday';
-    return 'Earlier';
+    if (t >= startOfLast7Days) return 'Previous 7 Days';
+    return 'Older';
+}
+
+function formatSessionTitle(rawTitle) {
+    const trimmed = String(rawTitle || '').trim();
+    if (!trimmed) return 'Untitled';
+    return trimmed.replace(/^[a-z]/, ch => ch.toUpperCase());
+}
+
+function applyPlatformShortcutHints() {
+    const plat = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
+    const isMac = /mac|iphone|ipad|ipod/.test(plat);
+    const newChatHint = document.getElementById('newChatShortcutHint');
+    const searchHint = document.getElementById('searchShortcutHint');
+    if (newChatHint) newChatHint.textContent = isMac ? '⌘N' : 'Alt N';
+    if (searchHint) searchHint.textContent = isMac ? '⌘K' : 'Ctrl K';
 }
 
 function renderSessionSkeletons(count = 6) {
@@ -1897,13 +1914,13 @@ function renderSessionList(sessions) {
         return;
     }
 
-    const groups = { Today: [], Yesterday: [], Earlier: [] };
+    const groups = { Today: [], Yesterday: [], 'Previous 7 Days': [], Older: [] };
     filtered.forEach(s => {
         const groupKey = getSessionDateGroup(s.updated_at || s.created_at);
         groups[groupKey].push(s);
     });
 
-    ['Today', 'Yesterday', 'Earlier'].forEach(groupLabel => {
+    ['Today', 'Yesterday', 'Previous 7 Days', 'Older'].forEach(groupLabel => {
         const items = groups[groupLabel];
         if (!items || items.length === 0) return;
 
@@ -1917,16 +1934,17 @@ function renderSessionList(sessions) {
             const isActive = currentSessionId === s.id;
             const isPinned = pinned.has(String(s.id));
             const relTime = formatRelativeTime(s.updated_at || s.created_at);
+            const displayTitle = formatSessionTitle(s.title);
             div.className = `session-item ${isActive ? 'active' : ''}`;
             div.dataset.id = s.id;
             div.setAttribute('role', 'listitem');
+            div.title = relTime ? `${displayTitle} · ${relTime}` : displayTitle;
             div.innerHTML = `
                 <div class="session-title-row">
                     ${isPinned ? uiIcon('pin', 'ui-icon-sm session-pin-icon') : ''}
-                    <span class="session-title-label">${escapeHtml(s.title || 'Untitled')}</span>
+                    <span class="session-title-label">${escapeHtml(displayTitle)}</span>
                 </div>
                 <div class="session-right-slot">
-                    <span class="session-time-label">${escapeHtml(relTime)}</span>
                     <div class="session-actions">
                         <button class="session-menu-btn" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false">
                             ${uiIcon('ellipsis')}
@@ -2637,7 +2655,8 @@ async function uploadFile(file, sessionId = null, opts = {}) {
 
 async function autoTitle(sessionId, firstMsg) {
     if (!sessionId || !firstMsg) return;
-    const short = firstMsg.length > 32 ? firstMsg.substring(0, 32).trim() + '...' : firstMsg.trim();
+    const rawShort = firstMsg.length > 32 ? firstMsg.substring(0, 32).trim() + '...' : firstMsg.trim();
+    const short = formatSessionTitle(rawShort);
     if (chatTitleSpan && currentSessionId === sessionId) {
         chatTitleSpan.innerText = short;
     }
@@ -3515,6 +3534,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     bindStarterChips();
     setupEventListeners();
+    applyPlatformShortcutHints();
     loadAvailableModels(false);
     checkAuth();
     // Warm up backend container silently in background
@@ -4095,7 +4115,7 @@ function setupEventListeners() {
 
     // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+        if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') || (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n')) {
             e.preventDefault();
             createNewSession();
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {

@@ -671,8 +671,18 @@ kbd {
   font: inherit;
 }
 
+.sidebar-brand .brand-icon-frame.small {
+  width: 30px;
+  height: 30px;
+  padding: 2px;
+  border-radius: 9px;
+  background: transparent;
+  border-color: transparent;
+}
+
 .app-sidebar.collapsed .brand-logo-btn:hover {
-  border-color: var(--text-3);
+  background: var(--bg-2);
+  border-color: var(--line);
 }
 
 .brand-text-stack {
@@ -1243,19 +1253,25 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
 
 .nav-beta-badge {
   margin-left: auto;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--bg-2);
-  color: var(--text-2);
-  font: 500 10px var(--font-mono);
-  letter-spacing: 0.04em;
+  border: 1px solid transparent;
+  background: var(--web-soft);
+  color: var(--web);
+  font: 600 9.5px var(--font-mono);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .nav-kbd {
   margin-left: auto;
+  background: transparent;
+  border: none;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--text-3);
+  opacity: 0.85;
 }
 
 .sidebar-nav-item {
@@ -1316,29 +1332,41 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
 .sidebar-search-input {
   width: 100%;
   height: 34px;
-  padding: 0 38px 0 34px;
-  background: var(--bg-2);
-  border: 1px solid transparent;
+  padding: 0 48px 0 34px;
+  background: transparent;
+  border: 1px solid var(--line);
   border-radius: var(--r-sm);
   color: var(--text-1);
   font-family: var(--font-ui);
   font-size: 13.5px;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .sidebar-search-input::placeholder {
   color: var(--text-3);
 }
 
+.sidebar-search-input:hover {
+  border-color: var(--line-strong);
+}
+
 .sidebar-search-input:focus {
   outline: none;
+  background: var(--bg-1);
   border-color: var(--line-strong);
   box-shadow: var(--ring);
 }
 
 .search-shortcut-hint {
   position: absolute;
-  right: 8px;
+  right: 10px;
   pointer-events: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  color: var(--text-3);
+  opacity: 0.85;
 }
 
 .clear-search-btn {
@@ -1367,12 +1395,16 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
 }
 
 .session-group-label {
-  padding: 4px 10px;
-  margin-top: 18px;
+  padding: 6px 10px 4px;
+  margin-top: 14px;
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-3);
 }
 
 .session-group-label:first-child {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .session-item {
@@ -1430,10 +1462,11 @@ html[data-theme="light"] .google-btn-wrap:has(#googleSignInBtnHost:not(:empty)):
   align-items: center;
   justify-content: flex-end;
   flex-shrink: 0;
-  min-width: 40px;
+  min-width: 0;
 }
 
 .session-time-label {
+  display: none;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-3);
