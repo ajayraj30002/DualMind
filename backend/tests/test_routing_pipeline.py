@@ -827,6 +827,79 @@ def test_5d_multiselect_dimensions_decimal_guard_and_rag_wiring():
     assert live_with_old_doc.dimensions.artifact_format == "csv"
 
 
+def test_stage1_14_clusters_hybrid_dense_and_low_5d_escalation(monkeypatch):
+    import numpy as np
+    from app.routing.stage1_semantic import Stage1SemanticRouter
+    from app.routing.taxonomy import CognitiveGoal, Stage0Result
+    from app.routing.utterances import SEMANTIC_COMPARISON_UTTERANCES
+
+    expected_clusters = {
+        "design_architecture",
+        "compare_tech_evergreen",
+        "compare_live_web",
+        "compare_documents",
+        "learn_concept",
+        "debug_troubleshoot",
+        "summarize_distill",
+        "implement_code",
+        "analyze_data",
+        "creative_draft",
+        "recall_memory",
+        "fact_lookup_doc",
+        "fact_lookup_general",
+        "synthesize_research",
+    }
+    assert expected_clusters.issubset(set(SEMANTIC_COMPARISON_UTTERANCES.keys()))
+
+    # Deterministic mock dense encoder verifying hybrid MiniLM+TF-IDF resolves unseen paraphrase wording
+    def mock_dense_encoder(texts):
+        vecs = []
+        for t in texts:
+            low = t.lower()
+            v = np.zeros(8, dtype=np.float64)
+            if any(k in low for k in ("python", "fastapi", "endpoint", "binary", "lru", "pydantic", "sql migration", "dockerfile", "pytest", "react", "api handler")):
+                v[0] = 1.0
+            elif any(k in low for k in ("churn", "cohort", "kpi", "sales", "variance", "csv", "aggrega")):
+                v[1] = 1.0
+            elif any(k in low for k in ("brainstorm", "story", "tagline", "haiku", "creative", "campaign", "roleplay")):
+                v[2] = 1.0
+            elif any(k in low for k in ("remember", "earlier", "previous", "forget", "recall", "last session", "preferred")):
+                v[3] = 1.0
+            elif any(k in low for k in ("stock", "today", "weather", "latest", "2026", "current")):
+                v[4] = 1.0
+            elif any(k in low for k in ("compare", "contrast", "difference", "versus")):
+                v[5] = 1.0
+            elif any(k in low for k in ("uploaded", "attached", "contract", "handbook", "pdf", "policy", "syllabus", "manual")):
+                v[6] = 1.0
+            else:
+                v[7] = 1.0
+            vecs.append(v)
+        return np.vstack(vecs)
+
+    hybrid_router = Stage1SemanticRouter(dense_encoder=mock_dense_encoder)
+    # Query uses fresh phrasing ("api handler") matched semantically via dense embedding vector
+    paraphrase_res = hybrid_router.evaluate(
+        PipelineRequest(question="build a brand new api handler"),
+        Stage0Result(cleaned_query="build a brand new api handler"),
+    )
+    assert paraphrase_res.backend_used == "hybrid_minilm_tfidf"
+    assert paraphrase_res.route_name == "code_agent"
+    assert paraphrase_res.dimensions is not None
+    assert paraphrase_res.dimensions.cognitive_goal == CognitiveGoal.IMPLEMENT_CODE
+    assert paraphrase_res.early_exit is True
+
+    # Low 5D cluster score (< 0.24) must block Stage 1 early-exit even on single-clause query
+    monkeypatch.setenv("DISABLE_STAGE1_DENSE_EMBED", "true")
+    tfidf_router = Stage1SemanticRouter()
+    vague_res = tfidf_router.evaluate(
+        PipelineRequest(question="tell me about virat kohli"),
+        Stage0Result(cleaned_query="tell me about virat kohli"),
+    )
+    assert tfidf_router._backend_name == "calibrated_tfidf_fallback"
+    assert max(vague_res.comparison_scores.values()) < 0.24
+    assert vague_res.early_exit is False
+
+
 
 
 

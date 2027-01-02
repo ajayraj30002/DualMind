@@ -73,11 +73,96 @@ def has_unresolved_pronouns(text: str) -> bool:
     return bool(_UNRESOLVED_PRONOUN_RE.search(q))
 
 
+STAGE1_CLUSTER_CONFIDENCE_THRESHOLD = 0.24
+
+_MULTI_DIM_SINGLE_KEYS = (
+    "knowledge_source",
+    "grounding_policy",
+    "reasoning_mode",
+    "persona_posture",
+    "output_style",
+)
+
+
+def _tokenize_tfidf(text: str) -> List[str]:
+    tokens = re.findall(r"[a-z0-9_]+", (text or "").lower())
+    bigrams = [f"{tokens[i]}_{tokens[i + 1]}" for i in range(len(tokens) - 1)]
+    return tokens + bigrams
+
+
+def _fit_tfidf_vocab_and_idf(texts: List[str]) -> Tuple[Dict[str, int], np.ndarray]:
+    df: Dict[str, int] = {}
+    for text in texts:
+        for tok in set(_tokenize_tfidf(text)):
+            df[tok] = df.get(tok, 0) + 1
+    vocab = {tok: idx for idx, tok in enumerate(sorted(df.keys()))}
+    n_docs = len(texts)
+    idf = np.array(
+        [math.log((1.0 + n_docs) / (1.0 + df[tok])) + 1.0 for tok in sorted(df.keys())],
+        dtype=np.float64,
+    )
+    return vocab, idf
+
+
+def _vectorize_tfidf(texts: List[str], vocab: Dict[str, int], idf: np.ndarray) -> np.ndarray:
+    mat = np.zeros((len(texts), len(vocab)), dtype=np.float64)
+    for row_idx, text in enumerate(texts):
+        counts: Dict[int, int] = {}
+        for tok in _tokenize_tfidf(text):
+            col = vocab.get(tok)
+            if col is not None:
+                counts[col] = counts.get(col, 0) + 1
+        for col, cnt in counts.items():
+            mat[row_idx, col] = (1.0 + math.log(cnt)) * idf[col]
+    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+    norms[norms == 0.0] = 1.0
+    return mat / norms
+
+
+def _l2_normalize_rows(mat: np.ndarray) -> np.ndarray:
+    arr = np.asarray(mat, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr[None, :]
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    norms[norms == 0.0] = 1.0
+    return arr / norms
+
+
+def _encode_dense_texts(
+    texts: List[str],
+    dense_encoder: Optional[Any] = None,
+) -> Optional[np.ndarray]:
+    """Encode texts using DualMind's shared paraphrase-MiniLM-L3-v2 model when available."""
+    if not texts:
+        return None
+    if dense_encoder is None:
+        if (
+            os.getenv("DISABLE_STAGE1_DENSE_EMBED", "false").lower() == "true"
+            or os.getenv("DISABLE_NEURAL_MEMORY_EMBED", "false").lower() == "true"
+        ):
+            return None
+        try:
+            from ..vector_store import _get_embedding_model
+
+            model = _get_embedding_model()
+            arr = model.encode(texts)
+            return _l2_normalize_rows(arr)
+        except Exception as exc:
+            logger.debug("Stage 1 shared dense encoder unavailable (%s); using TF-IDF only.", exc)
+            return None
+    try:
+        arr = dense_encoder(texts)
+        return _l2_normalize_rows(arr)
+    except Exception as exc:
+        logger.debug("Stage 1 custom dense encoder failed (%s); using TF-IDF only.", exc)
+        return None
+
+
 class _CalibratedFallbackRouter:
     """
-    Zero-external-ML-dependency local CPU fallback implementing TF-IDF unigram/bigram
-    cosine similarity plus L2-regularized multinomial logistic (Platt) calibration
-    over route utterances and out-of-scope (None) calibration samples.
+    Hybrid dense (paraphrase-MiniLM-L3-v2) + TF-IDF unigram/bigram cosine similarity
+    with L2-regularized multinomial logistic calibration over routes and out-of-scope
+    samples. Gracefully degrades to TF-IDF alone when neural embeddings are offline.
     """
 
     def __init__(self) -> None:
@@ -86,31 +171,14 @@ class _CalibratedFallbackRouter:
         self._vocab: Dict[str, int] = {}
         self._idf: Optional[np.ndarray] = None
         self._route_centroids: Dict[str, np.ndarray] = {}
+        self._dense_route_centroids: Dict[str, np.ndarray] = {}
+        self._dense_route_examples: Dict[str, np.ndarray] = {}
+        self.has_dense: bool = False
         self._weights: Optional[np.ndarray] = None
         self._bias: Optional[np.ndarray] = None
         self._fitted = False
 
-    @staticmethod
-    def _tokenize(text: str) -> List[str]:
-        tokens = re.findall(r"[a-z0-9_]+", (text or "").lower())
-        bigrams = [f"{tokens[i]}_{tokens[i+1]}" for i in range(len(tokens) - 1)]
-        return tokens + bigrams
-
-    def _vectorize(self, texts: List[str]) -> np.ndarray:
-        mat = np.zeros((len(texts), len(self._vocab)), dtype=np.float64)
-        for row_idx, text in enumerate(texts):
-            counts: Dict[int, int] = {}
-            for tok in self._tokenize(text):
-                col = self._vocab.get(tok)
-                if col is not None:
-                    counts[col] = counts.get(col, 0) + 1
-            for col, cnt in counts.items():
-                mat[row_idx, col] = (1.0 + math.log(cnt)) * self._idf[col]
-        norms = np.linalg.norm(mat, axis=1, keepdims=True)
-        norms[norms == 0.0] = 1.0
-        return mat / norms
-
-    def fit(self) -> None:
+    def fit(self, dense_encoder: Optional[Any] = None) -> None:
         texts: List[str] = []
         labels: List[str] = []
         for route_name, utterances in ROUTE_UTTERANCES.items():
@@ -118,35 +186,42 @@ class _CalibratedFallbackRouter:
                 texts.append(u)
                 labels.append(route_name)
 
-        # Build vocabulary and smooth IDF from route utterances
-        df: Dict[str, int] = {}
-        for text in texts:
-            for tok in set(self._tokenize(text)):
-                df[tok] = df.get(tok, 0) + 1
-
-        self._vocab = {tok: idx for idx, tok in enumerate(sorted(df.keys()))}
-        n_docs = len(texts)
-        self._idf = np.array(
-            [math.log((1.0 + n_docs) / (1.0 + df[tok])) + 1.0 for tok in sorted(df.keys())],
-            dtype=np.float64,
-        )
-
-        X_train = self._vectorize(texts)
+        self._vocab, self._idf = _fit_tfidf_vocab_and_idf(texts)
+        X_train = _vectorize_tfidf(texts, self._vocab, self._idf)
         for route_name in self.routes:
             idxs = [i for i, lbl in enumerate(labels) if lbl == route_name]
             centroid = X_train[idxs].mean(axis=0)
             norm = np.linalg.norm(centroid)
             self._route_centroids[route_name] = centroid / norm if norm > 0 else centroid
 
-        # Fit multinomial logistic regression calibrator over route + None samples
         cal_texts = list(texts)
         cal_labels = list(labels)
         for sample_text, sample_lbl in CALIBRATION_SAMPLES:
             cal_texts.append(sample_text)
             cal_labels.append(sample_lbl if sample_lbl is not None else "__none__")
 
-        X_cal = self._vectorize(cal_texts)
-        feats = self._cosine_features(X_cal)
+        X_cal_tfidf = _vectorize_tfidf(cal_texts, self._vocab, self._idf)
+        feats_tfidf = self._cosine_features(X_cal_tfidf, self._route_centroids)
+
+        X_cal_dense = _encode_dense_texts(cal_texts, dense_encoder=dense_encoder)
+        self._dense_route_centroids = {}
+        self._dense_route_examples = {}
+        if X_cal_dense is not None and len(X_cal_dense) == len(cal_texts):
+            X_train_dense = X_cal_dense[: len(texts)]
+            for route_name in self.routes:
+                idxs = [i for i, lbl in enumerate(labels) if lbl == route_name]
+                ex_vecs = X_train_dense[idxs]
+                self._dense_route_examples[route_name] = ex_vecs
+                d_cent = ex_vecs.mean(axis=0)
+                d_norm = np.linalg.norm(d_cent)
+                self._dense_route_centroids[route_name] = d_cent / d_norm if d_norm > 0 else d_cent
+            feats_dense = self._dense_blended_features(X_cal_dense)
+            feats = np.hstack([feats_dense, feats_tfidf])
+            self.has_dense = True
+        else:
+            feats = feats_tfidf
+            self.has_dense = False
+
         cls_to_idx = {c: i for i, c in enumerate(self.classes)}
         y_idx = np.array([cls_to_idx[lbl] for lbl in cal_labels], dtype=np.int64)
 
@@ -157,9 +232,9 @@ class _CalibratedFallbackRouter:
 
         W = np.zeros((n_feats, n_classes), dtype=np.float64)
         b = np.zeros((1, n_classes), dtype=np.float64)
-        lr = 0.8
-        reg = 1e-3
-        for _ in range(350):
+        lr = 1.6
+        reg = 3e-4
+        for _ in range(1000):
             logits = feats @ W + b
             logits -= np.max(logits, axis=1, keepdims=True)
             exp_l = np.exp(logits)
@@ -172,15 +247,41 @@ class _CalibratedFallbackRouter:
         self._bias = b
         self._fitted = True
 
-    def _cosine_features(self, X_norm: np.ndarray) -> np.ndarray:
-        cols = [X_norm @ self._route_centroids[r] for r in self.routes]
+    def _cosine_features(self, X_norm: np.ndarray, centroids: Dict[str, np.ndarray]) -> np.ndarray:
+        cols = [X_norm @ centroids[r] for r in self.routes]
         return np.column_stack(cols)
 
-    def score(self, text: str) -> Dict[str, float]:
+    def _dense_blended_features(self, X_norm: np.ndarray) -> np.ndarray:
+        cols = []
+        for r in self.routes:
+            c_sim = X_norm @ self._dense_route_centroids[r]
+            ex_sim = np.max(X_norm @ self._dense_route_examples[r].T, axis=1)
+            cols.append(0.60 * c_sim + 0.40 * ex_sim)
+        return np.column_stack(cols)
+
+    def score(
+        self,
+        text: str,
+        dense_vec: Optional[np.ndarray] = None,
+        dense_encoder: Optional[Any] = None,
+    ) -> Dict[str, float]:
         if not self._fitted:
-            self.fit()
-        X_q = self._vectorize([text])
-        feats = self._cosine_features(X_q)
+            self.fit(dense_encoder=dense_encoder)
+        X_q = _vectorize_tfidf([text], self._vocab, self._idf)
+        feats_tfidf = self._cosine_features(X_q, self._route_centroids)
+        if self.has_dense:
+            q_d = dense_vec
+            if q_d is None:
+                enc = _encode_dense_texts([text], dense_encoder=dense_encoder)
+                q_d = enc[0] if enc is not None else None
+            if q_d is not None:
+                feats_dense = self._dense_blended_features(_l2_normalize_rows(q_d))
+                feats = np.hstack([feats_dense, feats_tfidf])
+            else:
+                feats = np.hstack([np.zeros_like(feats_tfidf), feats_tfidf])
+        else:
+            feats = feats_tfidf
+
         logits = (feats @ self._weights + self._bias)[0]
         logits -= np.max(logits)
         exp_l = np.exp(logits)
@@ -194,9 +295,8 @@ class _CalibratedFallbackRouter:
 
 class _SemanticComparisonIndex:
     """
-    Lightweight TF-IDF prototype matcher over SEMANTIC_COMPARISON_UTTERANCES.
-    Scores timeless tech comparisons, live-web comparisons, document comparisons,
-    architecture blueprints, Socratic conceptual explanations, debugging, and notes.
+    Hybrid dense (paraphrase-MiniLM-L3-v2) + TF-IDF prototype matcher over
+    SEMANTIC_COMPARISON_UTTERANCES across all 14 capability/style clusters.
     """
 
     def __init__(self) -> None:
@@ -204,9 +304,12 @@ class _SemanticComparisonIndex:
         self._vocab: Dict[str, int] = {}
         self._idf: Optional[np.ndarray] = None
         self._centroids: Dict[str, np.ndarray] = {}
+        self._dense_centroids: Dict[str, np.ndarray] = {}
+        self._dense_examples: Dict[str, np.ndarray] = {}
+        self.has_dense: bool = False
         self._fitted = False
 
-    def fit(self) -> None:
+    def fit(self, dense_encoder: Optional[Any] = None) -> None:
         texts: List[str] = []
         labels: List[str] = []
         for cluster_name, examples in SEMANTIC_COMPARISON_UTTERANCES.items():
@@ -214,48 +317,61 @@ class _SemanticComparisonIndex:
                 texts.append(ex)
                 labels.append(cluster_name)
 
-        df: Dict[str, int] = {}
-        for t in texts:
-            for tok in set(_CalibratedFallbackRouter._tokenize(t)):
-                df[tok] = df.get(tok, 0) + 1
-
-        self._vocab = {tok: idx for idx, tok in enumerate(sorted(df.keys()))}
-        n_docs = len(texts)
-        self._idf = np.array(
-            [math.log((1.0 + n_docs) / (1.0 + df[tok])) + 1.0 for tok in sorted(df.keys())],
-            dtype=np.float64,
-        )
-
-        mat = self._vectorize(texts)
+        self._vocab, self._idf = _fit_tfidf_vocab_and_idf(texts)
+        mat = _vectorize_tfidf(texts, self._vocab, self._idf)
         for cname in self._clusters:
             idxs = [i for i, lbl in enumerate(labels) if lbl == cname]
             centroid = mat[idxs].mean(axis=0)
             norm = np.linalg.norm(centroid)
             self._centroids[cname] = centroid / norm if norm > 0 else centroid
+
+        d_mat = _encode_dense_texts(texts, dense_encoder=dense_encoder)
+        self._dense_centroids = {}
+        self._dense_examples = {}
+        if d_mat is not None and len(d_mat) == len(texts):
+            for cname in self._clusters:
+                idxs = [i for i, lbl in enumerate(labels) if lbl == cname]
+                ex_vecs = d_mat[idxs]
+                self._dense_examples[cname] = ex_vecs
+                d_cent = ex_vecs.mean(axis=0)
+                d_norm = np.linalg.norm(d_cent)
+                self._dense_centroids[cname] = d_cent / d_norm if d_norm > 0 else d_cent
+            self.has_dense = True
+        else:
+            self.has_dense = False
         self._fitted = True
 
-    def _vectorize(self, texts: List[str]) -> np.ndarray:
-        mat = np.zeros((len(texts), len(self._vocab)), dtype=np.float64)
-        for row_idx, text in enumerate(texts):
-            counts: Dict[int, int] = {}
-            for tok in _CalibratedFallbackRouter._tokenize(text):
-                col = self._vocab.get(tok)
-                if col is not None:
-                    counts[col] = counts.get(col, 0) + 1
-            for col, cnt in counts.items():
-                mat[row_idx, col] = (1.0 + math.log(cnt)) * self._idf[col]
-        norms = np.linalg.norm(mat, axis=1, keepdims=True)
-        norms[norms == 0.0] = 1.0
-        return mat / norms
-
-    def score(self, query: str) -> Dict[str, float]:
+    def score(
+        self,
+        query: str,
+        dense_vec: Optional[np.ndarray] = None,
+        dense_encoder: Optional[Any] = None,
+    ) -> Dict[str, float]:
         if not self._fitted:
-            self.fit()
-        q_vec = self._vectorize([query])[0]
-        raw = {cname: float(max(0.0, q_vec @ self._centroids[cname])) for cname in self._clusters}
-        # Softmax temperature scaling so top semantic prototype clusters stand out cleanly
-        temp = 0.14
-        exp_vals = {k: math.exp(v / temp) for k, v in raw.items()}
+            self.fit(dense_encoder=dense_encoder)
+        q_vec = _vectorize_tfidf([query], self._vocab, self._idf)[0]
+        tfidf_raw = {cname: float(max(0.0, q_vec @ self._centroids[cname])) for cname in self._clusters}
+
+        q_d = dense_vec
+        if self.has_dense and q_d is None:
+            enc = _encode_dense_texts([query], dense_encoder=dense_encoder)
+            q_d = enc[0] if enc is not None else None
+
+        if self.has_dense and q_d is not None:
+            q_dn = _l2_normalize_rows(q_d)[0]
+            raw: Dict[str, float] = {}
+            for cname in self._clusters:
+                cent_sim = float(max(0.0, q_dn @ self._dense_centroids[cname]))
+                ex_sim = float(max(0.0, float(np.max(self._dense_examples[cname] @ q_dn))))
+                dense_sim = 0.60 * cent_sim + 0.40 * ex_sim
+                raw[cname] = 0.72 * dense_sim + 0.28 * tfidf_raw[cname]
+        else:
+            raw = tfidf_raw
+
+        # Softmax temperature scaling so strong prototype matches stand out cleanly
+        temp = 0.12 if (self.has_dense and q_d is not None) else 0.14
+        max_r = max(raw.values()) if raw else 0.0
+        exp_vals = {k: math.exp((v - max_r) / temp) for k, v in raw.items()}
         denom = sum(exp_vals.values()) or 1.0
         return {k: round(v / denom, 4) for k, v in exp_vals.items()}
 
@@ -265,13 +381,24 @@ _S1_COMPARE_STYLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_S1_FRESH_TEMPORAL_RE = re.compile(
+    r"\b(?:today|latest|current(?:ly)?|right\s+now|breaking|202[5-9]|2030|this\s+(?:week|month|year|quarter)|newest|recent(?:ly)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _apply_dim_preset(kwargs: Dict[str, Any], updates: Dict[str, Any]) -> None:
+    for k in _MULTI_DIM_SINGLE_KEYS:
+        kwargs.pop(k, None)
+    kwargs.update(updates)
+
 
 def _build_stage1_dimensions(
     comparison_scores: Dict[str, float],
     top_route: Optional[str],
     has_doc: bool,
     query: str = "",
-) -> Tuple[Dict[str, Dict[str, float]], RoutingDimensions]:
+) -> Tuple[Dict[str, Dict[str, float]], RoutingDimensions, float]:
     """Map Stage 1 semantic comparison prototypes + route into preliminary multi-select 5D predictions."""
     best_cluster, best_score = (
         max(comparison_scores.items(), key=lambda kv: kv[1])
@@ -281,6 +408,8 @@ def _build_stage1_dimensions(
     goal_probs: Dict[str, float] = {
         CognitiveGoal.DESIGN_ARCHITECTURE.value: round(comparison_scores.get("design_architecture", 0.0), 4),
         CognitiveGoal.IMPLEMENT_GUIDANCE.value: round(comparison_scores.get("design_architecture", 0.0) * 0.92, 4),
+        CognitiveGoal.IMPLEMENT_CODE.value: round(comparison_scores.get("implement_code", 0.0), 4),
+        CognitiveGoal.ANALYZE_DATA.value: round(comparison_scores.get("analyze_data", 0.0), 4),
         CognitiveGoal.COMPARE_EVALUATE.value: round(
             max(
                 comparison_scores.get("compare_tech_evergreen", 0.0),
@@ -292,6 +421,16 @@ def _build_stage1_dimensions(
         CognitiveGoal.LEARN_CONCEPT.value: round(comparison_scores.get("learn_concept", 0.0), 4),
         CognitiveGoal.DEBUG_TROUBLESHOOT.value: round(comparison_scores.get("debug_troubleshoot", 0.0), 4),
         CognitiveGoal.SUMMARIZE_DISTILL.value: round(comparison_scores.get("summarize_distill", 0.0), 4),
+        CognitiveGoal.CREATIVE_DRAFT.value: round(comparison_scores.get("creative_draft", 0.0), 4),
+        CognitiveGoal.RECALL_MEMORY.value: round(comparison_scores.get("recall_memory", 0.0), 4),
+        CognitiveGoal.FACT_LOOKUP.value: round(
+            max(
+                comparison_scores.get("fact_lookup_doc", 0.0),
+                comparison_scores.get("fact_lookup_general", 0.0),
+            ),
+            4,
+        ),
+        CognitiveGoal.SYNTHESIZE_RESEARCH.value: round(comparison_scores.get("synthesize_research", 0.0), 4),
     }
 
     try:
@@ -305,114 +444,145 @@ def _build_stage1_dimensions(
 
     has_compare_cue = bool(_S1_COMPARE_STYLE_RE.search(query or "")) or goal_probs[CognitiveGoal.COMPARE_EVALUATE.value] >= 0.22
 
-    if best_score >= 0.24:
+    if best_score >= STAGE1_CLUSTER_CONFIDENCE_THRESHOLD:
         if best_cluster == "design_architecture" and not has_doc:
             styles = [OutputStyle.STRUCTURED_BLUEPRINT]
             if has_compare_cue:
                 styles.append(OutputStyle.COMPARISON_TABLE)
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.DESIGN_ARCHITECTURE,
-                secondary_goals=[CognitiveGoal.IMPLEMENT_GUIDANCE] + ([CognitiveGoal.COMPARE_EVALUATE] if has_compare_cue else []),
-                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY],
-                grounding_policies=[GroundingPolicy.WEB_OPTIONAL_VERIFY],
-                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
-                ambiguity_policy=AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
-                persona_postures=[PersonaPosture.SENIOR_ARCHITECT_MENTOR],
-                output_styles=styles,
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.DESIGN_ARCHITECTURE,
+                "secondary_goals": [CognitiveGoal.IMPLEMENT_GUIDANCE] + ([CognitiveGoal.COMPARE_EVALUATE] if has_compare_cue else []),
+                "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.WEB_OPTIONAL_VERIFY],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+                "persona_postures": [PersonaPosture.SENIOR_ARCHITECT_MENTOR],
+                "output_styles": styles,
+            })
         elif best_cluster == "compare_tech_evergreen" and not has_doc:
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
-                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY],
-                grounding_policies=[GroundingPolicy.PARAMETRIC_ONLY],
-                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
-                ambiguity_policy=AmbiguityPolicy.ANSWER_DIRECTLY,
-                persona_postures=[PersonaPosture.SENIOR_ARCHITECT_MENTOR],
-                output_styles=[OutputStyle.COMPARISON_TABLE],
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.COMPARE_EVALUATE,
+                "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.PARAMETRIC_ONLY],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "ambiguity_policy": AmbiguityPolicy.ANSWER_DIRECTLY,
+                "persona_postures": [PersonaPosture.SENIOR_ARCHITECT_MENTOR],
+                "output_styles": [OutputStyle.COMPARISON_TABLE],
+            })
         elif best_cluster == "compare_live_web":
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
-                knowledge_sources=[KnowledgeSource.LIVE_WEB],
-                grounding_policies=[GroundingPolicy.ENRICHMENT_BLEND],
-                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
-                persona_postures=[PersonaPosture.RESEARCH_ANALYST],
-                output_styles=[OutputStyle.COMPARISON_TABLE, OutputStyle.EVIDENCE_CITED_REPORT],
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
-        elif best_cluster == "compare_documents" or (has_doc and goal_probs[CognitiveGoal.COMPARE_EVALUATE.value] >= 0.24):
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.COMPARE_EVALUATE,
-                knowledge_sources=[KnowledgeSource.INTERNAL_RAG],
-                grounding_policies=[GroundingPolicy.STRICT_GROUNDING],
-                reasoning_modes=[ReasoningMode.DEEP_REASONING],
-                persona_postures=[PersonaPosture.RESEARCH_ANALYST],
-                output_styles=[OutputStyle.COMPARISON_TABLE, OutputStyle.EVIDENCE_CITED_REPORT],
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.COMPARE_EVALUATE,
+                "knowledge_sources": [KnowledgeSource.LIVE_WEB],
+                "grounding_policies": [GroundingPolicy.ENRICHMENT_BLEND],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "persona_postures": [PersonaPosture.RESEARCH_ANALYST],
+                "output_styles": [OutputStyle.COMPARISON_TABLE, OutputStyle.EVIDENCE_CITED_REPORT],
+            })
+        elif best_cluster == "compare_documents" or (has_doc and goal_probs[CognitiveGoal.COMPARE_EVALUATE.value] >= STAGE1_CLUSTER_CONFIDENCE_THRESHOLD):
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.COMPARE_EVALUATE,
+                "knowledge_sources": [KnowledgeSource.INTERNAL_RAG],
+                "grounding_policies": [GroundingPolicy.STRICT_GROUNDING],
+                "reasoning_modes": [ReasoningMode.DEEP_REASONING],
+                "persona_postures": [PersonaPosture.RESEARCH_ANALYST],
+                "output_styles": [OutputStyle.COMPARISON_TABLE, OutputStyle.EVIDENCE_CITED_REPORT],
+            })
         elif best_cluster == "learn_concept" and not has_doc:
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.LEARN_CONCEPT,
-                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY],
-                grounding_policies=[GroundingPolicy.PARAMETRIC_ONLY],
-                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
-                persona_postures=[PersonaPosture.SOCRATIC_TUTOR],
-                output_styles=[OutputStyle.STUDY_GUIDE_NOTES],
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.LEARN_CONCEPT,
+                "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.PARAMETRIC_ONLY],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "persona_postures": [PersonaPosture.SOCRATIC_TUTOR],
+                "output_styles": [OutputStyle.STUDY_GUIDE_NOTES],
+            })
         elif best_cluster == "debug_troubleshoot":
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.DEBUG_TROUBLESHOOT,
-                knowledge_sources=[KnowledgeSource.PARAMETRIC_PRIMARY if not has_doc else KnowledgeSource.INTERNAL_RAG],
-                grounding_policies=[GroundingPolicy.PARAMETRIC_ONLY if not has_doc else GroundingPolicy.STRICT_GROUNDING],
-                reasoning_modes=[ReasoningMode.DEEP_REASONING],
-                persona_postures=[PersonaPosture.PEER_ENGINEER],
-                output_styles=[OutputStyle.RUNNABLE_CODE],
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.DEBUG_TROUBLESHOOT,
+                "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY if not has_doc else KnowledgeSource.INTERNAL_RAG],
+                "grounding_policies": [GroundingPolicy.PARAMETRIC_ONLY if not has_doc else GroundingPolicy.STRICT_GROUNDING],
+                "reasoning_modes": [ReasoningMode.DEEP_REASONING],
+                "persona_postures": [PersonaPosture.PEER_ENGINEER],
+                "output_styles": [OutputStyle.RUNNABLE_CODE],
+            })
         elif best_cluster == "summarize_distill" and has_doc:
             styles = [OutputStyle.STUDY_GUIDE_NOTES if "note" in (query or "").lower() else OutputStyle.EXECUTIVE_BRIEF]
             if has_compare_cue:
                 styles.append(OutputStyle.COMPARISON_TABLE)
-            kwargs.update(
-                cognitive_goal=CognitiveGoal.SUMMARIZE_DISTILL,
-                knowledge_sources=[KnowledgeSource.INTERNAL_RAG],
-                grounding_policies=[GroundingPolicy.STRICT_GROUNDING],
-                reasoning_modes=[ReasoningMode.STRUCTURED_SYNTHESIS],
-                persona_postures=[PersonaPosture.EXECUTIVE_BRIEF],
-                output_styles=styles,
-            )
-            kwargs.pop("knowledge_source", None)
-            kwargs.pop("grounding_policy", None)
-            kwargs.pop("reasoning_mode", None)
-            kwargs.pop("persona_posture", None)
-            kwargs.pop("output_style", None)
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.SUMMARIZE_DISTILL,
+                "knowledge_sources": [KnowledgeSource.INTERNAL_RAG],
+                "grounding_policies": [GroundingPolicy.STRICT_GROUNDING],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "persona_postures": [PersonaPosture.EXECUTIVE_BRIEF],
+                "output_styles": styles,
+            })
+        elif best_cluster == "implement_code":
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.IMPLEMENT_CODE,
+                "knowledge_sources": [KnowledgeSource.INTERNAL_RAG if has_doc else KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.STRICT_GROUNDING if has_doc else GroundingPolicy.PARAMETRIC_ONLY],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+                "persona_postures": [PersonaPosture.PEER_ENGINEER],
+                "output_styles": [OutputStyle.RUNNABLE_CODE],
+            })
+        elif best_cluster == "analyze_data":
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.ANALYZE_DATA,
+                "knowledge_sources": [KnowledgeSource.INTERNAL_RAG if has_doc else KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.STRICT_GROUNDING if has_doc else GroundingPolicy.PARAMETRIC_ONLY],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "persona_postures": [PersonaPosture.RESEARCH_ANALYST],
+                "output_styles": [OutputStyle.COMPARISON_TABLE, OutputStyle.EXECUTIVE_BRIEF],
+            })
+        elif best_cluster == "creative_draft" and not has_doc:
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.CREATIVE_DRAFT,
+                "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.PARAMETRIC_ONLY],
+                "reasoning_modes": [ReasoningMode.STRUCTURED_SYNTHESIS],
+                "persona_postures": [PersonaPosture.CREATIVE_PARTNER],
+                "output_styles": [OutputStyle.CONVERSATIONAL_PROSE],
+            })
+        elif best_cluster == "recall_memory" and not has_doc:
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.RECALL_MEMORY,
+                "knowledge_sources": [KnowledgeSource.WORKSPACE_MEMORY],
+                "grounding_policies": [GroundingPolicy.MEMORY_GROUNDED],
+                "reasoning_modes": [ReasoningMode.FAST_DIRECT],
+                "persona_postures": [PersonaPosture.DIRECT_CONCISE],
+                "output_styles": [OutputStyle.CONVERSATIONAL_PROSE],
+            })
+        elif best_cluster == "fact_lookup_doc" and has_doc:
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.FACT_LOOKUP,
+                "knowledge_sources": [KnowledgeSource.INTERNAL_RAG],
+                "grounding_policies": [GroundingPolicy.STRICT_GROUNDING],
+                "reasoning_modes": [ReasoningMode.FAST_DIRECT],
+                "persona_postures": [PersonaPosture.RESEARCH_ANALYST],
+                "output_styles": [OutputStyle.EVIDENCE_CITED_REPORT],
+            })
+        elif best_cluster == "fact_lookup_general" and not has_doc:
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.FACT_LOOKUP,
+                "knowledge_sources": [KnowledgeSource.PARAMETRIC_PRIMARY],
+                "grounding_policies": [GroundingPolicy.PARAMETRIC_ONLY],
+                "reasoning_modes": [ReasoningMode.FAST_DIRECT],
+                "persona_postures": [PersonaPosture.DIRECT_CONCISE],
+                "output_styles": [OutputStyle.SHORT_DIRECT],
+            })
+        elif best_cluster == "synthesize_research":
+            _apply_dim_preset(kwargs, {
+                "cognitive_goal": CognitiveGoal.SYNTHESIZE_RESEARCH,
+                "secondary_goals": [CognitiveGoal.COMPARE_EVALUATE] if has_compare_cue else [],
+                "knowledge_sources": [KnowledgeSource.HYBRID_WEB_INTERNAL if has_doc else KnowledgeSource.LIVE_WEB],
+                "grounding_policies": [GroundingPolicy.STRICT_GROUNDING if has_doc else GroundingPolicy.ENRICHMENT_BLEND],
+                "reasoning_modes": [ReasoningMode.DEEP_REASONING],
+                "ambiguity_policy": AmbiguityPolicy.STATE_ASSUMPTIONS_AND_ANSWER,
+                "persona_postures": [PersonaPosture.RESEARCH_ANALYST],
+                "output_styles": [OutputStyle.EVIDENCE_CITED_REPORT] + ([OutputStyle.COMPARISON_TABLE] if has_compare_cue else []),
+            })
 
     art_spec = detect_requested_artifact_spec(query)
     if art_spec:
@@ -427,23 +597,27 @@ def _build_stage1_dimensions(
             kwargs["target_pages"] = art_spec["target_pages"]
 
     dims = RoutingDimensions(**kwargs)
-    return {"cognitive_goal": goal_probs, "comparison_cluster": comparison_scores}, dims
+    return {"cognitive_goal": goal_probs, "comparison_cluster": comparison_scores}, dims, float(best_score)
 
 
 class Stage1SemanticRouter:
     """
     Stage 1 Calibrated Embedding Router.
 
-    Attempts to initialize Aurelio `semantic-router` (`SemanticRouter` / `HybridRouter`
-    with `FastEmbedEncoder` + `BM25Encoder` and `.fit()` calibration). If unavailable
-    or offline, seamlessly runs the calibrated TF-IDF + Platt logistic fallback.
+    Supports:
+      1. Optional Aurelio `semantic-router` (`FastEmbed` + `BM25Encoder`) when
+         `ENABLE_AURELIO_ROUTER=true`.
+      2. Default hybrid `paraphrase-MiniLM-L3-v2` + calibrated TF-IDF router and
+         14-cluster 5D semantic matcher (`hybrid_minilm_tfidf`), degrading cleanly
+         to TF-IDF only (`calibrated_tfidf_fallback`) when neural embeddings are disabled/offline.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, dense_encoder: Optional[Any] = None) -> None:
         self._lock = threading.Lock()
         self._initialized = False
         self._backend_name = "uninitialized"
         self._sr_router: Any = None
+        self._dense_encoder = dense_encoder
         self._fallback = _CalibratedFallbackRouter()
         self._comparison_index = _SemanticComparisonIndex()
         self._score_calibrator: Any = None
@@ -456,9 +630,9 @@ class Stage1SemanticRouter:
             if self._initialized:
                 return
 
-            # Always fit lightweight fallbacks (<15 ms) so both route & 5D comparison scorers are ready
-            self._fallback.fit()
-            self._comparison_index.fit()
+            # Always fit hybrid (MiniLM + TF-IDF) route & 14-cluster 5D comparison scorers
+            self._fallback.fit(dense_encoder=self._dense_encoder)
+            self._comparison_index.fit(dense_encoder=self._dense_encoder)
 
             use_sr = (
                 os.getenv("ENABLE_AURELIO_ROUTER", "false").lower() == "true"
@@ -471,11 +645,13 @@ class Stage1SemanticRouter:
                     return
                 except Exception as exc:
                     logger.info(
-                        "Stage 1 semantic-router/FastEmbed unavailable (%s); using calibrated local fallback.",
+                        "Stage 1 semantic-router/FastEmbed unavailable (%s); using local hybrid fallback.",
                         exc,
                     )
 
-            self._backend_name = "calibrated_tfidf_fallback"
+            self._backend_name = (
+                "hybrid_minilm_tfidf" if self._fallback.has_dense else "calibrated_tfidf_fallback"
+            )
             self._initialized = True
 
     def _init_aurelio_semantic_router(self) -> None:
@@ -548,17 +724,27 @@ class Stage1SemanticRouter:
         self._init_if_needed()
 
         query = stage0.cleaned_query or request.question
+        # Encode query once via shared MiniLM when either hybrid route or comparison index uses dense vectors
+        dense_vec: Optional[np.ndarray] = None
+        if self._fallback.has_dense or self._comparison_index.has_dense:
+            enc = _encode_dense_texts([query], dense_encoder=self._dense_encoder)
+            if enc is not None and len(enc) > 0:
+                dense_vec = enc[0]
+
+        local_backend = (
+            "hybrid_minilm_tfidf" if (self._fallback.has_dense and dense_vec is not None) else "calibrated_tfidf_fallback"
+        )
         if self._sr_router is not None:
             try:
                 probs = self._score_via_semantic_router(query)
                 backend = self._backend_name
             except Exception as exc:
                 logger.warning("Stage 1 semantic-router scoring error (%s); falling back.", exc)
-                probs = self._fallback.score(query)
-                backend = "calibrated_tfidf_fallback"
+                probs = self._fallback.score(query, dense_vec=dense_vec, dense_encoder=self._dense_encoder)
+                backend = local_backend
         else:
-            probs = self._fallback.score(query)
-            backend = self._backend_name
+            probs = self._fallback.score(query, dense_vec=dense_vec, dense_encoder=self._dense_encoder)
+            backend = local_backend
 
         ranked: List[Tuple[str, float]] = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)
         top_route, top_prob = ranked[0] if ranked else (None, 0.0)
@@ -573,19 +759,25 @@ class Stage1SemanticRouter:
         has_doc = bool(request.filename or request.attachments)
         doc_mismatch = (top_route in ("local_rag", "graph_rag")) and not has_doc
 
-        comparison_scores = self._comparison_index.score(query)
-        dim_probs, s1_dims = _build_stage1_dimensions(comparison_scores, top_route, has_doc=has_doc, query=query)
+        comparison_scores = self._comparison_index.score(
+            query, dense_vec=dense_vec, dense_encoder=self._dense_encoder
+        )
+        dim_probs, s1_dims, best_cluster_score = _build_stage1_dimensions(
+            comparison_scores, top_route, has_doc=has_doc, query=query
+        )
 
-        # Calibrated TF-IDF + L2 logistic fallback distributes mass over 8 classes and typically
-        # peaks around 0.50-0.80 on clear queries vs Aurelio's sharp 0.92 softmax. Only allow
-        # fallback early-exit on unambiguous non-RAG capability routes to protect graph_rag vs local_rag.
-        if backend == "calibrated_tfidf_fallback":
-            eff_threshold = min(Config.ROUTER_STAGE1_THRESHOLD, 0.70) if top_route in (
-                "direct",
-                "creative_chat",
-                "code_agent",
-                "web_search",
-            ) else Config.ROUTER_STAGE1_THRESHOLD
+        has_fresh_cue = bool(_S1_FRESH_TEMPORAL_RE.search(query or ""))
+
+        # Hybrid MiniLM + TF-IDF and calibrated TF-IDF fallback distribute softmax mass over 7+1 classes.
+        # Protect graph_rag vs local_rag/deep_research by keeping full threshold unless it is an unambiguous
+        # capability route; also require confident 5D cluster score (>= 0.24) and no unresolved temporal blend
+        # before allowing Stage 1 early-exit.
+        if backend in ("hybrid_minilm_tfidf", "calibrated_tfidf_fallback"):
+            if top_route in ("direct", "creative_chat", "code_agent", "web_search"):
+                cap_cutoff = 0.65 if (backend == "hybrid_minilm_tfidf" and margin >= 0.30) else 0.70
+                eff_threshold = min(Config.ROUTER_STAGE1_THRESHOLD, cap_cutoff)
+            else:
+                eff_threshold = Config.ROUTER_STAGE1_THRESHOLD
         else:
             eff_threshold = Config.ROUTER_STAGE1_THRESHOLD
 
@@ -593,6 +785,8 @@ class Stage1SemanticRouter:
             top_route is not None
             and top_prob >= eff_threshold
             and margin >= Config.ROUTER_STAGE1_MARGIN
+            and best_cluster_score >= STAGE1_CLUSTER_CONFIDENCE_THRESHOLD
+            and not (has_fresh_cue and top_route in ("direct", "creative_chat", "code_agent"))
             and single_clause
             and not pronouns
             and not stage0.adversarial_detected
