@@ -3779,6 +3779,11 @@ a.source-popup-card:hover .source-popup-ext {
     transform: translateX(0);
   }
 
+  .app-sidebar.collapsed .sidebar-brand-row {
+    padding: 0 12px 0 16px;
+    justify-content: space-between;
+  }
+
   .app-sidebar.collapsed .sidebar-brand {
     gap: 12px;
     justify-content: flex-start;
@@ -3967,7 +3972,7 @@ a.source-popup-card:hover .source-popup-ext {
 
   .composer-bar {
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     padding: 6px 8px 8px;
   }
 
@@ -3975,14 +3980,29 @@ a.source-popup-card:hover .source-popup-ext {
     display: none;
   }
 
+  .composer-bar .chip {
+    min-height: 30px;
+    height: 30px;
+  }
+
+  .composer-bar .chip-icon-only {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
+  }
+
   #composerModelBtn {
-    max-width: 148px;
-    padding: 0 8px;
+    max-width: 92px;
+    padding: 0 6px;
+    font-size: 11.5px;
+    gap: 3px;
   }
 
   #selectedModelLabel {
     display: inline-block;
-    max-width: 102px;
+    max-width: 64px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -4008,17 +4028,20 @@ a.source-popup-card:hover .source-popup-ext {
 
   .seg {
     margin-left: 0;
+    padding: 2px;
   }
 
   .seg button {
-    height: 32px;
-    padding: 0 10px;
-    font-size: 12.5px;
+    height: 26px;
+    padding: 0 6px;
+    font-size: 11.5px;
   }
 
+  .composer-bar .send,
   .send {
-    width: 40px;
-    height: 40px;
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
     margin-left: auto;
   }
 
@@ -4176,9 +4199,35 @@ a.source-popup-card:hover .source-popup-ext {
 
   .sources-popup-card {
     width: 100%;
-    max-height: 82dvh;
+    max-height: 58dvh;
     border-radius: 16px 16px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .sources-popup-body {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    gap: 10px;
+    padding: 12px 16px calc(18px + env(safe-area-inset-bottom));
+    scrollbar-width: none;
+  }
+
+  .sources-popup-body::-webkit-scrollbar {
+    display: none;
+  }
+
+  a.source-popup-card,
+  div.source-popup-card {
+    flex: 0 0 min(268px, 78vw);
+    scroll-snap-align: start;
+    padding: 11px 12px;
+  }
+
+  .source-popup-snippet {
+    -webkit-line-clamp: 3;
   }
 
   .ats-overall {
@@ -4190,16 +4239,18 @@ a.source-popup-card:hover .source-popup-ext {
 
 @media (max-width: 400px) {
   .seg button {
-    padding: 0 7px;
-    font-size: 11.5px;
+    padding: 0 5px;
+    font-size: 11px;
   }
 
   #composerModelBtn {
-    max-width: 112px;
+    max-width: 82px;
+    padding: 0 5px;
+    font-size: 11px;
   }
 
   #selectedModelLabel {
-    max-width: 72px;
+    max-width: 56px;
   }
 }
 
